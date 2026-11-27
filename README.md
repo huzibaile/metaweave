@@ -1,0 +1,76 @@
+# MetaWeave（元织）
+
+> 通用低代码应用平台　文档基线：v0.1.0　状态：草案　更新日期：2026-11-28
+
+本项目拟使用 Go 构建一个**行业无关、元数据驱动、AI 原生、支持信创部署、原生使用 PostgreSQL** 的低代码应用平台。平台借鉴 Frappe 的设计思想，但不以完整复刻 Frappe 为目标；医院管理软件是重要的行业应用方向，而不是平台内核的唯一用途。
+
+当前仓库处于需求与架构基线阶段，本文档不代表相关能力已经实现、测试或通过任何认证。
+
+## 1. 阅读顺序
+
+1. [产品愿景与范围](docs/01-product/product-vision-and-scope.md)
+2. [需求规格说明书](docs/01-product/requirements-specification.md)
+3. [总体架构设计](docs/02-architecture/overall-architecture.md)
+4. [架构决策记录](docs/02-architecture/architecture-decisions.md)
+5. [路线图与阶段验收](docs/01-product/roadmap-and-acceptance.md)
+
+## 2. 文档导航
+
+### 治理与产品
+
+- [文档、需求与决策治理](docs/00-governance/documentation-and-decision-guide.md)
+- [产品愿景与范围](docs/01-product/product-vision-and-scope.md)
+- [需求规格说明书](docs/01-product/requirements-specification.md)
+- [术语表](docs/01-product/glossary.md)
+- [路线图与阶段验收](docs/01-product/roadmap-and-acceptance.md)
+
+### 架构设计
+
+- [总体架构设计](docs/02-architecture/overall-architecture.md)
+- [架构决策记录](docs/02-architecture/architecture-decisions.md)
+- [公式与业务动作语言规范](docs/02-architecture/formula-and-action-language.md)
+- [应用包与行业扩展规范](docs/02-architecture/application-package-and-industry-extension.md)
+- [数据与 PostgreSQL 设计](docs/02-architecture/data-and-postgresql-design.md)
+- [AI 能力架构](docs/02-architecture/ai-architecture.md)
+- [信创与部署兼容规范](docs/02-architecture/xinchuang-compatibility.md)
+
+### 工程、质量与运维
+
+- [开发规范](docs/03-engineering/development-standards.md)
+- [API 与领域事件规范](docs/03-engineering/api-and-event-standards.md)
+- [测试策略与质量规范](docs/04-quality/test-strategy-and-standards.md)
+- [部署、发布与运维规范](docs/05-operations/deployment-release-and-operations.md)
+- [可观测性、备份与灾难恢复](docs/05-operations/observability-backup-and-dr.md)
+- [事件响应与复盘](docs/05-operations/incident-management.md)
+- [安全与合规基线](docs/06-security/security-and-compliance-baseline.md)
+
+### 模板与追踪
+
+- [ADR 模板](docs/07-templates/adr-template.md)
+- [需求条目模板](docs/07-templates/requirement-template.md)
+- [测试计划模板](docs/07-templates/test-plan-template.md)
+- [威胁建模记录模板](docs/07-templates/threat-model-template.md)
+- [发布检查单](docs/07-templates/release-checklist.md)
+- [运维 Runbook 模板](docs/07-templates/runbook-template.md)
+- [需求追踪矩阵](docs/08-traceability/requirements-traceability-matrix.md)
+
+## 3. 基线状态说明
+
+- **已确认**：用户在讨论中明确提出的目标或约束。
+- **方案基线**：为实现目标提出的设计建议，需经项目负责人评审后才转为正式约束。
+- **待决策**：尚无足够信息，不能擅自确定的产品、技术或服务目标。
+
+因此，“原生 PostgreSQL”“Go 后端”“通用行业平台”“公式编辑器”“AI”“信创”属于已确认方向；“具体数据库版本”“前端框架”“模型供应商”“RPO/RTO”“兼容产品清单”等仍需决策。
+
+## 4. 当前核心设计原则
+
+1. 强类型平台内核，动态业务外层。
+2. 设计态与运行态分离，生产变更必须版本化发布。
+3. 纯表达式无副作用；写数据只能通过受控业务动作。
+4. 前端校验改善体验，服务端始终拥有最终裁决权。
+5. 所有入口统一授权，包括 API、导出、报表、公式和 AI。
+6. 平台内核不得依赖任何行业包。
+7. AI 可独立降级或关闭，不得成为核心交易可用性的单点依赖。
+8. PostgreSQL 是主数据库；信创适配以真实环境测试矩阵为准。
+9. 元数据、数据库、应用包和公式必须能够版本化、迁移和审计。
+10. 以可运行的垂直业务样板驱动平台演进，而不是先堆叠设计器数量。

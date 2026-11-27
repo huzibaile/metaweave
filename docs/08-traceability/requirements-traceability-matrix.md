@@ -1,0 +1,95 @@
+# 需求追踪矩阵
+
+> 文档编号：RTM-001　版本：v0.1.0　状态：草案　更新日期：2026-11-28
+
+## 1. 目的和当前证据边界
+
+本矩阵连接需求、设计、验证方向和运维证据，防止“写了需求但无人实现”或“做了功能但无依据”。
+
+**当前项目只有文档基线，没有实现和测试证据。** 下文“验证重点”是计划，不是已执行用例；“待实现”不代表需求未确认。每次迭代应补充真实用例 ID、代码/变更、测试报告和发布记录。
+
+状态分别维护：
+
+- 需求状态：已确认、方案基线、待决策、已批准、已废弃。
+- 实现状态：待实现、开发中、待验证、已实现、已验收。
+- 证据状态：无、部分、完整、过期。
+- 发布状态：未发布、灰度、已发布、已回退、已退役。
+
+## 2. 功能与技术需求追踪
+
+| 需求 ID | 需求状态 | 主要设计依据 | 验证重点（计划） | 发布/运维证据（待补） | 实现状态 |
+|---|---|---|---|---|---|
+| GEN-001 | 已确认 | [总体架构](../02-architecture/overall-architecture.md)、[开发规范](../03-engineering/development-standards.md) | 目标平台构建、Go 测试、静态检查、可重复制品 | 制品摘要、SBOM、目标平台安装记录 | 待实现 |
+| GEN-002 | 已确认 | [架构决策](../02-architecture/architecture-decisions.md)、[术语表](../01-product/glossary.md) | 评审借鉴/改造/放弃项，不检查同名模块数量 | 架构评审和 ADR 记录 | 待实现 |
+| GEN-003 | 已确认 | [总体架构](../02-architecture/overall-architecture.md)、[应用包规范](../02-architecture/application-package-and-industry-extension.md) | 移除行业包后构建运行；内核无行业依赖 | 内核独立制品和依赖检查 | 待实现 |
+| GEN-004 | 已确认 | [应用包规范](../02-architecture/application-package-and-industry-extension.md)、[路线图](../01-product/roadmap-and-acceptance.md) | 不改内核安装两个行业/应用样板；包冲突和升级 | 包版本、安装升级及回退记录 | 待实现 |
+| HOS-001 | 已确认，长期 | [产品范围](../01-product/product-vision-and-scope.md)、[路线图](../01-product/roadmap-and-acceptance.md) | 医院样板分阶段验收；高风险领域独立评审 | 各医院应用独立发布与验收，不在平台首发代替 | 待实现 |
+| DB-001 | 已确认 | [数据与 PostgreSQL](../02-architecture/data-and-postgresql-design.md) | 真实 PostgreSQL 类型、事务、锁、约束、JSONB、迁移和恢复 | Dialect 能力表、数据库版本和恢复记录 | 待实现 |
+| XC-001 | 已确认，矩阵待定 | [信创兼容规范](../02-architecture/xinchuang-compatibility.md) | 明确 CPU/OS/DB/浏览器组合的构建、离线、迁移、长稳和恢复 | 完整兼容声明、真实环境报告和已知限制 | 待实现 |
+| AI-001 | 已确认 | [AI 架构](../02-architecture/ai-architecture.md)、[安全基线](../06-security/security-and-compliance-baseline.md) | 设计草稿审批、工具权限、RAG 裁剪、注入、重试和模型降级 | 模型/Prompt/工具版本、评测集、告警和独立降级记录 | 待实现 |
+| FRM-001 | 已确认 | [公式与动作语言](../02-architecture/formula-and-action-language.md) | 解析、类型、函数、依赖、AST 限制、模糊/差分和 golden | 公式/函数版本、兼容报告和前端运行环境 | 待实现 |
+| FRM-002 | 已确认，边界待批准 | [公式与动作语言](../02-architecture/formula-and-action-language.md)、[数据设计](../02-architecture/data-and-postgresql-design.md) | 授权 CRUD、越权、注入、事务、批量、幂等、重试和审计 | 动作权限、迁移、审计和异常恢复证据 | 待实现 |
+| FRM-003 | 已确认 | [公式与动作语言](../02-architecture/formula-and-action-language.md)、[测试策略](../04-quality/test-strategy-and-standards.md) | 前后端 golden、错误类别、前端绕过、服务端重算 | 目标浏览器报告和发布阻断记录 | 待实现 |
+| META-001 | 方案基线 | [总体架构](../02-architecture/overall-architecture.md)、[应用包规范](../02-architecture/application-package-and-industry-extension.md) | 草稿/发布隔离、不可变版本、非法引用、并发和缓存切换 | 元数据版本、发布审批、迁移与回退记录 | 待实现 |
+| DOC-001 | 方案基线 | [总体架构](../02-architecture/overall-architecture.md)、[数据设计](../02-architecture/data-and-postgresql-design.md) | 主子表 CRUD、状态、乐观锁、约束、事务和故障 | 文档运行时版本、数据一致性和审计证据 | 待实现 |
+| WF-001 | 方案基线 | [总体架构](../02-architecture/overall-architecture.md)、[公式与动作语言](../02-architecture/formula-and-action-language.md) | 非法跃迁、条件授权、系统主体、重试、取消和状态分离 | 流程版本、实例恢复、任务积压和人工处置记录 | 待实现 |
+| IAM-001 | 方案基线 | [安全基线](../06-security/security-and-compliance-baseline.md)、[数据设计](../02-architecture/data-and-postgresql-design.md) | RBAC/ABAC/组织/字段矩阵、IDOR、缓存撤销、全入口同权 | 权限审批、定期复核、高风险授权和安全事件记录 | 待实现 |
+| PKG-001 | 方案基线 | [应用包规范](../02-architecture/application-package-and-industry-extension.md) | 依赖、签名/摘要、覆盖冲突、迁移、客户扩展和升级矩阵 | 包清单、SBOM、权限差异、安装升级和恢复证据 | 待实现 |
+| API-001 | 方案基线 | [API 与事件规范](../03-engineering/api-and-event-standards.md)、[数据设计](../02-architecture/data-and-postgresql-design.md) | UI/API Schema、参数化查询、错误契约、版本、权限和限流 | API 版本、兼容/弃用记录和发布契约测试 | 待实现 |
+| INT-001 | 方案基线 | [API 与事件规范](../03-engineering/api-and-event-standards.md)、[数据设计](../02-architecture/data-and-postgresql-design.md) | Outbox 原子性、至少一次、乱序、重放、死信、Webhook 和 SSRF | 事件版本、中继/消费者监控、死信处置和恢复记录 | 待实现 |
+| AUD-001 | 方案基线 | [安全基线](../06-security/security-and-compliance-baseline.md)、[可观测性与恢复](../05-operations/observability-backup-and-dr.md) | 配置、权限、关键数据、公式、任务和 AI 审计完整性与脱敏 | 审计访问、保留、归档、异常告警和恢复证据 | 待实现 |
+| OPS-001 | 方案基线 | [部署发布与运维](../05-operations/deployment-release-and-operations.md)、[可观测性与恢复](../05-operations/observability-backup-and-dr.md) | 不可变离线制品、迁移锁、升级、优雅停机、监控、备份和真实恢复 | 发布检查单、运行手册、巡检、恢复和事件记录 | 待实现 |
+| EXT-001 | 方案基线 | [总体架构](../02-architecture/overall-architecture.md)、[应用包规范](../02-architecture/application-package-and-industry-extension.md) | Go SDK 版本、权限、事务边界、故障隔离和包升级 | 扩展清单、权限审批、制品和兼容声明 | 待实现 |
+
+## 3. 非功能需求追踪
+
+| 需求 ID | 设计与规范 | 验证重点（计划） | 当前缺口 |
+|---|---|---|---|
+| NFR-SEC-01 | [安全基线](../06-security/security-and-compliance-baseline.md)、[测试策略](../04-quality/test-strategy-and-standards.md) | 认证、会话、默认拒绝、数据分类、上传/SSRF、供应链、渗透和恢复 | 认证方案、保留期限和客户合规矩阵待决策 |
+| NFR-REL-01 | [数据设计](../02-architecture/data-and-postgresql-design.md)、[事件规范](../03-engineering/api-and-event-standards.md) | 事务、隔离、幂等、超时、重试、Outbox、依赖故障和降级 | 可用性 SLO 和恢复目标未量化 |
+| NFR-PRF-01 | [测试策略](../04-quality/test-strategy-and-standards.md)、[部署运维](../05-operations/deployment-release-and-operations.md) | 查询/公式/导出限额、基准、负载、压力、浸泡和容量边界 | 用户、并发、数据量和响应目标未量化 |
+| NFR-CMP-01 | [架构决策](../02-architecture/architecture-decisions.md)、[API 与事件规范](../03-engineering/api-and-event-standards.md) | API、AST、包、事件、Schema 和扩展的兼容矩阵与升级 | 支持版本窗口和弃用周期待批准 |
+| NFR-OPS-01 | [部署运维](../05-operations/deployment-release-and-operations.md)、[可观测性与恢复](../05-operations/observability-backup-and-dr.md) | 离线交付、监控、告警、备份、恢复、升级和事件演练 | RPO/RTO、巡检和值守制度待批准 |
+| NFR-AI-01 | [AI 架构](../02-architecture/ai-architecture.md)、[安全基线](../06-security/security-and-compliance-baseline.md) | 版本化评测、权限、提示注入、输出 Schema、人工确认和故障降级 | 场景指标、阈值和模型边界待决策 |
+| NFR-DATA-01 | [数据设计](../02-architecture/data-and-postgresql-design.md) | Decimal、时区、逻辑 ID、迁移重复性、约束、备份一致性和归档 | 保留、归档、销毁和租户模型待决策 |
+
+## 4. 待决策项追踪
+
+| 决策 ID | 阻塞的能力/承诺 | 关闭证据 | 当前处理 |
+|---|---|---|---|
+| TECH-TBD-01 | 可重复构建、数据库基线和制品支持 | 版本 ADR、依赖锁定、真实环境构建和测试 | 未关闭 |
+| TECH-TBD-02 | UI Schema、公式编辑器和双端执行 | 前端选型 ADR、AST/golden 技术验证 | 未关闭 |
+| TECH-TBD-03 | 工作流、任务、缓存和文件实现 | 组件 ADR、最小部署和降级测试 | 未关闭 |
+| XC-TBD-01 | 任何具体信创支持声明 | 完整产品版本矩阵和真实测试报告 | 未关闭 |
+| AI-TBD-01 | AI 数据处理、模型接入和上线 | 模型/数据边界评审、隐私和离线评测批准 | 未关闭 |
+| NFR-TBD-01 | 生产性能、SLO、RPO/RTO 验收 | 业务容量调查、量化需求和演练结果 | 未关闭 |
+| DATA-TBD-01 | 数据模型冻结、多院区和租户隔离 | 数据架构 ADR、安全评审和隔离测试 | 未关闭 |
+| PRODUCT-TBD-01 | 项目命名、目标用户和总体架构批准 | 正式名称、目标用户优先级和产品评审记录 | 未关闭 |
+| PRODUCT-TBD-02 | 通用性第二行业验证 | 第二行业样板需求和不改内核验收 | 未选择 |
+| PRODUCT-TBD-03 | 医院组织、权限和数据模型冻结 | 单院区/多院区/集团化决策及数据架构 ADR | 未关闭，与 DATA-TBD-01 联合评审 |
+| PRODUCT-TBD-04 | 设计器角色、权限和开发范围 | 业务用户/实施人员能力矩阵及安全评审 | 未关闭 |
+| PRODUCT-TBD-05 | 临床业务范围与排期 | 独立领域、安全、合规评审和明确批准 | 未关闭，默认不在首期范围 |
+
+## 5. 首批样板验收追踪
+
+| 样板 | 覆盖需求 | 核心场景 | 必须补充的证据 |
+|---|---|---|---|
+| 采购申请 | META、DOC、FRM、IAM、WF、AUD、DB、PKG | 主子表、计算、校验、组织权限、审批、并发、报表 | 详细需求、领域规则、用例、迁移、用户验收和运行手册 |
+| 设备维修工单 | DOC、WF、INT、IAM、AUD、AI、PKG | 派工、状态机、SLA、附件、任务、分类/摘要和 AI 降级 | SLA 定义、文件安全、AI 评测、故障演练和用户验收 |
+| 第二行业样板 | GEN-003/004、PKG、EXT | 不改内核建模、安装、升级和必要 Go 扩展 | 行业选择、独立需求和通用性评审 |
+
+## 6. 每次变更的更新规则
+
+1. 新需求先分配稳定 ID，再建立设计、风险、测试和运维链接。
+2. 方案变化必须更新 ADR 或设计文档，不能只改代码和矩阵。
+3. 测试完成后填写真实用例 ID、报告、环境和制品版本；未执行不能标通过。
+4. 缺陷、豁免和遗留风险必须关联需求及发布版本。
+5. 发布时附[发布检查单](../07-templates/release-checklist.md)，运维操作附[运行手册](../07-templates/runbook-template.md)。
+6. 需求废弃保留历史及替代关系，禁止把其 ID 分配给新需求。
+7. 每次发布前检查矩阵中的“待实现、无证据、TBD”是否影响本次范围，并明确记录接受或阻断。
+
+## 7. 迭代记录模板
+
+| 需求 ID | 变更/代码版本 | 用例 ID | 测试报告及环境 | 缺陷/风险 | 发布版本 | 证据状态 |
+|---|---|---|---|---|---|---|
+| <REQ-ID> | <提交、MR 或制品摘要> | <TC-ID> | <链接、版本和日期> | <ID 或无> | <版本> | 无/部分/完整/过期 |
