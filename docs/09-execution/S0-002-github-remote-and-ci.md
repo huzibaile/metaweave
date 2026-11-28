@@ -1,6 +1,6 @@
 # S0-002：建立 GitHub 远端仓库与持续集成
 
-> 类型：工程实施任务　版本：v0.1.0　状态：进行中　创建日期：2026-11-28
+> 类型：工程实施任务　版本：v0.1.0　状态：已完成　创建日期：2026-11-28
 > 风险级别：R1（只影响开发流程，不改数据库与业务代码）
 > 关联需求：OPS-001、EXT-001
 > 关联任务：[S0-001](S0-001-engineering-skeleton.md)
@@ -50,6 +50,18 @@ S0-001 的验证全部在本地和测试服务器手工完成。没有远端仓�
 | S0-002-AC-06 | 仓库内无真实秘密；CI 口令为显式假值 | 秘密扫描、工作流文件审查 |
 | S0-002-AC-07 | README 说明仓库、CI 状态与贡献流程 | README 审查 |
 
+### 5.1 验收结果（2026-11-28）
+
+| ID | 结果 | 证据 |
+|---|---|---|
+| S0-002-AC-01 | 通过 | `gh repo view` 返回 `visibility=PRIVATE`，默认分支 `main`；`git ls-remote --heads origin` 列出 `main` 与功能分支 |
+| S0-002-AC-02 | 通过 | PR #1 上同时出现 `quality` 与 `integration` 两个检查 |
+| S0-002-AC-03 | 通过 | `quality` 作业 2m36s，步骤为 fmt-check、vet、test、race、build、cross-build |
+| S0-002-AC-04 | 通过 | `integration` 作业 1m17s，使用 `postgres:17` 服务容器，日志显示真实数据库测试通过 |
+| S0-002-AC-05 | 通过 | 两个检查均 `pass` 后才执行 `gh pr merge 1 --merge --delete-branch` |
+| S0-002-AC-06 | 通过 | 工作流中口令为显式占位值 `ci-only-not-a-secret`；仓库秘密扫描无命中 |
+| S0-002-AC-07 | 通过 | README 增加 CI 徽章、贡献流程和当前实现状态 |
+
 ## 6. 风险与回退
 
 - 仓库为私有，误建公开仓库会泄露设计文档；创建时显式指定 `--private`，并在推送后核对可见性。
@@ -60,3 +72,45 @@ S0-001 的验证全部在本地和测试服务器手工完成。没有远端仓�
 
 - 仓库管理员仍可绕过检查强制合并；是否启用分支保护由项目负责人确认。
 - 单人项目下“CI 通过”不等于“独立评审通过”。
+
+## 8. 执行记录
+
+```text
+gh repo create metaweave --private --source=. --remote=origin
+  → https://github.com/huzibaile/metaweave（PRIVATE）
+
+git push -u origin main
+  → 首次失败：fatal: unable to access …: Error in the HTTP2 framing layer
+  → 处置：git config --local http.version HTTP/1.1，重试成功
+
+gh pr create --fill
+  → PR #1
+
+PR #1 检查：
+  integration (real PostgreSQL 17)   pass  1m17s
+  quality (fmt, vet, unit, race, build)  pass  2m36s
+
+gh pr merge 1 --merge --delete-branch
+  → main 提交 55d1034
+
+main 推送后 CI：success，2m13s
+```
+
+### 8.1 分支保护未能启用
+
+```text
+gh api -X PUT repos/huzibaile/metaweave/branches/main/protection
+  → 403 Upgrade to GitHub Pro or make this repository public to enable this feature.
+```
+
+GitHub 免费账户的**私有**仓库不支持分支保护规则。可选处置：
+
+1. 升级到 GitHub Pro（私有仓库可启用保护）；
+2. 将仓库改为公开（文档不含秘密，但会公开设计与实施细节）；
+3. 维持现状，靠流程约束：本地跑 `make check`、推送后等 CI 变绿、用 PR 合并。
+
+在三者确定之前，`main` 仍是“无强制保护”状态，任何有写权限的人可以绕过检查直接推送。这是已知流程缺口，不得声称已受保护。
+
+### 8.2 连接问题与处置
+
+首次推送报 `Error in the HTTP2 framing layer`，是网络层问题而非认证或仓库问题。已在本仓库设置 `http.version=HTTP/1.1`（仅本地配置，不随仓库分发）。若其他机器出现同样问题，可同样设置或改用 SSH 远端。
