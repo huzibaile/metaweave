@@ -15,7 +15,7 @@ S0-001 的验证全部在本地和测试服务器手工完成。没有远端仓�
 
 ## 2. 范围
 
-- 在 GitHub 创建私有仓库并推送 `main`。
+- 在 GitHub 创建仓库并推送 `main`（初建为私有，验证 CI 后按用户决定转为公开）。
 - 增加 `.github/workflows/ci.yml`：
   - 质量作业：`gofmt` 检查、`go vet`、单元测试、`-race`、本机构建、Linux 交叉构建。
   - 集成作业：GitHub Actions 服务容器运行 PostgreSQL 17，执行 `integration` 构建标签下的真实数据库测试。
@@ -54,7 +54,7 @@ S0-001 的验证全部在本地和测试服务器手工完成。没有远端仓�
 
 | ID | 结果 | 证据 |
 |---|---|---|
-| S0-002-AC-01 | 通过 | `gh repo view` 返回 `visibility=PRIVATE`，默认分支 `main`；`git ls-remote --heads origin` 列出 `main` 与功能分支 |
+| S0-002-AC-01 | 通过 | 仓库存在且默认分支为 `main`；公开发布后 `gh repo view` 返回 `visibility=PUBLIC` |
 | S0-002-AC-02 | 通过 | PR #1 上同时出现 `quality` 与 `integration` 两个检查 |
 | S0-002-AC-03 | 通过 | `quality` 作业 2m36s，步骤为 fmt-check、vet、test、race、build、cross-build |
 | S0-002-AC-04 | 通过 | `integration` 作业 1m17s，使用 `postgres:17` 服务容器，日志显示真实数据库测试通过 |
@@ -64,7 +64,7 @@ S0-001 的验证全部在本地和测试服务器手工完成。没有远端仓�
 
 ## 6. 风险与回退
 
-- 仓库为私有，误建公开仓库会泄露设计文档；创建时显式指定 `--private`，并在推送后核对可见性。
+- 仓库可见性是可变更状态：初建私有用于验证，转为公开前必须先脱敏历史，见第 9 节。
 - CI 失败可能来自 GitHub 侧环境（网络、镜像、Go 版本），需区分“代码问题”和“环境问题”，不得用跳过测试的方式变绿。
 - 回退方式：删除远端仓库或撤销工作流文件；本地提交历史不受影响。
 
@@ -96,21 +96,45 @@ gh pr merge 1 --merge --delete-branch
 main 推送后 CI：success，2m13s
 ```
 
-### 8.1 分支保护未能启用
+### 8.1 分支保护
+
+私有阶段曾尝试启用保护，返回：
 
 ```text
-gh api -X PUT repos/huzibaile/metaweave/branches/main/protection
-  → 403 Upgrade to GitHub Pro or make this repository public to enable this feature.
+403 Upgrade to GitHub Pro or make this repository public to enable this feature.
 ```
 
-GitHub 免费账户的**私有**仓库不支持分支保护规则。可选处置：
+仓库转为公开后已成功启用，配置为：
 
-1. 升级到 GitHub Pro（私有仓库可启用保护）；
-2. 将仓库改为公开（文档不含秘密，但会公开设计与实施细节）；
-3. 维持现状，靠流程约束：本地跑 `make check`、推送后等 CI 变绿、用 PR 合并。
-
-在三者确定之前，`main` 仍是“无强制保护”状态，任何有写权限的人可以绕过检查直接推送。这是已知流程缺口，不得声称已受保护。
+- 必须通过检查：`quality (fmt, vet, unit, race, build)`、`integration (real PostgreSQL 17)`
+- 要求分支与 `main` 保持最新（strict）
+- 禁止强制推送、禁止删除分支
+- `enforce_admins=false`：仓库所有者仍可绕过，这一点无法用免费方案消除
 
 ### 8.2 连接问题与处置
 
 首次推送报 `Error in the HTTP2 framing layer`，是网络层问题而非认证或仓库问题。已在本仓库设置 `http.version=HTTP/1.1`（仅本地配置，不随仓库分发）。若其他机器出现同样问题，可同样设置或改用 SSH 远端。
+
+## 9. 公开发布记录（2026-11-28）
+
+用户决定将仓库转为公开。公开发布前做了一次历史脱敏，因为早期提交里含测试服务器的地址、SSH 端口和用户名。
+
+处置：
+
+1. 用 `git filter-branch --tree-filter` 重写全部提交，把主机、端口、用户名替换为 `<TEST_HOST>`、`<SSH_PORT>`、`<user>`。
+2. 删除 `refs/original`、过期 reflog、远端的旧分支引用，执行 `git gc --prune=now`。
+3. 校验：`git grep` 遍历全部可达提交，敏感串零命中；工作区零命中。
+4. 旧仓库重命名为 `metaweave-history-archive`（保持私有），避免 `refs/pull/*` 里残留旧提交。
+5. 以脱敏后的历史新建公开仓库 `huzibaile/metaweave` 并推送；对照检查远端文件内容确认只有占位符。
+
+代价与事实：
+
+- 原 PR #1、#2 及其 CI 运行记录随旧仓库归档，公开仓库从 `main` 的脱敏历史开始。
+- 重写历史会改变提交哈希，此前的哈希只在本文件的早期版本里出现过。
+- 仓库已公开，任何历史内容都可能被复制；今后提交前必须先自查敏感信息。
+
+## 10. 后续门禁
+
+- 新变更一律走分支 → PR → 两个检查变绿 → 合并。
+- 公开仓库中的 `.env.example`、CI 占位口令、测试数据都不允许出现真实凭据或真实主机信息。
+- 单人项目仍需外部复核高风险变更（权限、迁移、公式执行、AI 写入）。
