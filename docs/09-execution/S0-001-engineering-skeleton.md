@@ -99,7 +99,7 @@ MetaWeave 当前只有规划和规范文档，尚无 Git 基线和 Go 工程。�
 | S0-001-AC-02 | 存活与就绪语义分离，数据库失败返回 503 且不泄露内部错误 | TC-02 HTTP 单元测试；TC-05 真实数据库检查 |
 | S0-001-AC-03 | 显式迁移可执行、可重复，多实例调用不会并发穿透 | TC-03/04 PostgreSQL 集成测试 |
 | S0-001-AC-04 | 服务启动不自动执行迁移 | 代码审查、全新数据库启动验证 |
-| S0-001-AC-05 | SIGINT/SIGTERM 触发有超时的优雅停止 | TC-06 本地进程冒烟 |
+| S0-001-AC-05 | SIGINT/SIGTERM 触发有超时的优雅停止 | TC-06 远程容器冒烟（`docker stop` 发送 SIGTERM） |
 | S0-001-AC-06 | 格式化、静态检查、单元测试和构建通过 | 本地命令证据 |
 | S0-001-AC-07 | 按文档可准备数据库、迁移、启动并测试 | 干净命令链和运行文档验证 |
 | S0-001-AC-08 | 无真实秘密、医院数据、调试残留和无关文件 | Git diff、状态及秘密扫描 |
@@ -108,25 +108,89 @@ MetaWeave 当前只有规划和规范文档，尚无 Git 基线和 Go 工程。�
 
 | 测试 ID | 内容 | 结果/证据 |
 |---|---|---|
-| TC-01 | 配置默认值、必填项、URL、非法时长 | 待执行 |
-| TC-02 | health/ready 的状态码、方法、JSON 和错误隐藏 | 待执行 |
-| TC-03 | 真实 PostgreSQL 首次迁移及重复迁移 | 待执行 |
-| TC-04 | 两个迁移调用并发执行，最终版本一致 | 待执行 |
-| TC-05 | 真实数据库 Ping 和就绪接口 | 待执行 |
-| TC-06 | 启动、健康检查、终止信号和退出 | 待执行 |
-| TC-07 | Go 格式、vet、test、race、build | 待执行 |
+| TC-01 | 配置默认值、必填项、URL、非法时长 | **通过**：默认值、覆盖、9 类非法输入、秘密不泄露均覆盖 |
+| TC-02 | health/ready 的状态码、方法、JSON 和错误隐藏 | **通过**：健康不依赖数据库、就绪三种状态、超时、405 |
+| TC-03 | 真实 PostgreSQL 首次迁移及重复迁移 | **通过**：远程 PostgreSQL 17，首次迁移 `000001_bootstrap.sql` 成功；第二次输出 `no migrations to run. current version: 1`，版本保持 1 |
+| TC-04 | 两个迁移调用并发执行，最终版本一致 | **通过**：两个 worker 并发调用 `Migrate` 均返回 1，advisory lock 串行化生效 |
+| TC-05 | 真实数据库 Ping 和就绪接口 | **通过**：真实库 `/readyz` 200；连接池关闭后 503 |
+| TC-06 | 启动、健康检查、终止信号和退出 | **通过**：远程容器 `/healthz` 200 `{"status":"ok"}`、`/readyz` 200 `{"status":"ready"}`；`docker stop` 后 `ExitCode=0`、`OOMKilled=false`；重启后 `/readyz` 恢复 200 |
+| TC-07 | Go 格式、vet、test、race、build | **通过**：`make fmt-check vet test race build cross-build` 退出码 0 |
+
+### TC-07 命令与输出摘要（2026-11-28）
+
+```text
+go vet ./...                                              → 无输出
+go test ./...                                             → httpapi ok 1.417s, config ok 0.927s
+go test -race ./...                                       → httpapi ok 1.823s, config ok 2.221s
+go test -tags=integration ./internal/adapter/postgres/     → ok 7.609s（远程 PostgreSQL 17）
+go build -trimpath -o bin/metaweave ./cmd/metaweave        → 16,708,914 字节
+GOOS=linux GOARCH=amd64                                   → bin/metaweave-linux-amd64  17,121,950 字节
+GOOS=linux GOARCH=arm64                                   → bin/metaweave-linux-arm64  16,118,789 字节
+```
+
+### 环境误判与纠正
+
+初次运行出现 `package testing/internal/testdeps is not in std` 和 `package runtime/race: cannot find package`，曾被误判为 Homebrew `go1.27.4` 工具链缺陷。在正常文件权限下复验后，`go list testing/internal/testdeps` 正常解析、`-race` 与 Linux 交叉编译均成功，证明问题来自受限执行环境而非工具链，已撤回固定旧工具链的做法，详见 [ADR-018 第 13 节](../02-architecture/adr/ADR-018-s0-engineering-baseline.md)。
 
 ## 10. 依赖、风险与回退
 
-- 本地缺少 PostgreSQL 客户端和服务；必须安装或提供等效真实 PostgreSQL 17 环境。
-- 默认 Go 模块代理访问超时，可在单次命令中使用备用代理，不改变全局配置。
-- 数据库迁移属于不可逆性较高的操作；本任务只允许操作专用开发/测试库。
-- 应用回退是删除本地二进制和分支；测试数据库清理仅限名称以 `_test` 结尾的库。
+- 测试环境确定为单台远程服务器（服务与数据库同机），拓扑见[测试环境部署拓扑](test-environment-topology.md)。
+- 本机未安装 PostgreSQL；集成测试通过 SSH 隧道连接远程真实 PostgreSQL 执行，不使用 mock 或 skip 冒充通过。
+- 用户已为本机公钥授权，SSH 后续可免密自动化（`BatchMode=yes` 验证通过）。
+- 远程服务器无免密 sudo，服务与数据库以 Docker 容器运行；这是测试环境手段，不是生产部署方案。
+- 数据库迁移属于不可逆性较高的操作；测试库允许清理，开发库当前无业务数据。
+- 应用回退是停止并删除 `metaweave` 容器；数据库回退需删卷重建（仅测试环境可接受）。
 - 本任务没有生产数据备份对象，不执行生产恢复或回退。
+
+### 10.1 真实数据库测试发现的问题
+
+首次在真实 PostgreSQL 上运行集成测试即失败：
+
+```text
+read migration version: ERROR: column "version" does not exist (SQLSTATE 42703)
+```
+
+原因：goose v3 的历史表列名是 `version_id`，代码手写 SQL 用了 `version`。单元测试和编译都无法发现这类问题，只有真实数据库能暴露。
+
+处理：`Migrate` 改用 `goose.GetDBVersionContext`，不再依赖历史表列名；测试断言改为只统计 `version_id > 0` 的行（goose 会写一条 `version_id = 0` 的基线行，这一点也在首轮断言错误中被发现）。
 
 ## 11. 审批、完成与限制
 
 - 用户已通过“开始 S0-001”批准本任务开始。
-- 独立评审：待完成；无独立评审时只能声明本地工程验证，不声明生产就绪。
-- 远端 PR/CI：未建立，须作为限制披露。
-- 实际命令、测试输出摘要、Commit、合并证据和遗留问题将在完成后补充。
+- 独立评审：未完成。本任务只有开发者自审和自动化检查，因此只声明“本地与测试环境验证通过”，不声明生产就绪。
+- 远端托管与 CI：仓库目前只有本地 Git，没有远端，因此没有远端 PR 和托管 CI；变更通过本地分支、提交前检查和合并记录留痕。
+- 完成证据：见第 9 节测试结果、第 12 节命令记录和 Git 提交。
+- 遗留：无 compose、无资源限制、无日志轮转、容器 root 与 host 网络等测试环境欠缺，已记入拓扑文档第 10 节。
+
+## 12. 执行记录（2026-11-28）
+
+```text
+# 1. 远程库与角色（幂等脚本，秘密只落在服务器 0600 文件）
+bash ~/metaweave/deploy/provision-postgres.sh
+  → postgres:17 容器 127.0.0.1:5432，库 metaweave / metaweave_test
+
+# 2. 真实数据库集成测试（本机经 SSH 隧道 55432 → 远程 5432）
+go test -tags=integration -v -count=1 ./internal/adapter/postgres/
+  → PASS  7.609s
+
+# 3. 交叉编译并上传
+make cross-build
+scp bin/metaweave-linux-amd64 …:~/metaweave/service/metaweave
+
+# 4. 显式迁移（迁移角色，非服务启动时）
+docker run --rm --network host --env-file ~/metaweave/secrets/migrate.env \
+  metaweave:test migrate
+  → goose: successfully migrated database to version: 1
+
+# 5. 部署与冒烟
+bash ~/metaweave/deploy/deploy-service.sh
+  → service ready
+curl /healthz → 200 {"status":"ok"}
+curl /readyz  → 200 {"status":"ready"}
+docker stop -t 15 metaweave → ExitCode=0, OOMKilled=false
+docker start metaweave; curl /readyz → 200
+
+# 6. 权限边界
+psql "$METAWEAVE_DATABASE_URL"(metaweave_app) -c "create table forbidden_probe(id int)"
+  → ERROR: permission denied for schema public
+```

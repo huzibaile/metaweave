@@ -54,7 +54,31 @@
 - [运维 Runbook 模板](docs/07-templates/runbook-template.md)
 - [需求追踪矩阵](docs/08-traceability/requirements-traceability-matrix.md)
 
-## 3. 基线状态说明
+### 工程实施
+
+- [S0-001 工程骨架任务](docs/09-execution/S0-001-engineering-skeleton.md)
+- [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
+- [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
+
+## 3. 快速开始（当前仅后端骨架）
+
+前置：Go 1.27+、可访问的 PostgreSQL 17、`make`。
+
+```bash
+cp .env.example .env          # 修改连接串；.env 不入库
+set -a && . ./.env && set +a
+make migrate                  # 显式迁移，服务启动不会自动迁移
+make serve                    # 监听 $METAWEAVE_HTTP_ADDR，默认 :8080
+curl 127.0.0.1:8080/healthz   # 存活：不依赖数据库
+curl 127.0.0.1:8080/readyz    # 就绪：带超时的数据库 Ping
+
+make check                    # fmt + vet + test + build
+METAWEAVE_TEST_DATABASE_URL=... make test-integration   # 真实 PostgreSQL，库名须以 _test 结尾
+```
+
+远程测试环境的容器化部署与限制见[测试环境部署拓扑](docs/09-execution/test-environment-topology.md)；服务、数据库、迁移和冒烟的实际验证记录见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)。
+
+## 4. 基线状态说明
 
 - **已确认**：用户在讨论中明确提出的目标或约束。
 - **方案基线**：为实现目标提出的设计建议，需经项目负责人评审后才转为正式约束。
@@ -62,7 +86,7 @@
 
 因此，“原生 PostgreSQL”“Go 后端”“通用行业平台”“公式编辑器”“AI”“信创”属于已确认方向；“具体数据库版本”“前端框架”“模型供应商”“RPO/RTO”“兼容产品清单”等仍需决策。
 
-## 4. 当前核心设计原则
+## 5. 当前核心设计原则
 
 1. 强类型平台内核，动态业务外层。
 2. 设计态与运行态分离，生产变更必须版本化发布。

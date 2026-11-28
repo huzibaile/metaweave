@@ -1,0 +1,39 @@
+[Unit]
+Description=MetaWeave low-code platform (test environment)
+Documentation=https://example.invalid/metaweave
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=metaweave
+Group=metaweave
+EnvironmentFile=/etc/metaweave/metaweave.env
+ExecStart=/usr/local/bin/metaweave serve
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+LimitNOFILE=65536
+
+# Hardening: the service only needs its own state and the loopback database.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ReadWritePaths=/var/lib/metaweave
+
+[Install]
+WantedBy=multi-user.target

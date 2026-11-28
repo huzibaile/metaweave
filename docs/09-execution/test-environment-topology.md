@@ -1,0 +1,142 @@
+# 测试环境部署拓扑
+
+> 文档编号：EXE-ENV-001　版本：v0.1.0　状态：草案　创建日期：2026-11-28
+> 关联任务：[S0-001](S0-001-engineering-skeleton.md)
+
+## 1. 决策
+
+用户确认：**所有服务与数据库部署在同一台远程测试服务器**（`<TEST_HOST>`，SSH 端口 `<SSH_PORT>`，用户 `<user>`），本机只用于写代码和构建。
+
+理由：
+
+- 一台机器即可复现“服务 + 数据库”完整链路，符合当前单人开发阶段的成本约束。
+- 数据库与服务同机可使用本地回环或 Unix socket，不必向公网暴露 5432。
+- 后续拆分数据库机器时，本拓扑仍是子集，迁移成本可控。
+
+## 2. 已知代价
+
+| 代价 | 影响 | 缓解 |
+|---|---|---|
+| 开发反馈变慢 | 每次验证需 SSH 传输或远程构建 | 本机构建 Linux 二进制后传输；不在远程反复 `go build` |
+| 单机故障即全断 | 服务与数据库同时不可用 | 明确这是测试环境，不承担可用性承诺 |
+| 资源竞争 | 数据库与服务争抢 CPU/内存 | 限制连接池、内存参数；记录容量基线 |
+| 环境与生产不同 | 不能据此声称生产就绪 | 发布前仍需独立预发布与信创矩阵验证 |
+
+## 3. 目标形态（已实施）
+
+```text
+本机（macOS, arm64）
+  └── 编辑代码、gofmt/vet/test、交叉编译 linux 二进制
+        │ ssh / scp（端口 <SSH_PORT>）
+        ▼
+测试服务器（<TEST_HOST>, Ubuntu 26.04.1, x86_64, 4 vCPU / 14 GiB）
+  ├── 容器 metaweave-postgres（postgres:17, --restart unless-stopped）
+  │     ├── 绑定 127.0.0.1:5432，卷 metaweave-pgdata
+  │     ├── metaweave        开发/演示库
+  │     └── metaweave_test   集成测试库（名称以 _test 结尾，可被测试清理）
+  └── 容器 metaweave（scratch 镜像, --network host, --restart unless-stopped）
+        └── 127.0.0.1:8080  /healthz /readyz
+```
+
+- PostgreSQL **不**监听 `0.0.0.0`，不开放公网端口。
+- 服务同样默认只监听回环；需要外部演示时通过 SSH 隧道，而不是改监听地址。
+- 本地运行集成测试时使用 SSH 本地端口转发（见第 6 节），仍连接真实 PostgreSQL。
+- 选择容器而不是 systemd 的原因：服务器 `<user>` 无免密 sudo，无法安装系统单元；Docker 27 组权限已具备。这是测试环境的临时手段，**不是**生产部署方案。
+
+## 4. 环境前置检查（登录后首先执行）
+
+在写任何文件、停任何服务之前，必须先完成清点：
+
+1. 操作系统、架构、内核、可用内存与磁盘。
+2. 是否已有 PostgreSQL、Go、Docker；版本与安装方式。
+3. 已存在的 systemd 服务、容器、监听端口。
+4. 已存在的数据库、数据库用户和数据目录。
+5. 现有定时任务与反向代理配置。
+
+**清点结果未记录前，不做删除操作。**
+
+### 4.1 2026-11-28 清点结果
+
+| 项目 | 结果 |
+|---|---|
+| 操作系统 | Ubuntu 26.04.1 LTS，Linux 7.0.0-44-generic，x86_64 |
+| 资源 | 4 vCPU，约 14 GiB 内存，`/` 剩余约 426 GB |
+| Go / make / psql | 均未安装 |
+| Docker | 29.1.3，`<user>` 属于 `docker` 组，可免 sudo；**无** compose 插件 |
+| 既有容器 / 镜像 / 卷 | 无（`docker ps -a`、`docker images`、卷列表均为空） |
+| 既有 MetaWeave 服务 | 无 systemd 单元、无二进制、无监听端口占用 |
+| sudo | 需要交互密码，自动化流程不可用 |
+| 清理动作 | **没有可确认属于本项目的残留，因此未删除任何对象** |
+
+## 5. 已有部署的清理策略
+
+用户要求“如果已经部署请帮我清理掉”，执行时必须遵循：
+
+- 只清理**可确认为 MetaWeave 项目自身**的残留：本项目部署的服务单元、容器、二进制、专用数据库和数据目录。
+- 删除前先列出对象、路径、端口、数据量和归属判断依据，并向用户确认。
+- 不批量删除“看起来没用”的服务、数据库或目录。
+- 不删除系统包管理器安装的 PostgreSQL 数据目录，除非确认其为本项目创建。
+- 不清理其他项目的数据、日志、证书、密钥或用户账号。
+- 任何 `rm -rf`、`DROP DATABASE` 前必须核对绝对路径与对象名，并保留可恢复备份（测试库除外，需确认名称以 `_test` 结尾）。
+
+## 6. 本地连接远程测试数据库
+
+```bash
+ssh -N -L 55432:127.0.0.1:5432 -p <SSH_PORT> <user>@<TEST_HOST>
+```
+
+随后在本机（密码通过 0600 文件注入，不写入仓库）：
+
+```bash
+set -a && . /tmp/mw-test.env && set +a
+export METAWEAVE_TEST_DATABASE_URL="$METAWEAVE_DATABASE_URL"
+go test -tags=integration -v ./internal/adapter/postgres/
+```
+
+连接串中的密码只通过本地环境变量或 `~/.pgpass` 提供，不写入仓库、不进入日志。
+
+## 7. 服务与环境部署方式
+
+已实现的可重复脚本位于 `deploy/test-env/`：
+
+| 脚本 | 作用 |
+|---|---|
+| `provision-postgres.sh` | 幂等创建卷、`metaweave-postgres` 容器、两个数据库、两个角色和 0600 秘密文件 |
+| `deploy-service.sh` | 用 `Dockerfile`（`FROM scratch`）构建镜像，重建 `metaweave` 容器并等待 `/readyz` |
+| `Dockerfile` | 只拷贝静态 Linux 二进制，无 shell、无 libc |
+| `metaweave.service` | systemd 单元，**当前未使用**，待具备 sudo 后启用 |
+
+- 运行用户：容器内无额外用户；宿主侧操作由 `<user>` 完成，不使用 root 登录。
+- 配置：`~/metaweave/secrets/{app,migrate,test}.env`（`0600`），由 `provision-postgres.sh` 生成，秘密不打印、不入库。
+- 迁移：`docker run --rm --network host --env-file ~/metaweave/secrets/migrate.env metaweave:test migrate`，服务启动不会自动迁移。
+- 进程管理：`--restart unless-stopped`；日志通过 `docker logs metaweave` 查看。
+- 局限：`--network host` 与容器内 root 仅用于测试环境；没有资源限制、没有日志轮转、没有 systemd 级别的开机顺序保证。
+
+## 8. 数据库账号分离
+
+| 账号 | 用途 | 权限 |
+|---|---|---|
+| `metaweave_migrate` | 执行迁移；集成测试 | 两个库 owner，可 DDL |
+| `metaweave_app` | 运行服务 | `USAGE` on schema public + DML，**无建表权限** |
+
+已验证：以 `metaweave_app` 执行 `CREATE TABLE` 返回 `ERROR: permission denied for schema public`。集成测试使用 `metaweave_migrate`，因为测试本身要建表和清理；不得让服务运行账号拥有建库、改 Schema 或超级用户权限。
+
+## 9. 验收与限制
+
+本环境完成后可以声明：
+
+- 在真实 PostgreSQL 17 上迁移、并发迁移、就绪检查通过。
+- 服务可在 Linux 上启动、响应健康检查、优雅停止。
+
+本环境**不能**支持以下声明：
+
+- 生产就绪、高可用、信创兼容、性能容量达标。
+- 独立安全评审通过。
+- 仅单机验证过的数据备份恢复能力。
+
+## 10. 待补充
+
+- 二进制校验和与部署时间（发布流水线建立后自动记录）。
+- 资源上限（容器 `--memory`/`--cpus`）与日志轮转策略。
+- 具备 sudo 后切换到 systemd 单元并停用容器，或正式采用容器化部署并补 compose。
+- 备份恢复演练（当前测试库无备份价值）。

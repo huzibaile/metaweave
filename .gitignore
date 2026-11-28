@@ -1,0 +1,13 @@
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+
+# Build and test artifacts
+/bin/
+/coverage.out
+*.test
+
+# Local scratch and OS files
+/tmp/
+.DS_Store

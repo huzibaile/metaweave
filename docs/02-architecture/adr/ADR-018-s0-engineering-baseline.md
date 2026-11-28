@@ -117,3 +117,41 @@ MetaWeave 尚无 Go 工程。当前机器已安装 `go1.27.4 darwin/arm64`，没
 - 依赖查询：pgx `v5.13.0`、goose `v3.30.2`。
 - PostgreSQL、测试和构建证据在 S0-001 完成后补充。
 - 本 ADR 的独立评审和本地验证限制不得从完成记录中省略。
+
+## 13. 修订：关于标准库包缺失的误判（2026-11-28）
+
+### 最初现象
+
+在受限文件沙箱中执行 Go 命令时出现下列错误，最初被误判为 Homebrew `go1.27.4` 工具链缺陷：
+
+```text
+testing/internal/testdeps: package testmain: cannot find package
+package testing/internal/testdeps is not in std (/Users/<user>/.brew/Cellar/go/1.27.4/libexec/src/testing/internal/testdeps)
+package metaweave/cmd/metaweave: cannot find package
+```
+
+随后在相同命令加 `GOTOOLCHAIN=go1.27.3` 后部分测试通过，加剧了误判。
+
+### 复核结果
+
+在正常文件权限下用**原始**工具链复验：
+
+```text
+$ go list testing/internal/testdeps
+testing/internal/testdeps /Users/<user>/.brew/Cellar/go/1.27.4/libexec/src/testing/internal/testdeps
+$ go test -race ./...
+ok  metaweave/internal/adapter/httpapi 2.210s
+ok  metaweave/internal/platform/config  1.705s
+$ GOOS=linux GOARCH=amd64 go build ./cmd/metaweave
+CROSS_OK  16M
+```
+
+标准库目录在两套工具链中均完整存在，`-race` 与 Linux 交叉编译在正常权限下均成功。
+
+### 结论
+
+1. **`go1.27.4` 不存在已证实的工具链缺陷**，不固定旧工具链。
+2. 该错误是受限执行环境下 Go 模块加载器误报，属于执行环境问题，不是项目代码问题。
+3. 因此撤回此前“固定 `GOTOOLCHAIN=go1.27.3`”的做法，`Makefile` 恢复使用默认工具链。
+4. 若该现象在 CI 或正常终端重现，再按工具链问题重启调查，需要的证据是：是否处于受限沙箱、`go env` 输出、`GOROOT/src` 可读性。
+5. 教训：环境类失败必须在最小隔离变量下复验，不能在单一受限环境中直接下“工具链损坏”结论并写入 ADR。
