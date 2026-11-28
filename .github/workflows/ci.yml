@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: quality (fmt, vet, unit, race, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Show toolchain
+        run: go version
+
+      - name: Check formatting
+        run: make fmt-check
+
+      - name: Vet
+        run: make vet
+
+      - name: Unit tests
+        run: make test
+
+      - name: Race detector
+        run: make race
+
+      - name: Build for host
+        run: make build
+
+      - name: Build for Linux
+        run: make cross-build
+
+  integration:
+    name: integration (real PostgreSQL 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          # Explicit CI-only placeholder. Not used by any real environment.
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+          POSTGRES_DB: metaweave_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      METAWEAVE_TEST_DATABASE_URL: postgresql://postgres:ci-only-not-a-secret@127.0.0.1:5432/metaweave_test?sslmode=disable
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify database name guard
+        run: |
+          case "${METAWEAVE_TEST_DATABASE_URL##*/}" in
+            *_test*) echo "integration database name ends with _test" ;;
+            *) echo "refusing to run: database name must end with _test" >&2; exit 1 ;;
+          esac
+
+      - name: Integration tests against real PostgreSQL
+        run: go test -tags=integration -v -count=1 ./internal/adapter/postgres/
