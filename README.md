@@ -1,10 +1,12 @@
 # MetaWeave（元织）
 
+[![CI](https://github.com/huzibaile/metaweave/actions/workflows/ci.yml/badge.svg)](https://github.com/huzibaile/metaweave/actions/workflows/ci.yml)
+
 > 通用低代码应用平台　文档基线：v0.1.0　状态：草案　更新日期：2026-11-28
 
 本项目拟使用 Go 构建一个**行业无关、元数据驱动、AI 原生、支持信创部署、原生使用 PostgreSQL** 的低代码应用平台。平台借鉴 Frappe 的设计思想，但不以完整复刻 Frappe 为目标；医院管理软件是重要的行业应用方向，而不是平台内核的唯一用途。
 
-当前仓库处于需求与架构基线阶段，本文档不代表相关能力已经实现、测试或通过任何认证。
+当前仓库处于需求与架构基线阶段：已实现的最小后端骨架（配置、`/healthz`、`/readyz`、显式迁移）见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)，其余能力均未实现，本文档不代表已通过任何认证或生产就绪。
 
 ## 1. 阅读顺序
 
@@ -57,6 +59,7 @@
 ### 工程实施
 
 - [S0-001 工程骨架任务](docs/09-execution/S0-001-engineering-skeleton.md)
+- [S0-002 GitHub 远端与 CI](docs/09-execution/S0-002-github-remote-and-ci.md)
 - [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
 - [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
 
@@ -86,7 +89,25 @@ METAWEAVE_TEST_DATABASE_URL=... make test-integration   # 真实 PostgreSQL，�
 
 因此，“原生 PostgreSQL”“Go 后端”“通用行业平台”“公式编辑器”“AI”“信创”属于已确认方向；“具体数据库版本”“前端框架”“模型供应商”“RPO/RTO”“兼容产品清单”等仍需决策。
 
-## 5. 当前核心设计原则
+## 5. 贡献流程
+
+单人开发也走同一条门禁，避免“直接改 main”：
+
+```bash
+git switch -c feat/<任务号>-<简述>     # 分支名带任务号，如 feat/S0-003-metadata-model
+# 小步实现，每步可编译、可测试
+make check                            # 提交前必须通过
+git add -A && git commit              # 提交信息写清范围与验证结果
+git push -u origin HEAD               # 推送后 CI 自动运行
+gh pr create --fill                   # 建 PR，等待质量与集成两个作业变绿
+gh pr merge --merge --delete-branch   # CI 通过后再合并
+```
+
+- CI 定义在 `.github/workflows/ci.yml`，包含格式、vet、单元测试、`-race`、本机与 Linux 构建，以及真实 PostgreSQL 17 集成测试。
+- 跳过测试、删除失败的检查、用 `--no-verify` 绕过钩子，都不算通过。
+- 高风险变更（权限、资金、数据库迁移、公式执行、AI 写入）即使 CI 全绿，也仍需人工复核后才能进入生产。
+
+## 6. 当前核心设计原则
 
 1. 强类型平台内核，动态业务外层。
 2. 设计态与运行态分离，生产变更必须版本化发布。
