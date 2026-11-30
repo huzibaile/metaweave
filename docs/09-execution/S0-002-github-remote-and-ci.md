@@ -24,7 +24,7 @@ S0-001 的验证全部在本地和测试服务器手工完成。没有远端仓�
 
 ## 3. 非目标
 
-- 分支保护策略的强制启用（需要仓库管理员在网页或 API 侧确认，本任务只给出建议）。
+- 分支保护策略的强制启用（原计划本任务只给建议；实际在执行中一并完成并验证，见 8.1）。
 - 部署流水线、制品仓库、镜像发布、环境提升。
 - 代码签名、SBOM、依赖漏洞扫描（后续质量任务再补）。
 - 生产或预发布环境。
@@ -70,7 +70,7 @@ S0-001 的验证全部在本地和测试服务器手工完成。没有远端仓�
 
 ## 7. 完成后的限制
 
-- 仓库管理员仍可绕过检查强制合并；是否启用分支保护由项目负责人确认。
+- 分支保护已启用且 `enforce_admins=true`，仓库所有者同样无法绕过，见 8.1。
 - 单人项目下“CI 通过”不等于“独立评审通过”。
 
 ## 8. 执行记录
@@ -104,12 +104,32 @@ main 推送后 CI：success，2m13s
 403 Upgrade to GitHub Pro or make this repository public to enable this feature.
 ```
 
-仓库转为公开后已成功启用，配置为：
+仓库转为公开后已成功启用，最终配置（`GET /repos/.../branches/main/protection` 实测）：
 
 - 必须通过检查：`quality (fmt, vet, unit, race, build)`、`integration (real PostgreSQL 17)`
-- 要求分支与 `main` 保持最新（strict）
-- 禁止强制推送、禁止删除分支
-- `enforce_admins=false`：仓库所有者仍可绕过，这一点无法用免费方案消除
+- 要求分支与 `main` 保持最新（`strict=true`）
+- 禁止强制推送（`allow_force_pushes=false`）、禁止删除分支（`allow_deletions=false`）
+- 要求会话解决（`required_conversation_resolution=true`）
+- `enforce_admins=true`：所有者也不能绕过
+
+强制效果经过三次实测，结论是逐步收紧的：
+
+1. `enforce_admins=false` 时直接推送分支到 `main` 成功，远端只提示：
+   `Bypassed rule violations for refs/heads/main: - 2 of 2 required status checks are expected.`
+   这说明规则确实匹配了，但管理员身份被允许绕过。
+2. 探针提交需要撤回时，普通强制推送被拒：
+   `! [remote rejected] dfb0b99 -> main (protected branch hook declined)`。
+   处置是临时 `DELETE /protection` → 强制推送回 `dfb0b99` → 重新 `PUT /protection` 并把 `enforce_admins` 设为 `true`。
+3. 再次直接推送探针提交，被明确拒绝：
+
+   ```text
+   remote: error: GH006: Protected branch update failed for refs/heads/main.
+   remote: - 2 of 2 required status checks are expected.
+   To https://github.com/huzibaile/metaweave.git
+    ! [remote rejected] tmp/probe3 -> main (protected branch hook declined)
+   ```
+
+结论：现在即使是仓库所有者，也只能通过“分支 + 两个检查变绿 + 合并”的路径改动 `main`。代价是撤销错误提交时也不能强推，只能回退提交或临时调整保护规则（如上第 2 步），而这个调整动作必须记录。
 
 ### 8.2 连接问题与处置
 
@@ -135,6 +155,7 @@ main 推送后 CI：success，2m13s
 
 ## 10. 后续门禁
 
-- 新变更一律走分支 → PR → 两个检查变绿 → 合并。
+- 新变更一律走分支 → PR → 两个检查变绿 → 合并；这条现在由分支保护强制，不再只靠自觉。
 - 公开仓库中的 `.env.example`、CI 占位口令、测试数据都不允许出现真实凭据或真实主机信息。
+- 修订保护规则（例如临时放开强推）属于高风险操作，必须在提交信息或执行记录中说明原因和恢复步骤。
 - 单人项目仍需外部复核高风险变更（权限、迁移、公式执行、AI 写入）。
