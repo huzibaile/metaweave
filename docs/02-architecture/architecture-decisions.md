@@ -27,6 +27,7 @@
 | ADR-017 | 前端框架、工作流与任务实现 | 待决策 | 在对应模块开发前以 ADR 选型，不预先锁定产品。 |
 | ADR-018 | S0 工程基线 | 已接受 | 见 [ADR-018](adr/ADR-018-s0-engineering-baseline.md)。 |
 | ADR-019 | S1 元数据与权限内核数据模型 | 已接受 | 见 [ADR-019](adr/ADR-019-s1-metadata-permission-kernel.md)。 |
+| ADR-020 | S2 业务数据 CRUD 与公式引擎 | 已接受 | 见 [ADR-020](adr/ADR-020-s2-crud-and-formula-engine.md)。 |
 
 ## 2. 当前不可绕过的不变量
 

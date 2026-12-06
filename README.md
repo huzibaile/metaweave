@@ -6,7 +6,13 @@
 
 本项目拟使用 Go 构建一个**行业无关、元数据驱动、AI 原生、支持信创部署、原生使用 PostgreSQL** 的低代码应用平台。平台借鉴 Frappe 的设计思想，但不以完整复刻 Frappe 为目标；医院管理软件是重要的行业应用方向，而不是平台内核的唯一用途。
 
-当前仓库已实现 S0 最小后端骨架（配置、`/healthz`、`/readyz`、显式迁移）与 S1 元数据/权限内核（包、资源、字段、版本发布、RBAC、审计、UI Schema API）。详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md) 与 [S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)。其余能力（设计器、公式引擎、工作流、业务动作、多租户）均未实现，本文档不代表已通过任何认证或生产就绪。
+当前仓库已实现：
+
+- S0 最小后端骨架（配置、`/healthz`、`/readyz`、显式迁移）
+- S1 元数据/权限内核（包、资源、字段、版本发布、RBAC、审计、UI Schema API）
+- S2 业务数据 CRUD 与公式引擎（发布自动建表、JSONB 业务记录、字段公式计算、公式调试 API）
+
+详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)。其余能力（设计器、工作流、业务动作、多租户）均未实现，本文档不代表已通过任何认证或生产就绪。
 
 ## 1. 阅读顺序
 
@@ -81,7 +87,14 @@ make serve                    # 监听 $METAWEAVE_HTTP_ADDR，默认 :8080
 curl 127.0.0.1:8080/healthz   # 存活：不依赖数据库
 curl 127.0.0.1:8080/readyz    # 就绪：带超时的数据库 Ping
 
-# 4. 质量门禁
+# 4. 快速体验 S2（需先发布元数据）
+# 注册包/资源/字段 -> POST /api/v1/packages, /resources, /fields
+# 发布 -> POST /api/v1/packages/{id}/publish
+# CRUD -> POST /api/v1/data/{namespace}/{resource}
+#      -> GET    /api/v1/data/{namespace}/{resource}/{id}
+# 公式 -> POST /api/v1/formula/eval {"expression":"1 + 2 * 3","context":{}}
+
+# 5. 质量门禁
 make check                    # fmt + vet + test + race + build
 METAWEAVE_TEST_DATABASE_URL=postgresql://metaweave:metaweave@localhost:5432/metaweave make test-integration
 ```
