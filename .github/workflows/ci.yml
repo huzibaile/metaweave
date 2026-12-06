@@ -87,4 +87,4 @@ jobs:
           esac
 
       - name: Integration tests against real PostgreSQL
-        run: go test -tags=integration -v -count=1 ./internal/adapter/postgres/
+        run: go test -tags=integration -v -count=1 ./internal/adapter/postgres/...

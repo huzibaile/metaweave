@@ -13,11 +13,14 @@ import (
 	"time"
 
 	"metaweave/internal/adapter/httpapi"
+	"metaweave/internal/adapter/httpapi/v1"
 	"metaweave/internal/adapter/postgres"
 	postgresaudit "metaweave/internal/adapter/postgres/audit"
+	postgresdoc "metaweave/internal/adapter/postgres/document"
 	postgresmeta "metaweave/internal/adapter/postgres/metadata"
 	postgresperm "metaweave/internal/adapter/postgres/permission"
 	auditsvc "metaweave/internal/app/audit"
+	docsvc "metaweave/internal/app/document"
 	appsvc "metaweave/internal/app/metadata"
 	permsvc "metaweave/internal/app/permission"
 	"metaweave/internal/platform/config"
@@ -73,14 +76,19 @@ func serve(ctx context.Context, cfg config.Config) error {
 	metaRepo := postgresmeta.NewRepository(database)
 	permRepo := postgresperm.NewRepository(database)
 	auditRepo := postgresaudit.NewRepository(database)
+	docSchemaRepo := postgresdoc.NewSchemaRepository(database)
+	docRecordRepo := postgresdoc.NewRecordRepository(database)
 
 	auditService := auditsvc.NewService(auditRepo)
-	metaService := appsvc.NewService(metaRepo, auditService)
+	schemaApplier := docsvc.NewSchemaApplier(database, docSchemaRepo)
+	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
 	permService := permsvc.NewService(permRepo)
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo)
 
 	services := httpapi.Services{
 		Metadata:   metaService,
 		Permission: permService,
+		Documents:  v1.DocumentServices{Schema: docSchemaRepo, Service: docService},
 	}
 
 	server := &http.Server{
