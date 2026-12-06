@@ -1,0 +1,135 @@
+// Package metadata defines the core metadata domain model.
+package metadata
+
+import (
+	"time"
+)
+
+// PackageKind classifies a package in the platform layering.
+type PackageKind string
+
+const (
+	PackageKindKernel            PackageKind = "kernel"
+	PackageKindCommon            PackageKind = "common"
+	PackageKindIndustry          PackageKind = "industry"
+	PackageKindApplication       PackageKind = "application"
+	PackageKindCustomerExtension PackageKind = "customer_extension"
+)
+
+// ResourceKind classifies a resource.
+type ResourceKind string
+
+const (
+	ResourceKindEntity       ResourceKind = "entity"
+	ResourceKindDocument     ResourceKind = "document"
+	ResourceKindWorkflowTask ResourceKind = "workflow_task"
+)
+
+// FieldType is the logical data type of a field.
+type FieldType string
+
+const (
+	FieldTypeString    FieldType = "string"
+	FieldTypeText      FieldType = "text"
+	FieldTypeInteger   FieldType = "integer"
+	FieldTypeDecimal   FieldType = "decimal"
+	FieldTypeBoolean   FieldType = "boolean"
+	FieldTypeDate      FieldType = "date"
+	FieldTypeDateTime  FieldType = "datetime"
+	FieldTypeReference FieldType = "reference"
+	FieldTypeFormula   FieldType = "formula"
+)
+
+// LifecycleState describes the state of a metadata object in design time.
+type LifecycleState string
+
+const (
+	LifecycleStateDraft      LifecycleState = "draft"
+	LifecycleStatePublished  LifecycleState = "published"
+	LifecycleStateDeprecated LifecycleState = "deprecated"
+)
+
+// Package is an installable unit of metadata and extensions.
+type Package struct {
+	ID          string
+	Namespace   string
+	Name        string
+	Kind        PackageKind
+	Description string
+	Version     string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// Resource is a logical business object described by metadata.
+type Resource struct {
+	ID          string
+	PackageID   string
+	LogicalID   string
+	Name        string
+	Kind        ResourceKind
+	Description string
+	Label       string
+	PluralLabel string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// Field is a logical field belonging to a resource.
+type Field struct {
+	ID                  string
+	ResourceID          string
+	LogicalID           string
+	Name                string
+	Label               string
+	FieldType           FieldType
+	Required            bool
+	Unique              bool
+	Indexed             bool
+	DefaultValue        string
+	Formula             string
+	ReferenceResourceID string
+	SortOrder           int
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+}
+
+// Relation defines an association between two resources.
+type Relation struct {
+	ID               string
+	PackageID        string
+	Name             string
+	SourceResourceID string
+	TargetResourceID string
+	Kind             string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+// Revision is an immutable snapshot of a package's metadata at publish time.
+type Revision struct {
+	ID        string
+	PackageID string
+	Version   string
+	Snapshot  map[string]any
+	CreatedAt time.Time
+	CreatedBy string
+}
+
+// PublishRecord tracks a publication event.
+type PublishRecord struct {
+	ID          string
+	PackageID   string
+	RevisionID  string
+	Version     string
+	PublishedAt time.Time
+	PublishedBy string
+}
+
+// PublishedPackage holds the currently published metadata for a package.
+type PublishedPackage struct {
+	Package   Package
+	Revision  Revision
+	Resources []Resource
+	Fields    []Field
+}

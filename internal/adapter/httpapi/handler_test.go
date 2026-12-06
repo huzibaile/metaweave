@@ -20,7 +20,7 @@ func (function pingFunc) Ping(ctx context.Context) error {
 func TestHealthDoesNotDependOnDatabase(t *testing.T) {
 	handler := NewHandler(pingFunc(func(context.Context) error {
 		return errors.New("database is down")
-	}))
+	}), Services{})
 	response := performRequest(handler, http.MethodGet, "/healthz")
 	assertResponse(t, response, http.StatusOK, "ok", "")
 }
@@ -61,7 +61,7 @@ func TestReadiness(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			response := performRequest(NewHandler(test.database), http.MethodGet, "/readyz")
+			response := performRequest(NewHandler(test.database, Services{}), http.MethodGet, "/readyz")
 			assertResponse(t, response, test.wantStatus, test.wantState, test.wantError)
 			if strings.Contains(response.Body.String(), "secret host") {
 				t.Fatal("internal database error leaked")
@@ -75,7 +75,7 @@ func TestReadinessHasTimeout(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	})
-	handler := newHandler(database, 20*time.Millisecond)
+	handler := newHandler(database, Services{}, 20*time.Millisecond)
 	started := time.Now()
 	response := performRequest(handler, http.MethodGet, "/readyz")
 	if time.Since(started) > time.Second {
@@ -85,7 +85,7 @@ func TestReadinessHasTimeout(t *testing.T) {
 }
 
 func TestMethodNotAllowed(t *testing.T) {
-	response := performRequest(NewHandler(nil), http.MethodPost, "/healthz")
+	response := performRequest(NewHandler(nil, Services{}), http.MethodPost, "/healthz")
 	if response.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("expected 405, got %d", response.Code)
 	}

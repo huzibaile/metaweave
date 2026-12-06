@@ -14,11 +14,16 @@ import (
 
 	"metaweave/internal/adapter/httpapi"
 	"metaweave/internal/adapter/postgres"
+	postgresaudit "metaweave/internal/adapter/postgres/audit"
+	postgresmeta "metaweave/internal/adapter/postgres/metadata"
+	postgresperm "metaweave/internal/adapter/postgres/permission"
+	auditsvc "metaweave/internal/app/audit"
+	appsvc "metaweave/internal/app/metadata"
+	permsvc "metaweave/internal/app/permission"
 	"metaweave/internal/platform/config"
 )
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if err := run(os.Args[1:]); err != nil {
 		slog.Error("command failed", "error", err)
 		os.Exit(1)
@@ -34,6 +39,7 @@ func run(arguments []string) error {
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}
+	configureLogger(cfg.LogLevel)
 
 	signalContext, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -64,9 +70,22 @@ func serve(ctx context.Context, cfg config.Config) error {
 	}
 	defer database.Close()
 
+	metaRepo := postgresmeta.NewRepository(database)
+	permRepo := postgresperm.NewRepository(database)
+	auditRepo := postgresaudit.NewRepository(database)
+
+	auditService := auditsvc.NewService(auditRepo)
+	metaService := appsvc.NewService(metaRepo, auditService)
+	permService := permsvc.NewService(permRepo)
+
+	services := httpapi.Services{
+		Metadata:   metaService,
+		Permission: permService,
+	}
+
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewHandler(database),
+		Handler:           httpapi.NewHandler(database, services),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -102,4 +121,22 @@ func serve(ctx context.Context, cfg config.Config) error {
 		slog.Info("server stopped")
 		return nil
 	}
+}
+
+func configureLogger(level config.LogLevel) {
+	var slogLevel slog.Level
+	switch level {
+	case config.LogLevelDebug:
+		slogLevel = slog.LevelDebug
+	case config.LogLevelInfo:
+		slogLevel = slog.LevelInfo
+	case config.LogLevelWarn:
+		slogLevel = slog.LevelWarn
+	case config.LogLevelError:
+		slogLevel = slog.LevelError
+	default:
+		slogLevel = slog.LevelInfo
+	}
+	opts := &slog.HandlerOptions{Level: slogLevel}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, opts)))
 }
