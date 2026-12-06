@@ -28,19 +28,26 @@ type AuditWriter interface {
 	Write(ctx context.Context, record audit.Record) error
 }
 
+// SchemaApplier creates physical tables from published metadata.
+type SchemaApplier interface {
+	Apply(ctx context.Context, pkg domain.Package, res domain.Resource, rev domain.Revision) error
+}
+
 // Service orchestrates metadata operations.
 type Service struct {
-	repo  domain.Repository
-	audit AuditWriter
-	now   func() time.Time
+	repo          domain.Repository
+	audit         AuditWriter
+	schemaApplier SchemaApplier
+	now           func() time.Time
 }
 
 // NewService creates a metadata service.
-func NewService(repo domain.Repository, audit AuditWriter) *Service {
+func NewService(repo domain.Repository, audit AuditWriter, schemaApplier SchemaApplier) *Service {
 	return &Service{
-		repo:  repo,
-		audit: audit,
-		now:   time.Now,
+		repo:          repo,
+		audit:         audit,
+		schemaApplier: schemaApplier,
+		now:           time.Now,
 	}
 }
 
@@ -134,6 +141,14 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 	}
 	if err := s.repo.CreatePublishRecord(ctx, &pr); err != nil {
 		return nil, err
+	}
+
+	if s.schemaApplier != nil {
+		for _, res := range pkg.Resources {
+			if err := s.schemaApplier.Apply(ctx, pkg.Package, res, rev); err != nil {
+				return nil, fmt.Errorf("apply schema for resource %s: %w", res.LogicalID, err)
+			}
+		}
 	}
 
 	s.writeAudit(ctx, actor, "package.publish", "mw_package", packageID, "allow", nil, map[string]any{

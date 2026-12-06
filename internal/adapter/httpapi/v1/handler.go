@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"strings"
 
+	appsdoc "metaweave/internal/app/document"
 	appsvc "metaweave/internal/app/metadata"
 	permsvc "metaweave/internal/app/permission"
+	domaindoc "metaweave/internal/domain/document"
 	domainmeta "metaweave/internal/domain/metadata"
 	domainperm "metaweave/internal/domain/permission"
 )
@@ -32,32 +34,50 @@ type PermissionService interface {
 	Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error)
 }
 
+// DocumentServices groups document-layer dependencies for handlers.
+type DocumentServices struct {
+	Schema  domaindoc.SchemaRepository
+	Service *appsdoc.Service
+}
+
 // Handler is the v1 API handler.
 type Handler struct {
+	router     *http.ServeMux
 	metadata   MetadataService
 	permission PermissionService
+	documents  DocumentServices
 }
 
 // NewHandler creates a v1 handler.
-func NewHandler(metadata MetadataService, permission PermissionService) http.Handler {
-	h := &Handler{metadata: metadata, permission: permission}
-	mux := http.NewServeMux()
+func NewHandler(metadata MetadataService, permission PermissionService, documents DocumentServices) http.Handler {
+	h := &Handler{
+		router:     http.NewServeMux(),
+		metadata:   metadata,
+		permission: permission,
+		documents:  documents,
+	}
 
 	// Metadata endpoints
-	mux.HandleFunc("POST /packages", h.registerPackage)
-	mux.HandleFunc("POST /resources", h.registerResource)
-	mux.HandleFunc("POST /fields", h.registerField)
-	mux.HandleFunc("POST /packages/{id}/publish", h.publishPackage)
-	mux.HandleFunc("GET /schema/{namespace}/{resource}", h.getSchema)
+	h.router.HandleFunc("POST /packages", h.registerPackage)
+	h.router.HandleFunc("POST /resources", h.registerResource)
+	h.router.HandleFunc("POST /fields", h.registerField)
+	h.router.HandleFunc("POST /packages/{id}/publish", h.publishPackage)
+	h.router.HandleFunc("GET /schema/{namespace}/{resource}", h.getSchema)
 
 	// Permission endpoints
-	mux.HandleFunc("POST /principals", h.createPrincipal)
-	mux.HandleFunc("POST /roles", h.createRole)
-	mux.HandleFunc("POST /role-assignments", h.assignRole)
-	mux.HandleFunc("POST /grants", h.createGrant)
-	mux.HandleFunc("GET /decisions", h.getDecision)
+	h.router.HandleFunc("POST /principals", h.createPrincipal)
+	h.router.HandleFunc("POST /roles", h.createRole)
+	h.router.HandleFunc("POST /role-assignments", h.assignRole)
+	h.router.HandleFunc("POST /grants", h.createGrant)
+	h.router.HandleFunc("GET /decisions", h.getDecision)
 
-	return mux
+	// Document endpoints
+	h.registerDocumentRoutes()
+
+	// Formula endpoints
+	h.registerFormulaRoutes()
+
+	return h.router
 }
 
 func (h *Handler) registerPackage(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +87,7 @@ func (h *Handler) registerPackage(w http.ResponseWriter, r *http.Request) {
 		Kind      string `json:"kind"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "invalid request body")
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
 	p := domainmeta.Package{
@@ -93,7 +113,7 @@ func (h *Handler) registerResource(w http.ResponseWriter, r *http.Request) {
 		PluralLabel string `json:"pluralLabel"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "invalid request body")
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
 	res := domainmeta.Resource{
@@ -122,7 +142,7 @@ func (h *Handler) registerField(w http.ResponseWriter, r *http.Request) {
 		Required   bool   `json:"required"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "invalid request body")
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
 	f := domainmeta.Field{
@@ -147,7 +167,7 @@ func (h *Handler) publishPackage(w http.ResponseWriter, r *http.Request) {
 		Version string `json:"version"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "invalid request body")
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
 	record, err := h.metadata.PublishPackage(r.Context(), id, req.Version, actor(r))
@@ -176,7 +196,7 @@ func (h *Handler) createPrincipal(w http.ResponseWriter, r *http.Request) {
 		Email string `json:"email"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "invalid request body")
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
 	p := domainperm.Principal{
@@ -199,7 +219,7 @@ func (h *Handler) createRole(w http.ResponseWriter, r *http.Request) {
 		Description string `json:"description"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "invalid request body")
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
 	role := domainperm.Role{Name: req.Name, Description: req.Description}
@@ -217,14 +237,14 @@ func (h *Handler) assignRole(w http.ResponseWriter, r *http.Request) {
 		RoleID      string `json:"roleId"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "invalid request body")
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
 	if err := h.permission.AssignRole(r.Context(), req.PrincipalID, req.RoleID, actor(r)); err != nil {
 		mapPermissionError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusNoContent, nil)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) createGrant(w http.ResponseWriter, r *http.Request) {
@@ -235,7 +255,7 @@ func (h *Handler) createGrant(w http.ResponseWriter, r *http.Request) {
 		Effect     string `json:"effect"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "invalid request body")
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
 	g := domainperm.Grant{
@@ -257,7 +277,7 @@ func (h *Handler) getDecision(w http.ResponseWriter, r *http.Request) {
 	resourceID := r.URL.Query().Get("resourceId")
 	action := r.URL.Query().Get("action")
 	if principalID == "" || resourceID == "" || action == "" {
-		writeError(w, http.StatusBadRequest, "missing_params", "principalId, resourceId and action are required")
+		writeError(w, http.StatusBadRequest, "invalid_input", "principalId, resourceId and action are required")
 		return
 	}
 	decision, err := h.permission.Decide(r.Context(), principalID, resourceID, action)

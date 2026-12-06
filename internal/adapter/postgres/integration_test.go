@@ -36,8 +36,8 @@ func TestMigrateIsRepeatableAndSerialized(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sequential migration %d: %v", run, err)
 		}
-		if version != 2 {
-			t.Fatalf("expected version 2, got %d", version)
+		if version != 4 {
+			t.Fatalf("expected version 4, got %d", version)
 		}
 	}
 	assertMigrationHistory(ctx, t, pool)
@@ -49,8 +49,8 @@ func TestMigrateIsRepeatableAndSerialized(t *testing.T) {
 		go func() {
 			<-start
 			version, err := postgres.Migrate(ctx, databaseURL)
-			if err == nil && version != 2 {
-				t.Errorf("expected concurrent version 2, got %d", version)
+			if err == nil && version != 4 {
+				t.Errorf("expected concurrent version 4, got %d", version)
 			}
 			errors <- err
 		}()
@@ -127,7 +127,7 @@ func assertMigrationHistory(ctx context.Context, t *testing.T, pool *pgxpool.Poo
 	).Scan(&version, &appliedRows); err != nil {
 		t.Fatalf("read migration history: %v", err)
 	}
-	if version != 2 || appliedRows != 2 {
+	if version != 4 || appliedRows != 4 {
 		t.Fatalf("unexpected migration history: version=%d rows=%d", version, appliedRows)
 	}
 }

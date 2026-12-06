@@ -13,7 +13,7 @@ import (
 func TestRegisterPackage(t *testing.T) {
 	repo := metadatatest.NewRepository()
 	auditRepo := audittest.NewRepository()
-	svc := NewService(repo, auditRepo)
+	svc := NewService(repo, auditRepo, nil)
 
 	pkg, err := svc.RegisterPackage(context.Background(), domain.Package{
 		Namespace: "core",
@@ -33,7 +33,7 @@ func TestRegisterPackage(t *testing.T) {
 
 func TestRegisterPackageRequiresNamespace(t *testing.T) {
 	repo := metadatatest.NewRepository()
-	svc := NewService(repo, nil)
+	svc := NewService(repo, nil, nil)
 
 	_, err := svc.RegisterPackage(context.Background(), domain.Package{Name: "No Namespace"}, "tester")
 	if err == nil {
@@ -44,7 +44,7 @@ func TestRegisterPackageRequiresNamespace(t *testing.T) {
 func TestPublishAndReadSchema(t *testing.T) {
 	repo := metadatatest.NewRepository()
 	auditRepo := audittest.NewRepository()
-	svc := NewService(repo, auditRepo)
+	svc := NewService(repo, auditRepo, nil)
 	ctx := context.Background()
 
 	pkg, err := svc.RegisterPackage(ctx, domain.Package{Namespace: "hr", Name: "HR", Kind: domain.PackageKindIndustry}, "tester")
@@ -101,7 +101,7 @@ func TestPublishAndReadSchema(t *testing.T) {
 
 func TestPublishRejectsDuplicateFieldLogicalIDs(t *testing.T) {
 	repo := metadatatest.NewRepository()
-	svc := NewService(repo, nil)
+	svc := NewService(repo, nil, nil)
 	ctx := context.Background()
 
 	pkg, _ := svc.RegisterPackage(ctx, domain.Package{Namespace: "dup", Name: "Dup", Kind: domain.PackageKindIndustry}, "tester")
@@ -117,7 +117,7 @@ func TestPublishRejectsDuplicateFieldLogicalIDs(t *testing.T) {
 
 func TestServiceUsesProvidedClock(t *testing.T) {
 	repo := metadatatest.NewRepository()
-	svc := NewService(repo, nil)
+	svc := NewService(repo, nil, nil)
 	fixed := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
 	svc.now = func() time.Time { return fixed }
 
