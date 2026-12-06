@@ -18,6 +18,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.HTTPAddr != ":8080" {
 		t.Fatalf("unexpected HTTP address: %q", cfg.HTTPAddr)
 	}
+	if cfg.LogLevel != LogLevelInfo {
+		t.Fatalf("unexpected default log level: %q", cfg.LogLevel)
+	}
 	if cfg.ConnectTimeout != 5*time.Second || cfg.ShutdownTimeout != 10*time.Second || cfg.MigrationTimeout != 5*time.Minute {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
@@ -27,6 +30,7 @@ func TestLoadOverrides(t *testing.T) {
 	cfg, err := load(environment(map[string]string{
 		"METAWEAVE_DATABASE_URL":       validDatabaseURL,
 		"METAWEAVE_HTTP_ADDR":          "127.0.0.1:9090",
+		"METAWEAVE_LOG_LEVEL":          "debug",
 		"METAWEAVE_DB_CONNECT_TIMEOUT": "2s",
 		"METAWEAVE_SHUTDOWN_TIMEOUT":   "3s",
 		"METAWEAVE_MIGRATION_TIMEOUT":  "1m",
@@ -34,7 +38,7 @@ func TestLoadOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load overrides: %v", err)
 	}
-	if cfg.HTTPAddr != "127.0.0.1:9090" || cfg.ConnectTimeout != 2*time.Second || cfg.ShutdownTimeout != 3*time.Second || cfg.MigrationTimeout != time.Minute {
+	if cfg.HTTPAddr != "127.0.0.1:9090" || cfg.LogLevel != LogLevelDebug || cfg.ConnectTimeout != 2*time.Second || cfg.ShutdownTimeout != 3*time.Second || cfg.MigrationTimeout != time.Minute {
 		t.Fatalf("overrides not applied: %+v", cfg)
 	}
 }
@@ -70,6 +74,10 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 		"zero migration timeout": {
 			"METAWEAVE_DATABASE_URL":      validDatabaseURL,
 			"METAWEAVE_MIGRATION_TIMEOUT": "0s",
+		},
+		"invalid log level": {
+			"METAWEAVE_DATABASE_URL": validDatabaseURL,
+			"METAWEAVE_LOG_LEVEL":    "verbose",
 		},
 	}
 

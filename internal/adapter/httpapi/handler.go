@@ -2,9 +2,10 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"time"
+
+	"metaweave/internal/adapter/httpapi/v1"
 )
 
 const defaultReadinessTimeout = 2 * time.Second
@@ -14,12 +15,18 @@ type Pinger interface {
 	Ping(context.Context) error
 }
 
-// NewHandler returns the service health and readiness endpoints.
-func NewHandler(database Pinger) http.Handler {
-	return newHandler(database, defaultReadinessTimeout)
+// Services holds the application services wired into HTTP handlers.
+type Services struct {
+	Metadata   v1.MetadataService
+	Permission v1.PermissionService
 }
 
-func newHandler(database Pinger, readinessTimeout time.Duration) http.Handler {
+// NewHandler returns the service HTTP handler with health, readiness and API routes.
+func NewHandler(database Pinger, services Services) http.Handler {
+	return newHandler(database, services, defaultReadinessTimeout)
+}
+
+func newHandler(database Pinger, services Services, readinessTimeout time.Duration) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, statusResponse{Status: "ok"})
@@ -38,17 +45,9 @@ func newHandler(database Pinger, readinessTimeout time.Duration) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, statusResponse{Status: "ready"})
 	})
+
+	api := v1.NewHandler(services.Metadata, services.Permission)
+	mux.Handle("/api/v1/", http.StripPrefix("/api/v1", api))
+
 	return mux
-}
-
-type statusResponse struct {
-	Status string `json:"status"`
-	Error  string `json:"error,omitempty"`
-}
-
-func writeJSON(w http.ResponseWriter, status int, response statusResponse) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(response)
 }

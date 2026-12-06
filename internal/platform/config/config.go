@@ -12,14 +12,26 @@ import (
 
 const (
 	defaultHTTPAddr         = ":8080"
+	defaultLogLevel         = "info"
 	defaultConnectTimeout   = 5 * time.Second
 	defaultShutdownTimeout  = 10 * time.Second
 	defaultMigrationTimeout = 5 * time.Minute
 )
 
+// LogLevel is a recognized logging level.
+type LogLevel string
+
+const (
+	LogLevelDebug LogLevel = "debug"
+	LogLevelInfo  LogLevel = "info"
+	LogLevelWarn  LogLevel = "warn"
+	LogLevelError LogLevel = "error"
+)
+
 // Config contains process configuration. DatabaseURL must never be logged.
 type Config struct {
 	HTTPAddr         string
+	LogLevel         LogLevel
 	DatabaseURL      string
 	ConnectTimeout   time.Duration
 	ShutdownTimeout  time.Duration
@@ -34,6 +46,7 @@ func Load() (Config, error) {
 func load(lookup func(string) (string, bool)) (Config, error) {
 	cfg := Config{
 		HTTPAddr:         defaultHTTPAddr,
+		LogLevel:         defaultLogLevel,
 		ConnectTimeout:   defaultConnectTimeout,
 		ShutdownTimeout:  defaultShutdownTimeout,
 		MigrationTimeout: defaultMigrationTimeout,
@@ -44,6 +57,13 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if err := validateHTTPAddr(cfg.HTTPAddr); err != nil {
 		return Config{}, err
+	}
+
+	if value, ok := lookup("METAWEAVE_LOG_LEVEL"); ok && value != "" {
+		if err := validateLogLevel(value); err != nil {
+			return Config{}, err
+		}
+		cfg.LogLevel = LogLevel(value)
 	}
 
 	databaseURL, ok := lookup("METAWEAVE_DATABASE_URL")
@@ -79,6 +99,15 @@ func duration(lookup func(string) (string, bool), name string, fallback time.Dur
 		return 0, fmt.Errorf("%s must be a positive duration", name)
 	}
 	return parsed, nil
+}
+
+func validateLogLevel(value string) error {
+	switch LogLevel(value) {
+	case LogLevelDebug, LogLevelInfo, LogLevelWarn, LogLevelError:
+		return nil
+	default:
+		return fmt.Errorf("METAWEAVE_LOG_LEVEL must be one of debug, info, warn, error")
+	}
 }
 
 func validateDatabaseURL(raw string) error {

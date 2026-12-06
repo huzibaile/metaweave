@@ -11,3 +11,7 @@
 # Local scratch and OS files
 /tmp/
 .DS_Store
+
+# Local Go cache used when default cache is not writable
+/.gocache/
+/.gopath/
