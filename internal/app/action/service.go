@@ -1,0 +1,318 @@
+// Package action provides the controlled business action application service.
+package action
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	domain "metaweave/internal/domain/action"
+	domainaudit "metaweave/internal/domain/audit"
+	domaindoc "metaweave/internal/domain/document"
+	domainperm "metaweave/internal/domain/permission"
+	"metaweave/internal/platform/dbtx"
+	"metaweave/internal/platform/id"
+)
+
+// Common errors.
+var (
+	ErrActionNotFound      = errors.New("action not found")
+	ErrForbidden           = errors.New("action forbidden")
+	ErrInvalidInput        = errors.New("invalid action input")
+	ErrUnknownKind         = errors.New("unknown action kind")
+	ErrNoPhysicalTable     = errors.New("resource has no published physical table")
+	ErrIdempotencyConflict = domain.ErrIdempotencyConflict
+)
+
+// PermissionDecider authorizes a principal for an action on a resource.
+type PermissionDecider interface {
+	Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error)
+}
+
+// AuditWriter records audit events.
+type AuditWriter interface {
+	Write(ctx context.Context, record domainaudit.Record) error
+}
+
+// DocumentWriter performs controlled document writes.
+type DocumentWriter interface {
+	Create(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.CreateInput) (*domaindoc.Record, error)
+	Update(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.UpdateInput) (*domaindoc.Record, error)
+	Delete(ctx context.Context, table *domaindoc.ResourceTable, id string) error
+}
+
+// Service registers and executes controlled business actions.
+type Service struct {
+	repo       domain.Repository
+	pool       *pgxpool.Pool
+	permission PermissionDecider
+	documents  DocumentWriter
+	schema     domaindoc.SchemaRepository
+	audit      AuditWriter
+	now        func() time.Time
+	runInTx    func(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// NewService creates an action service.
+func NewService(
+	repo domain.Repository,
+	pool *pgxpool.Pool,
+	permission PermissionDecider,
+	documents DocumentWriter,
+	schema domaindoc.SchemaRepository,
+	audit AuditWriter,
+) *Service {
+	s := &Service{
+		repo:       repo,
+		pool:       pool,
+		permission: permission,
+		documents:  documents,
+		schema:     schema,
+		audit:      audit,
+		now:        time.Now,
+	}
+	s.runInTx = func(ctx context.Context, fn func(ctx context.Context) error) error {
+		return dbtx.RunInTx(ctx, s.pool, fn)
+	}
+	return s
+}
+
+// RegisterAction persists a new action definition.
+func (s *Service) RegisterAction(ctx context.Context, a domain.Action, actor string) (*domain.Action, error) {
+	if strings.TrimSpace(a.Name) == "" {
+		return nil, fmt.Errorf("%w: name is required", ErrInvalidInput)
+	}
+	if strings.TrimSpace(a.ResourceID) == "" {
+		return nil, fmt.Errorf("%w: resourceId is required", ErrInvalidInput)
+	}
+	if strings.TrimSpace(a.Permission) == "" {
+		return nil, fmt.Errorf("%w: permission is required", ErrInvalidInput)
+	}
+	switch a.Kind {
+	case domain.KindDocumentCreate, domain.KindDocumentUpdate, domain.KindDocumentDelete:
+	default:
+		return nil, fmt.Errorf("%w: kind %q", ErrInvalidInput, a.Kind)
+	}
+
+	a.ID = id.New()
+	a.Enabled = true
+	a.CreatedAt = s.now()
+	a.UpdatedAt = a.CreatedAt
+	if err := s.repo.CreateAction(ctx, &a); err != nil {
+		return nil, err
+	}
+	s.writeAudit(ctx, actor, "action.register", a.ResourceID, "allow", "", map[string]any{"name": a.Name, "kind": string(a.Kind)})
+	return &a, nil
+}
+
+// GetAction returns an action by name.
+func (s *Service) GetAction(ctx context.Context, name string) (*domain.Action, error) {
+	a, err := s.repo.GetActionByName(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if a == nil {
+		return nil, ErrActionNotFound
+	}
+	return a, nil
+}
+
+// Execute authorizes, de-duplicates and runs an action inside one transaction.
+func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID string, input map[string]any) (*domain.Execution, error) {
+	action, err := s.repo.GetActionByName(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if action == nil || !action.Enabled {
+		return nil, ErrActionNotFound
+	}
+
+	decision, err := s.permission.Decide(ctx, principalID, action.ResourceID, action.Permission)
+	if err != nil {
+		return nil, fmt.Errorf("authorize action: %w", err)
+	}
+	if !decision.Allowed {
+		s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, "deny", "forbidden", map[string]any{"name": action.Name})
+		return nil, ErrForbidden
+	}
+
+	if idempotencyKey != "" {
+		existing, err := s.repo.GetExecutionByKey(ctx, action.ID, idempotencyKey)
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil {
+			if existing.Status == domain.StatusSucceeded {
+				return existing, nil
+			}
+			return nil, ErrIdempotencyConflict
+		}
+	}
+
+	execution := &domain.Execution{
+		ID:             id.New(),
+		ActionID:       action.ID,
+		IdempotencyKey: idempotencyKey,
+		PrincipalID:    principalID,
+		Input:          input,
+		Status:         domain.StatusSucceeded,
+		CreatedAt:      s.now(),
+	}
+
+	err = s.runInTx(ctx, func(txCtx context.Context) error {
+		if err := s.repo.CreateExecution(txCtx, execution); err != nil {
+			return err
+		}
+		result, err := s.dispatch(txCtx, action, principalID, input)
+		if err != nil {
+			return err
+		}
+		execution.Result = result
+		if err := s.repo.AppendEvent(txCtx, &domain.Event{
+			ID:            id.New(),
+			EventType:     string(action.Kind) + ".completed",
+			AggregateType: "resource",
+			AggregateID:   action.ResourceID,
+			Payload: map[string]any{
+				"action":    action.Name,
+				"principal": principalID,
+				"result":    result,
+			},
+			OccurredAt: s.now(),
+		}); err != nil {
+			return err
+		}
+		return s.repo.CompleteExecution(txCtx, execution)
+	})
+	if err != nil {
+		if errors.Is(err, domain.ErrIdempotencyConflict) {
+			existing, gerr := s.repo.GetExecutionByKey(ctx, action.ID, idempotencyKey)
+			if gerr == nil && existing != nil && existing.Status == domain.StatusSucceeded {
+				return existing, nil
+			}
+			return nil, ErrIdempotencyConflict
+		}
+		s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, "error", err.Error(), map[string]any{"name": action.Name})
+		return nil, err
+	}
+
+	s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, "allow", "", map[string]any{"name": action.Name, "executionId": execution.ID})
+	return execution, nil
+}
+
+// ListUnpublished returns outbox events awaiting publication.
+func (s *Service) ListUnpublished(ctx context.Context, limit int) ([]domain.Event, error) {
+	return s.repo.ListUnpublished(ctx, limit)
+}
+
+func (s *Service) dispatch(ctx context.Context, action *domain.Action, principalID string, input map[string]any) (map[string]any, error) {
+	table, err := s.schema.GetTable(ctx, action.ResourceID, "")
+	if err != nil {
+		return nil, fmt.Errorf("resolve physical table: %w", err)
+	}
+	if table == nil {
+		return nil, ErrNoPhysicalTable
+	}
+
+	switch action.Kind {
+	case domain.KindDocumentCreate:
+		data, err := dataField(input)
+		if err != nil {
+			return nil, err
+		}
+		rec, err := s.documents.Create(ctx, table, domaindoc.CreateInput{Data: data, Actor: principalID})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": rec.ID, "version": rec.Version, "data": rec.Data}, nil
+
+	case domain.KindDocumentUpdate:
+		recordID, err := stringField(input, "id")
+		if err != nil {
+			return nil, err
+		}
+		data, err := dataField(input)
+		if err != nil {
+			return nil, err
+		}
+		rec, err := s.documents.Update(ctx, table, domaindoc.UpdateInput{
+			ID:      recordID,
+			Data:    data,
+			Version: intField(input, "version"),
+			Actor:   principalID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": rec.ID, "version": rec.Version, "data": rec.Data}, nil
+
+	case domain.KindDocumentDelete:
+		recordID, err := stringField(input, "id")
+		if err != nil {
+			return nil, err
+		}
+		if err := s.documents.Delete(ctx, table, recordID); err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": recordID, "deleted": true}, nil
+	}
+	return nil, ErrUnknownKind
+}
+
+func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, effect, message string, after map[string]any) {
+	if s.audit == nil {
+		return
+	}
+	_ = s.audit.Write(ctx, domainaudit.Record{
+		PrincipalID:  principalID,
+		Action:       action,
+		ResourceKind: "action",
+		ResourceID:   resourceID,
+		Effect:       effect,
+		After:        after,
+		Severity:     domainaudit.SeverityInfo,
+		Outcome:      effect,
+		Message:      message,
+	})
+}
+
+func dataField(input map[string]any) (map[string]any, error) {
+	raw, ok := input["data"]
+	if !ok {
+		return nil, fmt.Errorf("%w: data is required", ErrInvalidInput)
+	}
+	data, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: data must be an object", ErrInvalidInput)
+	}
+	return data, nil
+}
+
+func stringField(input map[string]any, key string) (string, error) {
+	raw, ok := input[key]
+	if !ok {
+		return "", fmt.Errorf("%w: %s is required", ErrInvalidInput, key)
+	}
+	s, ok := raw.(string)
+	if !ok || strings.TrimSpace(s) == "" {
+		return "", fmt.Errorf("%w: %s must be a non-empty string", ErrInvalidInput, key)
+	}
+	return s, nil
+}
+
+func intField(input map[string]any, key string) int64 {
+	switch v := input[key].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	default:
+		return 0
+	}
+}
