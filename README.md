@@ -11,8 +11,9 @@
 - S0 最小后端骨架（配置、`/healthz`、`/readyz`、显式迁移）
 - S1 元数据/权限内核（包、资源、字段、版本发布、RBAC、审计、UI Schema API）
 - S2 业务数据 CRUD 与公式引擎（发布自动建表、JSONB 业务记录、字段公式计算、公式调试 API）
+- S3 受控业务动作与事务性 Outbox（动作注册、鉴权、幂等去重、事务内事件、异步中继）
 
-详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)。其余能力（设计器、工作流、业务动作、多租户）均未实现，本文档不代表已通过任何认证或生产就绪。
+详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)。其余能力（设计器、工作流、多租户）均未实现，本文档不代表已通过任何认证或生产就绪。
 
 ## 1. 阅读顺序
 
@@ -66,8 +67,14 @@
 
 - [S0-001 工程骨架任务](docs/09-execution/S0-001-engineering-skeleton.md)
 - [S0-002 GitHub 远端与 CI](docs/09-execution/S0-002-github-remote-and-ci.md)
+- [S1-001 元数据与权限内核](docs/09-execution/S1-001-metadata-and-permission-kernel.md)
+- [S2-001 业务数据 CRUD 与公式引擎](docs/09-execution/S2-001-crud-and-formula-engine.md)
+- [S3-001 受控业务动作与事务性 Outbox](docs/09-execution/S3-001-controlled-actions-and-outbox.md)
 - [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
 - [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
+- [ADR-019 S1 元数据与权限内核](docs/02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)
+- [ADR-020 S2 CRUD 与公式引擎](docs/02-architecture/adr/ADR-020-s2-crud-and-formula-engine.md)
+- [ADR-021 S3 受控动作与 Outbox](docs/02-architecture/adr/ADR-021-s3-controlled-actions-and-outbox.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 
@@ -94,7 +101,14 @@ curl 127.0.0.1:8080/readyz    # 就绪：带超时的数据库 Ping
 #      -> GET    /api/v1/data/{namespace}/{resource}/{id}
 # 公式 -> POST /api/v1/formula/eval {"expression":"1 + 2 * 3","context":{}}
 
-# 5. 质量门禁
+# 5. 快速体验 S3（受控动作，需先授权）
+# 注册动作 -> POST /api/v1/actions {"name":"article.create","kind":"document.create","resourceId":"...","permission":"create"}
+# 执行动作 -> POST /api/v1/actions/article.create/execute
+#             Header: Idempotency-Key: <key>, X-Actor-ID: <principal>
+#             Body:   {"input":{"data":{"title":"Hello"}}}
+# 查看事件 -> GET  /api/v1/outbox
+
+# 6. 质量门禁
 make check                    # fmt + vet + test + race + build
 METAWEAVE_TEST_DATABASE_URL=postgresql://metaweave:metaweave@localhost:5432/metaweave make test-integration
 ```
