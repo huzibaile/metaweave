@@ -2,8 +2,10 @@
 package decimal
 
 import (
+	"encoding/json"
 	"math/big"
 	"strconv"
+	"strings"
 )
 
 // Decimal is an exact rational number suitable for money and precise quantities.
@@ -87,6 +89,69 @@ func (d Decimal) FloatString(prec int) string {
 // Rat returns the underlying big.Rat. Callers must not modify it.
 func (d Decimal) Rat() *big.Rat {
 	return d.r
+}
+
+// MarshalJSON encodes a decimal as a JSON number when the value has a finite
+// decimal expansion, and as a JSON string (the exact rational form, such as
+// "1/3") otherwise. Encoding as a plain struct would drop the value, because
+// the underlying rational is unexported.
+func (d Decimal) MarshalJSON() ([]byte, error) {
+	if d.r == nil {
+		return []byte("null"), nil
+	}
+	if s, ok := finiteDecimalString(d.r); ok {
+		return []byte(s), nil
+	}
+	return json.Marshal(d.r.RatString())
+}
+
+// finiteDecimalString returns the exact decimal representation of r when its
+// denominator only has the prime factors 2 and 5.
+func finiteDecimalString(r *big.Rat) (string, bool) {
+	den := new(big.Int).Set(r.Denom())
+	two := big.NewInt(2)
+	five := big.NewInt(5)
+	mod := new(big.Int)
+
+	twos := 0
+	for mod.Mod(den, two).Sign() == 0 {
+		den.Div(den, two)
+		twos++
+	}
+	fives := 0
+	for mod.Mod(den, five).Sign() == 0 {
+		den.Div(den, five)
+		fives++
+	}
+	if den.Cmp(big.NewInt(1)) != 0 {
+		return "", false
+	}
+
+	scale := twos
+	if fives > scale {
+		scale = fives
+	}
+	pow := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale)), nil)
+	scaled := new(big.Int).Mul(r.Num(), pow)
+	scaled.Quo(scaled, r.Denom())
+
+	negative := scaled.Sign() < 0
+	if negative {
+		scaled.Neg(scaled)
+	}
+	digits := scaled.String()
+	if scale > 0 {
+		if len(digits) <= scale {
+			digits = strings.Repeat("0", scale-len(digits)+1) + digits
+		}
+		digits = digits[:len(digits)-scale] + "." + digits[len(digits)-scale:]
+		digits = strings.TrimRight(digits, "0")
+		digits = strings.TrimRight(digits, ".")
+	}
+	if negative {
+		digits = "-" + digits
+	}
+	return digits, true
 }
 
 // ErrDivideByZero is returned when dividing by zero.

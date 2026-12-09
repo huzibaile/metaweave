@@ -186,10 +186,16 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 		}); err != nil {
 			return err
 		}
-		return s.repo.CompleteExecution(txCtx, execution)
+		if err := s.repo.CompleteExecution(txCtx, execution); err != nil {
+			return err
+		}
+		// Commit the audit record with the execution so a successful action can
+		// never lack its audit trail.
+		s.writeAudit(txCtx, principalID, "action.execute", action.ResourceID, "allow", "", map[string]any{"name": action.Name, "executionId": execution.ID})
+		return nil
 	})
 	if err != nil {
-		if errors.Is(err, domain.ErrIdempotencyConflict) {
+		if errors.Is(err, domain.ErrIdempotencyConflict) && idempotencyKey != "" {
 			existing, gerr := s.repo.GetExecutionByKey(ctx, action.ID, idempotencyKey)
 			if gerr == nil && existing != nil && existing.Status == domain.StatusSucceeded {
 				return existing, nil
@@ -200,7 +206,6 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 		return nil, err
 	}
 
-	s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, "allow", "", map[string]any{"name": action.Name, "executionId": execution.ID})
 	return execution, nil
 }
 

@@ -91,7 +91,7 @@ func (h *Handler) registerPackage(w http.ResponseWriter, r *http.Request) {
 		Name      string `json:"name"`
 		Kind      string `json:"kind"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
@@ -117,7 +117,7 @@ func (h *Handler) registerResource(w http.ResponseWriter, r *http.Request) {
 		Label       string `json:"label"`
 		PluralLabel string `json:"pluralLabel"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
@@ -139,24 +139,36 @@ func (h *Handler) registerResource(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) registerField(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ResourceID string `json:"resourceId"`
-		LogicalID  string `json:"logicalId"`
-		Name       string `json:"name"`
-		Label      string `json:"label"`
-		Type       string `json:"type"`
-		Required   bool   `json:"required"`
+		ResourceID          string `json:"resourceId"`
+		LogicalID           string `json:"logicalId"`
+		Name                string `json:"name"`
+		Label               string `json:"label"`
+		Type                string `json:"type"`
+		Required            bool   `json:"required"`
+		Unique              bool   `json:"unique"`
+		Indexed             bool   `json:"indexed"`
+		DefaultValue        string `json:"defaultValue"`
+		Formula             string `json:"formula"`
+		ReferenceResourceID string `json:"referenceResourceId"`
+		SortOrder           int    `json:"sortOrder"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
 	f := domainmeta.Field{
-		ResourceID: req.ResourceID,
-		LogicalID:  req.LogicalID,
-		Name:       req.Name,
-		Label:      req.Label,
-		FieldType:  domainmeta.FieldType(req.Type),
-		Required:   req.Required,
+		ResourceID:          req.ResourceID,
+		LogicalID:           req.LogicalID,
+		Name:                req.Name,
+		Label:               req.Label,
+		FieldType:           domainmeta.FieldType(req.Type),
+		Required:            req.Required,
+		Unique:              req.Unique,
+		Indexed:             req.Indexed,
+		DefaultValue:        req.DefaultValue,
+		Formula:             req.Formula,
+		ReferenceResourceID: req.ReferenceResourceID,
+		SortOrder:           req.SortOrder,
 	}
 	created, err := h.metadata.RegisterField(r.Context(), f, actor(r))
 	if err != nil {
@@ -171,7 +183,7 @@ func (h *Handler) publishPackage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Version string `json:"version"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
@@ -200,7 +212,7 @@ func (h *Handler) createPrincipal(w http.ResponseWriter, r *http.Request) {
 		Name  string `json:"name"`
 		Email string `json:"email"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
@@ -223,7 +235,7 @@ func (h *Handler) createRole(w http.ResponseWriter, r *http.Request) {
 		Name        string `json:"name"`
 		Description string `json:"description"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
@@ -241,7 +253,7 @@ func (h *Handler) assignRole(w http.ResponseWriter, r *http.Request) {
 		PrincipalID string `json:"principalId"`
 		RoleID      string `json:"roleId"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
@@ -259,7 +271,7 @@ func (h *Handler) createGrant(w http.ResponseWriter, r *http.Request) {
 		Action     string `json:"action"`
 		Effect     string `json:"effect"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
@@ -320,10 +332,11 @@ func mapPermissionError(w http.ResponseWriter, err error) {
 	}
 }
 
-func decodeJSON(r *http.Request, dst any) error {
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	if !strings.Contains(r.Header.Get("Content-Type"), "application/json") {
 		return errors.New("content type must be application/json")
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	return json.NewDecoder(r.Body).Decode(dst)
 }
 

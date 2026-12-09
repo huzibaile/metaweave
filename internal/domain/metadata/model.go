@@ -2,6 +2,8 @@
 package metadata
 
 import (
+	"fmt"
+	"regexp"
 	"time"
 )
 
@@ -39,6 +41,16 @@ const (
 	FieldTypeReference FieldType = "reference"
 	FieldTypeFormula   FieldType = "formula"
 )
+
+// Valid reports whether t is a supported field type.
+func (t FieldType) Valid() bool {
+	switch t {
+	case FieldTypeString, FieldTypeText, FieldTypeInteger, FieldTypeDecimal,
+		FieldTypeBoolean, FieldTypeDate, FieldTypeDateTime, FieldTypeReference, FieldTypeFormula:
+		return true
+	}
+	return false
+}
 
 // LifecycleState describes the state of a metadata object in design time.
 type LifecycleState string
@@ -132,4 +144,18 @@ type PublishedPackage struct {
 	Revision  Revision
 	Resources []Resource
 	Fields    []Field
+}
+
+// identifierPattern matches SQL-safe identifiers: a lowercase letter followed
+// by lowercase letters, digits or underscores, at most 48 characters. Logical
+// IDs become physical table and column names, so quotes, spaces and hyphens
+// are rejected rather than escaped.
+var identifierPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
+
+// ValidateIdentifier reports whether value is a safe logical identifier.
+func ValidateIdentifier(kind, value string) error {
+	if !identifierPattern.MatchString(value) {
+		return fmt.Errorf("%s %q must match %s", kind, value, identifierPattern.String())
+	}
+	return nil
 }

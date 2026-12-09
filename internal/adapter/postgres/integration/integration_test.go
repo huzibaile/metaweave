@@ -5,6 +5,8 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -28,8 +30,10 @@ import (
 	domainaction "metaweave/internal/domain/action"
 	domainaudit "metaweave/internal/domain/audit"
 	domaindoc "metaweave/internal/domain/document"
+	"metaweave/internal/domain/formula"
 	domainmeta "metaweave/internal/domain/metadata"
 	domainperm "metaweave/internal/domain/permission"
+	"metaweave/internal/platform/decimal"
 )
 
 func replaceDatabaseName(databaseURL, newName string) string {
@@ -390,12 +394,8 @@ func TestDocumentCRUD(t *testing.T) {
 	if err := docService.Delete(ctx, table, rec.ID); err != nil {
 		t.Fatalf("delete record: %v", err)
 	}
-	got, err = docService.Get(ctx, table, rec.ID)
-	if err != nil {
-		t.Fatalf("get deleted record: %v", err)
-	}
-	if got != nil {
-		t.Fatalf("expected record to be deleted, got %+v", got)
+	if _, err := docService.Get(ctx, table, rec.ID); !errors.Is(err, docsvc.ErrRecordNotFound) {
+		t.Fatalf("expected ErrRecordNotFound after delete, got %v", err)
 	}
 }
 
@@ -581,5 +581,123 @@ func TestActionExecuteForbidden(t *testing.T) {
 	}
 	if eventCount != 0 {
 		t.Fatalf("expected 0 outbox events, got %d", eventCount)
+	}
+}
+
+func TestDocumentFormulaLifecycle(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+
+	metaRepo := postgresmeta.NewRepository(pool)
+	auditRepo := postgresaudit.NewRepository(pool)
+	docSchemaRepo := postgresdoc.NewSchemaRepository(pool)
+	docRecordRepo := postgresdoc.NewRecordRepository(pool)
+
+	auditService := auditsvc.NewService(auditRepo)
+	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
+	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo)
+	ctx := context.Background()
+
+	pkg, err := metaService.RegisterPackage(ctx, domainmeta.Package{Namespace: "fmla", Name: "Formula", Kind: domainmeta.PackageKindIndustry}, "admin")
+	if err != nil {
+		t.Fatalf("register package: %v", err)
+	}
+	res, err := metaService.RegisterResource(ctx, domainmeta.Resource{
+		PackageID: pkg.ID, LogicalID: "invoice", Name: "invoice",
+		Kind: domainmeta.ResourceKindEntity, Label: "Invoice",
+	}, "admin")
+	if err != nil {
+		t.Fatalf("register resource: %v", err)
+	}
+	fields := []domainmeta.Field{
+		{LogicalID: "amount", Name: "amount", FieldType: domainmeta.FieldTypeDecimal, Required: true},
+		{LogicalID: "rate", Name: "rate", FieldType: domainmeta.FieldTypeDecimal, Required: true},
+		{LogicalID: "total", Name: "total", FieldType: domainmeta.FieldTypeFormula, Formula: "amount * rate"},
+		{LogicalID: "double_total", Name: "double_total", FieldType: domainmeta.FieldTypeFormula, Formula: "total * 2"},
+	}
+	for _, f := range fields {
+		f.ResourceID = res.ID
+		if _, err := metaService.RegisterField(ctx, f, "admin"); err != nil {
+			t.Fatalf("register field %s: %v", f.LogicalID, err)
+		}
+	}
+	if _, err := metaService.PublishPackage(ctx, pkg.ID, "1.0.0", "admin"); err != nil {
+		t.Fatalf("publish package: %v", err)
+	}
+
+	table, err := docSchemaRepo.GetTable(ctx, res.ID, "")
+	if err != nil {
+		t.Fatalf("get table: %v", err)
+	}
+	if table == nil {
+		t.Fatal("expected table mapping after publish")
+	}
+	formulas := 0
+	for _, col := range table.Columns {
+		if col.Formula != "" {
+			formulas++
+		}
+	}
+	if len(table.Columns) != 4 || formulas != 2 {
+		t.Fatalf("expected 4 mapped columns and 2 formulas, got %+v", table.Columns)
+	}
+
+	rec, err := docService.Create(ctx, table, domaindoc.CreateInput{
+		Data:  map[string]any{"amount": 10, "rate": 2},
+		Actor: "admin",
+	})
+	if err != nil {
+		t.Fatalf("create record: %v", err)
+	}
+	assertDecimal(t, rec.Data["total"], 20)
+	assertDecimal(t, rec.Data["double_total"], 40)
+
+	updated, err := docService.Update(ctx, table, domaindoc.UpdateInput{
+		ID:      rec.ID,
+		Data:    map[string]any{"rate": 3},
+		Version: rec.Version,
+		Actor:   "admin",
+	})
+	if err != nil {
+		t.Fatalf("partial update: %v", err)
+	}
+	assertDecimal(t, updated.Data["amount"], 10)
+	assertDecimal(t, updated.Data["total"], 30)
+	assertDecimal(t, updated.Data["double_total"], 60)
+
+	// Publishing a second revision of the same resource must reuse the physical
+	// table without tripping the old UNIQUE (table_name) constraint.
+	if _, err := metaService.PublishPackage(ctx, pkg.ID, "1.0.1", "admin"); err != nil {
+		t.Fatalf("publish second revision: %v", err)
+	}
+	latest, err := docSchemaRepo.GetTable(ctx, res.ID, "")
+	if err != nil || latest == nil {
+		t.Fatalf("get latest table: %v %+v", err, latest)
+	}
+}
+
+func assertDecimal(t *testing.T, value any, want int64) {
+	t.Helper()
+	var got decimal.Decimal
+	switch v := value.(type) {
+	case formula.DecimalValue:
+		got = decimal.Decimal(v)
+	case formula.IntValue:
+		got = decimal.New(int64(v), 0)
+	case int64:
+		got = decimal.New(v, 0)
+	case json.Number:
+		d, err := decimal.FromString(v.String())
+		if err != nil {
+			t.Fatalf("invalid number %q: %v", v.String(), err)
+		}
+		got = d
+	default:
+		t.Fatalf("expected numeric value, got %T (%v)", value, value)
+	}
+	if got.Cmp(decimal.New(want, 0)) != 0 {
+		t.Fatalf("expected %d, got %s", want, got.String())
 	}
 }

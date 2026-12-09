@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	domain "metaweave/internal/domain/document"
@@ -47,8 +49,8 @@ func (r *RecordRepository) GetByID(ctx context.Context, tableName, id string) (*
 	var rec domain.Record
 	var dataJSON []byte
 	if err := row.Scan(&rec.ID, &rec.ResourceID, &dataJSON, &rec.Version, &rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy); err != nil {
-		if err.Error() == "no rows in result set" {
-			return nil, nil
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrRecordNotFound
 		}
 		return nil, fmt.Errorf("get record: %w", err)
 	}
@@ -103,19 +105,22 @@ func (r *RecordRepository) Update(ctx context.Context, tableName string, record 
 		return fmt.Errorf("update record: %w", err)
 	}
 	if cmd.RowsAffected() == 0 {
-		return fmt.Errorf("record not found or version conflict")
+		return domain.ErrVersionConflict
 	}
 	return nil
 }
 
 // Delete removes a record.
 func (r *RecordRepository) Delete(ctx context.Context, tableName, id string) error {
-	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
+	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		fmt.Sprintf(`DELETE FROM "%s" WHERE id=$1`, tableName),
 		id,
 	)
 	if err != nil {
 		return fmt.Errorf("delete record: %w", err)
+	}
+	if cmd.RowsAffected() == 0 {
+		return domain.ErrRecordNotFound
 	}
 	return nil
 }

@@ -2,9 +2,10 @@ package v1
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"net/http"
 
+	appsdoc "metaweave/internal/app/document"
 	domaindoc "metaweave/internal/domain/document"
 )
 
@@ -54,7 +55,7 @@ func (h *Handler) createDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req createDocumentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
@@ -64,7 +65,7 @@ func (h *Handler) createDocument(w http.ResponseWriter, r *http.Request) {
 		Actor: actor(r),
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "create failed")
+		mapDocumentError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, rec)
@@ -94,7 +95,7 @@ func (h *Handler) getDocument(w http.ResponseWriter, r *http.Request) {
 
 	rec, err := h.documents.Service.Get(ctx, table, id)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "get failed")
+		mapDocumentError(w, err)
 		return
 	}
 	if rec == nil {
@@ -132,7 +133,7 @@ func (h *Handler) updateDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req updateDocumentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
@@ -144,7 +145,7 @@ func (h *Handler) updateDocument(w http.ResponseWriter, r *http.Request) {
 		Actor:   actor(r),
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "update failed")
+		mapDocumentError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, rec)
@@ -173,8 +174,23 @@ func (h *Handler) deleteDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.documents.Service.Delete(ctx, table, id); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "delete failed")
+		mapDocumentError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func mapDocumentError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, appsdoc.ErrRecordNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "record not found")
+	case errors.Is(err, appsdoc.ErrVersionConflict):
+		writeError(w, http.StatusConflict, "version_conflict", "record was modified by another request")
+	case errors.Is(err, appsdoc.ErrUnknownField),
+		errors.Is(err, appsdoc.ErrRequiredField),
+		errors.Is(err, appsdoc.ErrInvalidFormula):
+		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")
+	}
 }

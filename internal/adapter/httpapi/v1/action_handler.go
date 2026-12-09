@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	appsaction "metaweave/internal/app/action"
 	domainaction "metaweave/internal/domain/action"
@@ -30,7 +31,7 @@ func (h *Handler) registerAction(w http.ResponseWriter, r *http.Request) {
 		Permission  string `json:"permission"`
 		Description string `json:"description"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
@@ -54,11 +55,15 @@ func (h *Handler) executeAction(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Input map[string]any `json:"input"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
 		return
 	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if strings.TrimSpace(idempotencyKey) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_input", "Idempotency-Key header is required")
+		return
+	}
 	execution, err := h.actions.Execute(r.Context(), name, idempotencyKey, actor(r), req.Input)
 	if err != nil {
 		mapActionError(w, err)

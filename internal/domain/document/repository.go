@@ -2,6 +2,13 @@ package document
 
 import (
 	"context"
+	"errors"
+)
+
+// Repository errors.
+var (
+	ErrRecordNotFound  = errors.New("record not found")
+	ErrVersionConflict = errors.New("version conflict")
 )
 
 // SchemaRepository manages physical table mappings.

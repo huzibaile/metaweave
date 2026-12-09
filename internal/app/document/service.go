@@ -2,6 +2,7 @@ package document
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -11,6 +12,15 @@ import (
 	"metaweave/internal/domain/metadata"
 	"metaweave/internal/platform/decimal"
 	"metaweave/internal/platform/id"
+)
+
+// Common errors.
+var (
+	ErrUnknownField    = errors.New("unknown field")
+	ErrRequiredField   = errors.New("required field missing")
+	ErrRecordNotFound  = errors.New("record not found")
+	ErrVersionConflict = errors.New("version conflict")
+	ErrInvalidFormula  = errors.New("invalid formula")
 )
 
 // Service handles business document CRUD.
@@ -48,56 +58,89 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 }
 
 func (s *Service) prepareData(ctx context.Context, table *domain.ResourceTable, input map[string]any, existing map[string]any) (map[string]any, error) {
-	allowed := make(map[string]domain.ColumnMapping)
+	allowed := make(map[string]domain.ColumnMapping, len(table.Columns))
 	for _, c := range table.Columns {
 		allowed[c.FieldLogicalID] = c
 	}
 	for k := range input {
 		if _, ok := allowed[k]; !ok {
-			return nil, fmt.Errorf("unknown field %q", k)
+			return nil, fmt.Errorf("%w %q", ErrUnknownField, k)
 		}
 	}
-	data := make(map[string]any)
+
+	// Start from the stored record so a partial update preserves fields the
+	// caller did not send, then overlay the submitted values.
+	data := make(map[string]any, len(existing)+len(input))
+	for k, v := range existing {
+		data[k] = v
+	}
 	for k, v := range input {
 		data[k] = v
 	}
+
 	for _, c := range table.Columns {
 		if c.Formula != "" {
-			val, err := s.evaluateColumnFormula(ctx, table, c, data)
-			if err != nil {
-				return nil, fmt.Errorf("formula %q: %w", c.FieldLogicalID, err)
-			}
-			data[c.FieldLogicalID] = val
 			continue
 		}
 		if c.Required {
 			if _, ok := data[c.FieldLogicalID]; !ok {
-				if existing != nil {
-					if _, ok := existing[c.FieldLogicalID]; !ok {
-						return nil, fmt.Errorf("required field %q missing", c.FieldLogicalID)
-					}
-					continue
-				}
-				return nil, fmt.Errorf("required field %q missing", c.FieldLogicalID)
+				return nil, fmt.Errorf("%w %q", ErrRequiredField, c.FieldLogicalID)
 			}
 		}
+	}
+
+	if err := s.applyFormulas(table, data); err != nil {
+		return nil, err
 	}
 	return data, nil
 }
 
-func (s *Service) evaluateColumnFormula(ctx context.Context, table *domain.ResourceTable, col domain.ColumnMapping, data map[string]any) (any, error) {
-	node, err := formula.NewParser(col.Formula).Parse()
-	if err != nil {
-		return nil, fmt.Errorf("parse: %w", err)
+// applyFormulas recomputes every formula column in dependency order and
+// overwrites any client-supplied value for computed fields.
+func (s *Service) applyFormulas(table *domain.ResourceTable, data map[string]any) error {
+	formulas := make(map[string]string)
+	columns := make(map[string]domain.ColumnMapping, len(table.Columns))
+	for _, c := range table.Columns {
+		columns[c.FieldLogicalID] = c
+		if c.Formula == "" {
+			continue
+		}
+		formulas[c.FieldLogicalID] = c.Formula
+		delete(data, c.FieldLogicalID)
 	}
+	if len(formulas) == 0 {
+		return nil
+	}
+
+	order, err := formula.Plan(formulas)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidFormula, err)
+	}
+
 	fields := make([]metadata.Field, 0, len(table.Columns))
 	for _, c := range table.Columns {
 		fields = append(fields, metadata.Field{LogicalID: c.FieldLogicalID, FieldType: metadata.FieldType(c.FieldType), Formula: c.Formula})
 	}
-	if err := validateFormulaFields(node, fields); err != nil {
-		return nil, err
+
+	for _, logicalID := range order {
+		value, err := s.evaluateColumnFormula(columns[logicalID], fields, data)
+		if err != nil {
+			return fmt.Errorf("formula %q: %w", logicalID, err)
+		}
+		data[logicalID] = value
 	}
-	ctxMap := formula.MapContext{}
+	return nil
+}
+
+func (s *Service) evaluateColumnFormula(col domain.ColumnMapping, fields []metadata.Field, data map[string]any) (any, error) {
+	node, err := formula.NewParser(col.Formula).Parse()
+	if err != nil {
+		return nil, fmt.Errorf("%w: parse: %v", ErrInvalidFormula, err)
+	}
+	if err := validateFormulaFields(node, fields); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidFormula, err)
+	}
+	ctxMap := make(formula.MapContext, len(data))
 	for k, v := range data {
 		ctxMap[k] = toFormulaValue(v)
 	}
@@ -147,7 +190,13 @@ func toFormulaValue(v any) any {
 func (s *Service) Get(ctx context.Context, table *domain.ResourceTable, id string) (*domain.Record, error) {
 	rec, err := s.records.GetByID(ctx, table.TableName, id)
 	if err != nil {
+		if errors.Is(err, domain.ErrRecordNotFound) || rec == nil {
+			return nil, ErrRecordNotFound
+		}
 		return nil, fmt.Errorf("get record: %w", err)
+	}
+	if rec == nil {
+		return nil, ErrRecordNotFound
 	}
 	return rec, nil
 }
@@ -156,13 +205,16 @@ func (s *Service) Get(ctx context.Context, table *domain.ResourceTable, id strin
 func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input domain.UpdateInput) (*domain.Record, error) {
 	rec, err := s.records.GetByID(ctx, table.TableName, input.ID)
 	if err != nil {
+		if errors.Is(err, domain.ErrRecordNotFound) || rec == nil {
+			return nil, ErrRecordNotFound
+		}
 		return nil, fmt.Errorf("get record: %w", err)
 	}
 	if rec == nil {
-		return nil, fmt.Errorf("record not found")
+		return nil, ErrRecordNotFound
 	}
 	if input.Version != 0 && rec.Version != input.Version {
-		return nil, fmt.Errorf("version conflict")
+		return nil, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, input.Version)
 	}
 	data, err := s.prepareData(ctx, table, input.Data, rec.Data)
 	if err != nil {
@@ -173,6 +225,9 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 	rec.UpdatedAt = time.Now().UTC()
 	rec.UpdatedBy = input.Actor
 	if err := s.records.Update(ctx, table.TableName, rec); err != nil {
+		if errors.Is(err, domain.ErrVersionConflict) {
+			return nil, ErrVersionConflict
+		}
 		return nil, fmt.Errorf("update record: %w", err)
 	}
 	return rec, nil
@@ -197,7 +252,7 @@ func (s *Service) EvaluateFormula(ctx context.Context, table *domain.ResourceTab
 	}
 	ctxMap := formula.MapContext{}
 	for k, v := range rec.Data {
-		ctxMap[k] = v
+		ctxMap[k] = toFormulaValue(v)
 	}
 	return formula.NewEvaluator().Eval(node, ctxMap)
 }

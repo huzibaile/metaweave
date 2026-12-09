@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"metaweave/internal/domain/audit"
+	"metaweave/internal/domain/formula"
 	domain "metaweave/internal/domain/metadata"
 	"metaweave/internal/platform/id"
 )
@@ -96,7 +97,9 @@ func (s *Service) RegisterField(ctx context.Context, f domain.Field, actor strin
 	return &f, nil
 }
 
-// PublishPackage creates a revision snapshot and publishes it.
+// PublishPackage creates a revision snapshot and publishes it atomically:
+// the revision, the publish record, the physical schema and the audit record
+// either all commit or all roll back.
 func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor string) (*domain.PublishRecord, error) {
 	if version == "" {
 		return nil, fmt.Errorf("%w: version is required", ErrInvalidInput)
@@ -127,10 +130,6 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 		CreatedAt: s.now(),
 		CreatedBy: actor,
 	}
-	if err := s.repo.CreateRevision(ctx, &rev); err != nil {
-		return nil, err
-	}
-
 	pr := domain.PublishRecord{
 		ID:          id.New(),
 		PackageID:   packageID,
@@ -139,23 +138,42 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 		PublishedAt: s.now(),
 		PublishedBy: actor,
 	}
-	if err := s.repo.CreatePublishRecord(ctx, &pr); err != nil {
-		return nil, err
-	}
 
-	if s.schemaApplier != nil {
-		for _, res := range pkg.Resources {
-			if err := s.schemaApplier.Apply(ctx, pkg.Package, res, rev); err != nil {
-				return nil, fmt.Errorf("apply schema for resource %s: %w", res.LogicalID, err)
+	err = s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.CreateRevision(ctx, &rev); err != nil {
+			return err
+		}
+		if err := s.repo.CreatePublishRecord(ctx, &pr); err != nil {
+			return err
+		}
+		if s.schemaApplier != nil {
+			for _, res := range pkg.Resources {
+				if err := s.schemaApplier.Apply(ctx, pkg.Package, res, rev); err != nil {
+					return fmt.Errorf("apply schema for resource %s: %w", res.LogicalID, err)
+				}
 			}
 		}
+		s.writeAudit(ctx, actor, "package.publish", "mw_package", packageID, "allow", nil, map[string]any{
+			"version":    version,
+			"revisionId": rev.ID,
+		}, "")
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	s.writeAudit(ctx, actor, "package.publish", "mw_package", packageID, "allow", nil, map[string]any{
-		"version":    version,
-		"revisionId": rev.ID,
-	}, "")
 	return &pr, nil
+}
+
+// runInTx runs fn in a transaction when the repository supports one, and
+// directly otherwise (in-memory fakes used by unit tests).
+func (s *Service) runInTx(ctx context.Context, fn func(context.Context) error) error {
+	if tx, ok := s.repo.(interface {
+		RunInTx(context.Context, func(context.Context) error) error
+	}); ok {
+		return tx.RunInTx(ctx, fn)
+	}
+	return fn(ctx)
 }
 
 // GetPublishedResourceSchema returns the published metadata for a resource.
@@ -199,11 +217,15 @@ type UIField struct {
 	Label    string `json:"label"`
 	Type     string `json:"type"`
 	Required bool   `json:"required"`
+	Formula  string `json:"formula,omitempty"`
 }
 
 func validatePackage(p domain.Package) error {
 	if strings.TrimSpace(p.Namespace) == "" {
 		return fmt.Errorf("%w: namespace is required", ErrInvalidInput)
+	}
+	if err := domain.ValidateIdentifier("namespace", p.Namespace); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
 	if strings.TrimSpace(p.Name) == "" {
 		return fmt.Errorf("%w: name is required", ErrInvalidInput)
@@ -218,6 +240,9 @@ func validateResource(r domain.Resource) error {
 	if strings.TrimSpace(r.LogicalID) == "" {
 		return fmt.Errorf("%w: logicalId is required", ErrInvalidInput)
 	}
+	if err := domain.ValidateIdentifier("resource logicalId", r.LogicalID); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
 	if strings.TrimSpace(r.Name) == "" {
 		return fmt.Errorf("%w: name is required", ErrInvalidInput)
 	}
@@ -231,20 +256,66 @@ func validateField(f domain.Field) error {
 	if strings.TrimSpace(f.LogicalID) == "" {
 		return fmt.Errorf("%w: logicalId is required", ErrInvalidInput)
 	}
+	if err := domain.ValidateIdentifier("field logicalId", f.LogicalID); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
 	if strings.TrimSpace(f.Name) == "" {
 		return fmt.Errorf("%w: name is required", ErrInvalidInput)
+	}
+	if !f.FieldType.Valid() {
+		return fmt.Errorf("%w: unsupported field type %q", ErrInvalidInput, f.FieldType)
+	}
+	if f.FieldType == domain.FieldTypeFormula {
+		if strings.TrimSpace(f.Formula) == "" {
+			return fmt.Errorf("%w: formula fields require an expression", ErrInvalidInput)
+		}
+		if _, err := formula.NewParser(f.Formula).Parse(); err != nil {
+			return fmt.Errorf("%w: formula %q: %v", ErrInvalidInput, f.LogicalID, err)
+		}
+	} else if strings.TrimSpace(f.Formula) != "" {
+		return fmt.Errorf("%w: only formula fields may define an expression (%q)", ErrInvalidInput, f.LogicalID)
 	}
 	return nil
 }
 
 func validateForPublish(pkg *domain.PublishedPackage) error {
 	seen := make(map[string]struct{})
+	byResource := make(map[string]map[string]string)
 	for _, f := range pkg.Fields {
 		key := f.ResourceID + "/" + f.LogicalID
 		if _, exists := seen[key]; exists {
 			return fmt.Errorf("%w: duplicate field logicalId %q in resource %q", ErrValidation, f.LogicalID, f.ResourceID)
 		}
 		seen[key] = struct{}{}
+		if f.FieldType == domain.FieldTypeFormula {
+			if byResource[f.ResourceID] == nil {
+				byResource[f.ResourceID] = make(map[string]string)
+			}
+			byResource[f.ResourceID][f.LogicalID] = f.Formula
+		}
+	}
+
+	for resourceID, formulas := range byResource {
+		known := make(map[string]struct{})
+		for _, f := range pkg.Fields {
+			if f.ResourceID == resourceID {
+				known[f.LogicalID] = struct{}{}
+			}
+		}
+		for logicalID, expr := range formulas {
+			node, err := formula.NewParser(expr).Parse()
+			if err != nil {
+				return fmt.Errorf("%w: formula %q: %v", ErrValidation, logicalID, err)
+			}
+			for _, ref := range formula.CollectFieldRefs(node) {
+				if _, ok := known[ref]; !ok {
+					return fmt.Errorf("%w: formula %q references unknown field %q", ErrValidation, logicalID, ref)
+				}
+			}
+		}
+		if _, err := formula.Plan(formulas); err != nil {
+			return fmt.Errorf("%w: %v", ErrValidation, err)
+		}
 	}
 	return nil
 }
@@ -303,6 +374,7 @@ func extractResourceUISchema(snapshot map[string]any, resourceLogicalID string) 
 			Label:    asString(f["label"]),
 			Type:     asString(f["fieldType"]),
 			Required: asBool(f["required"]),
+			Formula:  asString(f["formula"]),
 		})
 	}
 	return schema, nil
