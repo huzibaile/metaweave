@@ -15,14 +15,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"metaweave/internal/adapter/postgres"
+	postgresaction "metaweave/internal/adapter/postgres/action"
 	postgresaudit "metaweave/internal/adapter/postgres/audit"
 	postgresdoc "metaweave/internal/adapter/postgres/document"
 	postgresmeta "metaweave/internal/adapter/postgres/metadata"
 	postgresperm "metaweave/internal/adapter/postgres/permission"
+	actionsvc "metaweave/internal/app/action"
 	auditsvc "metaweave/internal/app/audit"
 	docsvc "metaweave/internal/app/document"
 	appsvc "metaweave/internal/app/metadata"
 	permsvc "metaweave/internal/app/permission"
+	domainaction "metaweave/internal/domain/action"
 	domainaudit "metaweave/internal/domain/audit"
 	domaindoc "metaweave/internal/domain/document"
 	domainmeta "metaweave/internal/domain/metadata"
@@ -393,5 +396,190 @@ func TestDocumentCRUD(t *testing.T) {
 	}
 	if got != nil {
 		t.Fatalf("expected record to be deleted, got %+v", got)
+	}
+}
+
+// publishArticle sets up a published resource with a physical table and returns
+// the metadata service, resource and document service wired to the pool.
+func publishArticle(t *testing.T, pool *pgxpool.Pool) (*appsvc.Service, *domainmeta.Resource, *docsvc.Service, *permsvc.Service) {
+	t.Helper()
+	metaRepo := postgresmeta.NewRepository(pool)
+	permRepo := postgresperm.NewRepository(pool)
+	auditRepo := postgresaudit.NewRepository(pool)
+	docSchemaRepo := postgresdoc.NewSchemaRepository(pool)
+	docRecordRepo := postgresdoc.NewRecordRepository(pool)
+
+	auditService := auditsvc.NewService(auditRepo)
+	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
+	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
+	permService := permsvc.NewService(permRepo)
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo)
+
+	ctx := context.Background()
+	pkg, err := metaService.RegisterPackage(ctx, domainmeta.Package{Namespace: "act", Name: "Action Test", Kind: domainmeta.PackageKindIndustry}, "admin")
+	if err != nil {
+		t.Fatalf("register package: %v", err)
+	}
+	res, err := metaService.RegisterResource(ctx, domainmeta.Resource{
+		PackageID: pkg.ID, LogicalID: "article", Name: "article",
+		Kind: domainmeta.ResourceKindEntity, Label: "Article",
+	}, "admin")
+	if err != nil {
+		t.Fatalf("register resource: %v", err)
+	}
+	if _, err := metaService.RegisterField(ctx, domainmeta.Field{
+		ResourceID: res.ID, LogicalID: "title", Name: "title", Label: "Title",
+		FieldType: domainmeta.FieldTypeString, Required: true,
+	}, "admin"); err != nil {
+		t.Fatalf("register field: %v", err)
+	}
+	if _, err := metaService.PublishPackage(ctx, pkg.ID, "1.0.0", "admin"); err != nil {
+		t.Fatalf("publish package: %v", err)
+	}
+	return metaService, res, docService, permService
+}
+
+func TestActionExecuteIdempotentAndOutbox(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+
+	_, res, docService, permService := publishArticle(t, pool)
+	actionRepo := postgresaction.NewRepository(pool)
+	auditRepo := postgresaudit.NewRepository(pool)
+	auditService := auditsvc.NewService(auditRepo)
+	docSchemaRepo := postgresdoc.NewSchemaRepository(pool)
+	actionService := actionsvc.NewService(actionRepo, pool, permService, docService, docSchemaRepo, auditService)
+
+	ctx := context.Background()
+
+	// Grant the principal permission to create on the resource.
+	principal, err := permService.CreatePrincipal(ctx, domainperm.Principal{Kind: domainperm.PrincipalKindUser, Name: "alice", Active: true})
+	if err != nil {
+		t.Fatalf("create principal: %v", err)
+	}
+	role, err := permService.CreateRole(ctx, domainperm.Role{Name: "editor"})
+	if err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	if err := permService.AssignRole(ctx, principal.ID, role.ID, "admin"); err != nil {
+		t.Fatalf("assign role: %v", err)
+	}
+	if _, err := permService.CreateGrant(ctx, domainperm.Grant{RoleID: role.ID, ResourceID: res.ID, Action: "create", Effect: domainperm.EffectAllow}, "admin"); err != nil {
+		t.Fatalf("create grant: %v", err)
+	}
+
+	if _, err := actionService.RegisterAction(ctx, domainaction.Action{
+		Name: "article.create", Kind: domainaction.KindDocumentCreate,
+		ResourceID: res.ID, Permission: "create",
+	}, "admin"); err != nil {
+		t.Fatalf("register action: %v", err)
+	}
+
+	// First execution succeeds.
+	first, err := actionService.Execute(ctx, "article.create", "key-1", principal.ID, map[string]any{"data": map[string]any{"title": "Hello"}})
+	if err != nil {
+		t.Fatalf("first execute: %v", err)
+	}
+	if first.Status != domainaction.StatusSucceeded {
+		t.Fatalf("expected succeeded, got %s", first.Status)
+	}
+
+	// Replay with the same idempotency key returns the same execution.
+	second, err := actionService.Execute(ctx, "article.create", "key-1", principal.ID, map[string]any{"data": map[string]any{"title": "Hello"}})
+	if err != nil {
+		t.Fatalf("second execute: %v", err)
+	}
+	if second.ID != first.ID {
+		t.Fatalf("expected idempotent replay, got %s and %s", first.ID, second.ID)
+	}
+
+	// Exactly one business record exists.
+	table, err := docSchemaRepo.GetTable(ctx, res.ID, "")
+	if err != nil {
+		t.Fatalf("get table: %v", err)
+	}
+	var recordCount int
+	if err := pool.QueryRow(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM "%s"`, table.TableName)).Scan(&recordCount); err != nil {
+		t.Fatalf("count records: %v", err)
+	}
+	if recordCount != 1 {
+		t.Fatalf("expected 1 record, got %d", recordCount)
+	}
+
+	// Exactly one outbox event exists.
+	var eventCount int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM mw_outbox").Scan(&eventCount); err != nil {
+		t.Fatalf("count outbox: %v", err)
+	}
+	if eventCount != 1 {
+		t.Fatalf("expected 1 outbox event, got %d", eventCount)
+	}
+
+	// Relay publishes the event.
+	relay := actionsvc.NewRelay(actionRepo, nil)
+	published, err := relay.PollOnce(ctx)
+	if err != nil {
+		t.Fatalf("relay poll: %v", err)
+	}
+	if published != 1 {
+		t.Fatalf("expected 1 published event, got %d", published)
+	}
+	var unpublished int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM mw_outbox WHERE published_at IS NULL").Scan(&unpublished); err != nil {
+		t.Fatalf("count unpublished: %v", err)
+	}
+	if unpublished != 0 {
+		t.Fatalf("expected 0 unpublished events, got %d", unpublished)
+	}
+
+	// Audit records exist for the execution.
+	var auditCount int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM mw_audit WHERE action='action.execute'").Scan(&auditCount); err != nil {
+		t.Fatalf("count audit: %v", err)
+	}
+	if auditCount < 1 {
+		t.Fatalf("expected at least 1 action audit record, got %d", auditCount)
+	}
+}
+
+func TestActionExecuteForbidden(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+
+	_, res, docService, permService := publishArticle(t, pool)
+	actionRepo := postgresaction.NewRepository(pool)
+	auditRepo := postgresaudit.NewRepository(pool)
+	auditService := auditsvc.NewService(auditRepo)
+	docSchemaRepo := postgresdoc.NewSchemaRepository(pool)
+	actionService := actionsvc.NewService(actionRepo, pool, permService, docService, docSchemaRepo, auditService)
+
+	ctx := context.Background()
+
+	// Principal exists but has no grant.
+	principal, err := permService.CreatePrincipal(ctx, domainperm.Principal{Kind: domainperm.PrincipalKindUser, Name: "bob", Active: true})
+	if err != nil {
+		t.Fatalf("create principal: %v", err)
+	}
+	if _, err := actionService.RegisterAction(ctx, domainaction.Action{
+		Name: "article.create", Kind: domainaction.KindDocumentCreate,
+		ResourceID: res.ID, Permission: "create",
+	}, "admin"); err != nil {
+		t.Fatalf("register action: %v", err)
+	}
+
+	_, err = actionService.Execute(ctx, "article.create", "key-1", principal.ID, map[string]any{"data": map[string]any{"title": "Nope"}})
+	if err == nil {
+		t.Fatal("expected forbidden error")
+	}
+
+	// No business record and no outbox event were produced.
+	var eventCount int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM mw_outbox").Scan(&eventCount); err != nil {
+		t.Fatalf("count outbox: %v", err)
+	}
+	if eventCount != 0 {
+		t.Fatalf("expected 0 outbox events, got %d", eventCount)
 	}
 }

@@ -15,10 +15,12 @@ import (
 	"metaweave/internal/adapter/httpapi"
 	"metaweave/internal/adapter/httpapi/v1"
 	"metaweave/internal/adapter/postgres"
+	postgresaction "metaweave/internal/adapter/postgres/action"
 	postgresaudit "metaweave/internal/adapter/postgres/audit"
 	postgresdoc "metaweave/internal/adapter/postgres/document"
 	postgresmeta "metaweave/internal/adapter/postgres/metadata"
 	postgresperm "metaweave/internal/adapter/postgres/permission"
+	actionsvc "metaweave/internal/app/action"
 	auditsvc "metaweave/internal/app/audit"
 	docsvc "metaweave/internal/app/document"
 	appsvc "metaweave/internal/app/metadata"
@@ -78,17 +80,27 @@ func serve(ctx context.Context, cfg config.Config) error {
 	auditRepo := postgresaudit.NewRepository(database)
 	docSchemaRepo := postgresdoc.NewSchemaRepository(database)
 	docRecordRepo := postgresdoc.NewRecordRepository(database)
+	actionRepo := postgresaction.NewRepository(database)
 
 	auditService := auditsvc.NewService(auditRepo)
 	schemaApplier := docsvc.NewSchemaApplier(database, docSchemaRepo)
 	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
 	permService := permsvc.NewService(permRepo)
 	docService := docsvc.NewService(docSchemaRepo, docRecordRepo)
+	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService)
+
+	relay := actionsvc.NewRelay(actionRepo, nil)
+	go func() {
+		if err := relay.Run(ctx); err != nil {
+			slog.Error("outbox relay stopped", "error", err)
+		}
+	}()
 
 	services := httpapi.Services{
 		Metadata:   metaService,
 		Permission: permService,
 		Documents:  v1.DocumentServices{Schema: docSchemaRepo, Service: docService},
+		Actions:    actionService,
 	}
 
 	server := &http.Server{

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	appsvc "metaweave/internal/app/metadata"
+	domainaction "metaweave/internal/domain/action"
 	domainmeta "metaweave/internal/domain/metadata"
 	domainperm "metaweave/internal/domain/permission"
 )
@@ -83,10 +84,34 @@ func (m *mockPermissionService) Decide(ctx context.Context, principalID, resourc
 	return m.decision, nil
 }
 
+type mockActionService struct {
+	executions []*domainaction.Execution
+	events     []domainaction.Event
+	err        error
+}
+
+func (m *mockActionService) RegisterAction(ctx context.Context, a domainaction.Action, actor string) (*domainaction.Action, error) {
+	a.ID = "action-1"
+	return &a, nil
+}
+
+func (m *mockActionService) Execute(ctx context.Context, name, idempotencyKey, principalID string, input map[string]any) (*domainaction.Execution, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	e := &domainaction.Execution{ID: "exec-1", Status: domainaction.StatusSucceeded}
+	m.executions = append(m.executions, e)
+	return e, nil
+}
+
+func (m *mockActionService) ListUnpublished(ctx context.Context, limit int) ([]domainaction.Event, error) {
+	return m.events, nil
+}
+
 func TestRegisterPackageEndpoint(t *testing.T) {
 	meta := &mockMetadataService{}
 	perm := &mockPermissionService{}
-	handler := NewHandler(meta, perm, DocumentServices{})
+	handler := NewHandler(meta, perm, DocumentServices{}, &mockActionService{})
 
 	body := `{"namespace":"core","name":"Core","kind":"kernel"}`
 	req := httptest.NewRequest(http.MethodPost, "/packages", strings.NewReader(body))
@@ -110,7 +135,7 @@ func TestGetSchemaEndpoint(t *testing.T) {
 		Fields:     []appsvc.UIField{{ID: "f1", Name: "title", Label: "Title", Type: "string"}},
 	}}
 	perm := &mockPermissionService{}
-	handler := NewHandler(meta, perm, DocumentServices{})
+	handler := NewHandler(meta, perm, DocumentServices{}, &mockActionService{})
 
 	req := httptest.NewRequest(http.MethodGet, "/schema/hr/employee", nil)
 	rr := httptest.NewRecorder()
@@ -131,7 +156,7 @@ func TestGetSchemaEndpoint(t *testing.T) {
 func TestDecisionEndpoint(t *testing.T) {
 	meta := &mockMetadataService{}
 	perm := &mockPermissionService{decision: domainperm.Decision{Allowed: true, Effect: domainperm.EffectAllow}}
-	handler := NewHandler(meta, perm, DocumentServices{})
+	handler := NewHandler(meta, perm, DocumentServices{}, &mockActionService{})
 
 	req := httptest.NewRequest(http.MethodGet, "/decisions?principalId=p1&resourceId=r1&action=read", nil)
 	rr := httptest.NewRecorder()
