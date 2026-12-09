@@ -111,7 +111,7 @@ func (m *mockActionService) ListUnpublished(ctx context.Context, limit int) ([]d
 func TestRegisterPackageEndpoint(t *testing.T) {
 	meta := &mockMetadataService{}
 	perm := &mockPermissionService{}
-	handler := NewHandler(meta, perm, DocumentServices{}, &mockActionService{})
+	handler := NewHandler(meta, perm, DocumentServices{}, &mockActionService{}, &mockWorkflowService{})
 
 	body := `{"namespace":"core","name":"Core","kind":"kernel"}`
 	req := httptest.NewRequest(http.MethodPost, "/packages", strings.NewReader(body))
@@ -135,7 +135,7 @@ func TestGetSchemaEndpoint(t *testing.T) {
 		Fields:     []appsvc.UIField{{ID: "f1", Name: "title", Label: "Title", Type: "string"}},
 	}}
 	perm := &mockPermissionService{}
-	handler := NewHandler(meta, perm, DocumentServices{}, &mockActionService{})
+	handler := NewHandler(meta, perm, DocumentServices{}, &mockActionService{}, &mockWorkflowService{})
 
 	req := httptest.NewRequest(http.MethodGet, "/schema/hr/employee", nil)
 	rr := httptest.NewRecorder()
@@ -156,7 +156,7 @@ func TestGetSchemaEndpoint(t *testing.T) {
 func TestDecisionEndpoint(t *testing.T) {
 	meta := &mockMetadataService{}
 	perm := &mockPermissionService{decision: domainperm.Decision{Allowed: true, Effect: domainperm.EffectAllow}}
-	handler := NewHandler(meta, perm, DocumentServices{}, &mockActionService{})
+	handler := NewHandler(meta, perm, DocumentServices{}, &mockActionService{}, &mockWorkflowService{})
 
 	req := httptest.NewRequest(http.MethodGet, "/decisions?principalId=p1&resourceId=r1&action=read", nil)
 	rr := httptest.NewRecorder()

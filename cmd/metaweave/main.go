@@ -20,11 +20,13 @@ import (
 	postgresdoc "metaweave/internal/adapter/postgres/document"
 	postgresmeta "metaweave/internal/adapter/postgres/metadata"
 	postgresperm "metaweave/internal/adapter/postgres/permission"
+	postgresworkflow "metaweave/internal/adapter/postgres/workflow"
 	actionsvc "metaweave/internal/app/action"
 	auditsvc "metaweave/internal/app/audit"
 	docsvc "metaweave/internal/app/document"
 	appsvc "metaweave/internal/app/metadata"
 	permsvc "metaweave/internal/app/permission"
+	workflowsvc "metaweave/internal/app/workflow"
 	"metaweave/internal/platform/config"
 )
 
@@ -81,6 +83,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 	docSchemaRepo := postgresdoc.NewSchemaRepository(database)
 	docRecordRepo := postgresdoc.NewRecordRepository(database)
 	actionRepo := postgresaction.NewRepository(database)
+	workflowRepo := postgresworkflow.NewRepository(database)
 
 	auditService := auditsvc.NewService(auditRepo)
 	schemaApplier := docsvc.NewSchemaApplier(database, docSchemaRepo)
@@ -88,6 +91,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 	permService := permsvc.NewService(permRepo)
 	docService := docsvc.NewService(docSchemaRepo, docRecordRepo)
 	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService)
+	workflowService := workflowsvc.NewService(workflowRepo, permService, auditService)
 
 	relay := actionsvc.NewRelay(actionRepo, nil)
 	go func() {
@@ -101,6 +105,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		Permission: permService,
 		Documents:  v1.DocumentServices{Schema: docSchemaRepo, Service: docService},
 		Actions:    actionService,
+		Workflows:  workflowService,
 	}
 
 	server := &http.Server{

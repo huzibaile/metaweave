@@ -1,0 +1,359 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"metaweave/internal/domain/audit"
+	domainperm "metaweave/internal/domain/permission"
+	domain "metaweave/internal/domain/workflow"
+)
+
+type fakeRepo struct {
+	defs       map[string]*domain.Definition
+	instances  map[string]*domain.Instance
+	histories  map[string][]domain.History
+	idsByKey   map[string]string
+	failUpdate bool
+	created    int
+}
+
+func newFakeRepo() *fakeRepo {
+	return &fakeRepo{
+		defs:      make(map[string]*domain.Definition),
+		instances: make(map[string]*domain.Instance),
+		histories: make(map[string][]domain.History),
+		idsByKey:  make(map[string]string),
+	}
+}
+
+func (f *fakeRepo) CreateDefinition(ctx context.Context, d *domain.Definition) error {
+	for _, existing := range f.defs {
+		if existing.ResourceID == d.ResourceID && existing.LogicalID == d.LogicalID {
+			return domain.ErrDefinitionExists
+		}
+	}
+	f.defs[d.ID] = d
+	return nil
+}
+
+func (f *fakeRepo) GetDefinition(ctx context.Context, id string) (*domain.Definition, error) {
+	return f.defs[id], nil
+}
+
+func (f *fakeRepo) CreateInstance(ctx context.Context, i *domain.Instance) error {
+	for _, existing := range f.instances {
+		if existing.WorkflowID == i.WorkflowID && existing.DocumentID == i.DocumentID {
+			return domain.ErrInstanceExists
+		}
+	}
+	f.created++
+	f.instances[i.ID] = i
+	return nil
+}
+
+func (f *fakeRepo) GetInstance(ctx context.Context, id string) (*domain.Instance, error) {
+	return f.instances[id], nil
+}
+
+func (f *fakeRepo) GetInstanceByDocument(ctx context.Context, workflowID, documentID string) (*domain.Instance, error) {
+	for _, i := range f.instances {
+		if i.WorkflowID == workflowID && i.DocumentID == documentID {
+			return i, nil
+		}
+	}
+	return nil, nil
+}
+
+func (f *fakeRepo) UpdateInstanceState(ctx context.Context, id, fromState, toState string, version int, updatedAt time.Time) error {
+	if f.failUpdate {
+		return domain.ErrConcurrentUpdate
+	}
+	i, ok := f.instances[id]
+	if !ok || i.Version != version || i.CurrentState != fromState {
+		return domain.ErrConcurrentUpdate
+	}
+	// Version is mirrored by the service after a successful update, as the
+	// SQL adapter only bumps it in the database.
+	i.CurrentState = toState
+	i.UpdatedAt = updatedAt
+	return nil
+}
+
+func (f *fakeRepo) AppendHistory(ctx context.Context, h *domain.History, key string) error {
+	if key != "" {
+		if _, ok := f.idsByKey[h.InstanceID+"\x00"+key]; ok {
+			return domain.ErrDuplicateTransition
+		}
+		f.idsByKey[h.InstanceID+"\x00"+key] = h.ID
+	}
+	f.histories[h.InstanceID] = append(f.histories[h.InstanceID], *h)
+	return nil
+}
+
+func (f *fakeRepo) GetHistoryByKey(ctx context.Context, instanceID, key string) (*domain.History, error) {
+	if key == "" {
+		return nil, nil
+	}
+	id, ok := f.idsByKey[instanceID+"\x00"+key]
+	if !ok {
+		return nil, nil
+	}
+	for _, h := range f.histories[instanceID] {
+		if h.ID == id {
+			copied := h
+			return &copied, nil
+		}
+	}
+	return nil, nil
+}
+
+func (f *fakeRepo) ListHistory(ctx context.Context, instanceID string) ([]domain.History, error) {
+	return f.histories[instanceID], nil
+}
+
+type fakeDecider struct {
+	allow map[string]bool
+}
+
+func (f *fakeDecider) Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error) {
+	return domainperm.Decision{Allowed: f.allow[action], Action: action, ResourceID: resourceID}, nil
+}
+
+type fakeAudit struct {
+	events []audit.Record
+	err    error
+}
+
+func (f *fakeAudit) Write(ctx context.Context, record audit.Record) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.events = append(f.events, record)
+	return nil
+}
+
+func testDefinition() domain.Definition {
+	return domain.Definition{
+		ResourceID:   "res-1",
+		LogicalID:    "article",
+		Name:         "Article approval",
+		InitialState: "draft",
+		States: []domain.State{
+			{Code: "draft", Name: "Draft"},
+			{Code: "review", Name: "In review"},
+			{Code: "approved", Name: "Approved", Final: true},
+		},
+		Transitions: []domain.Transition{
+			{Action: "submit", From: "draft", To: "review", Permission: "article.submit"},
+			{Action: "approve", From: "review", To: "approved", Permission: "article.approve"},
+		},
+	}
+}
+
+func newTestService(t *testing.T) (*Service, *fakeRepo, *fakeDecider, *fakeAudit) {
+	t.Helper()
+	repo := newFakeRepo()
+	decider := &fakeDecider{allow: map[string]bool{"article.submit": true, "article.approve": true}}
+	auditWriter := &fakeAudit{}
+	return NewService(repo, decider, auditWriter), repo, decider, auditWriter
+}
+
+func TestRegisterDefinitionRejectsInvalid(t *testing.T) {
+	svc, _, _, _ := newTestService(t)
+	cases := map[string]func(*domain.Definition){
+		"missing initial state": func(d *domain.Definition) { d.InitialState = "nope" },
+		"unknown transition target": func(d *domain.Definition) {
+			d.Transitions[0].To = "ghost"
+		},
+		"duplicate transition": func(d *domain.Definition) {
+			d.Transitions = append(d.Transitions, d.Transitions[0])
+		},
+		"final state leaves": func(d *domain.Definition) {
+			d.Transitions = append(d.Transitions, domain.Transition{Action: "reopen", From: "approved", To: "draft"})
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			def := testDefinition()
+			mutate(&def)
+			if _, err := svc.RegisterDefinition(context.Background(), def, "admin"); !errors.Is(err, ErrInvalidInput) {
+				t.Fatalf("expected ErrInvalidInput, got %v", err)
+			}
+		})
+	}
+}
+
+func TestRegisterDefinitionStoresAndAudits(t *testing.T) {
+	svc, repo, _, auditWriter := newTestService(t)
+	def, err := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if def.ID == "" || def.CreatedAt.IsZero() {
+		t.Fatalf("expected generated id and timestamp, got %+v", def)
+	}
+	if repo.defs[def.ID] == nil {
+		t.Fatal("definition not stored")
+	}
+	if len(auditWriter.events) != 1 || auditWriter.events[0].Action != "workflow.register" {
+		t.Fatalf("unexpected audit events: %+v", auditWriter.events)
+	}
+	// Registering the same logical workflow twice is rejected by the repository.
+	if _, err := svc.RegisterDefinition(context.Background(), testDefinition(), "admin"); !errors.Is(err, domain.ErrDefinitionExists) {
+		t.Fatalf("expected ErrDefinitionExists, got %v", err)
+	}
+}
+
+func TestStartIsIdempotent(t *testing.T) {
+	svc, repo, _, _ := newTestService(t)
+	def, err := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	first, err := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if first.CurrentState != "draft" || first.Version != 1 {
+		t.Fatalf("unexpected initial instance: %+v", first)
+	}
+	second, err := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("second start: %v", err)
+	}
+	if second.ID != first.ID || repo.created != 1 {
+		t.Fatalf("expected the same instance, got %+v (created=%d)", second, repo.created)
+	}
+}
+
+func TestTransitionAppliesAndRecordsHistory(t *testing.T) {
+	svc, _, _, auditWriter := newTestService(t)
+	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	inst, _ := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+
+	updated, history, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", "key-1")
+	if err != nil {
+		t.Fatalf("transition: %v", err)
+	}
+	if updated.CurrentState != "review" || updated.Version != 2 {
+		t.Fatalf("unexpected instance after transition: %+v", updated)
+	}
+	if history.FromState != "draft" || history.ToState != "review" {
+		t.Fatalf("unexpected history: %+v", history)
+	}
+	var sawTransitionAudit bool
+	for _, e := range auditWriter.events {
+		if e.Action == "workflow.transition" {
+			sawTransitionAudit = true
+		}
+	}
+	if !sawTransitionAudit {
+		t.Fatal("expected workflow.transition audit event")
+	}
+
+	items, err := svc.History(context.Background(), inst.ID)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("history: %v %+v", err, items)
+	}
+}
+
+func TestTransitionRejectsIllegalAction(t *testing.T) {
+	svc, _, _, _ := newTestService(t)
+	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	inst, _ := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "approve", "admin", ""); !errors.Is(err, domain.ErrInvalidTransition) {
+		t.Fatalf("expected ErrInvalidTransition, got %v", err)
+	}
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "unknown", "admin", ""); !errors.Is(err, domain.ErrInvalidTransition) {
+		t.Fatalf("expected ErrInvalidTransition, got %v", err)
+	}
+}
+
+func TestTransitionRejectsFinalState(t *testing.T) {
+	svc, _, _, _ := newTestService(t)
+	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	inst, _ := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "approve", "admin", ""); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "approve", "admin", ""); !errors.Is(err, domain.ErrInvalidTransition) {
+		t.Fatalf("expected final state rejection, got %v", err)
+	}
+}
+
+func TestTransitionForbiddenDoesNotChangeState(t *testing.T) {
+	svc, repo, decider, _ := newTestService(t)
+	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	inst, _ := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	decider.allow["article.submit"] = false
+
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden, got %v", err)
+	}
+	if repo.instances[inst.ID].CurrentState != "draft" {
+		t.Fatal("state changed despite forbidden transition")
+	}
+}
+
+func TestTransitionIdempotentReplay(t *testing.T) {
+	svc, repo, _, _ := newTestService(t)
+	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	inst, _ := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+
+	first, history, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", "replay-key")
+	if err != nil {
+		t.Fatalf("first transition: %v", err)
+	}
+	second, replayHistory, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", "replay-key")
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if first.CurrentState != "review" || first.Version != 2 {
+		t.Fatalf("unexpected instance after transition: %+v", first)
+	}
+	if second.CurrentState != "review" || second.Version != 2 {
+		t.Fatalf("replay changed instance: %+v", second)
+	}
+	if replayHistory.ID != history.ID {
+		t.Fatalf("expected the original history, got %+v", replayHistory)
+	}
+	if len(repo.histories[inst.ID]) != 1 {
+		t.Fatalf("expected one history row, got %d", len(repo.histories[inst.ID]))
+	}
+}
+
+func TestTransitionConcurrentUpdate(t *testing.T) {
+	svc, repo, _, _ := newTestService(t)
+	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	inst, _ := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	repo.failUpdate = true
+
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); !errors.Is(err, domain.ErrConcurrentUpdate) {
+		t.Fatalf("expected ErrConcurrentUpdate, got %v", err)
+	}
+}
+
+func TestAuditFailureFailsTransition(t *testing.T) {
+	svc, _, _, auditWriter := newTestService(t)
+	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	inst, _ := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	auditWriter.err = errors.New("audit store unavailable")
+
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); err == nil {
+		t.Fatal("expected audit failure to abort the transition")
+	}
+}
+
+func TestHistoryMissingInstance(t *testing.T) {
+	svc, _, _, _ := newTestService(t)
+	if _, err := svc.History(context.Background(), "missing"); !errors.Is(err, domain.ErrInstanceNotFound) {
+		t.Fatalf("expected ErrInstanceNotFound, got %v", err)
+	}
+}

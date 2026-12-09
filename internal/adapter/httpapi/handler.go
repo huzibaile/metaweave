@@ -21,6 +21,7 @@ type Services struct {
 	Permission v1.PermissionService
 	Documents  v1.DocumentServices
 	Actions    v1.ActionService
+	Workflows  v1.WorkflowService
 }
 
 // NewHandler returns the service HTTP handler with health, readiness and API routes.
@@ -48,7 +49,7 @@ func newHandler(database Pinger, services Services, readinessTimeout time.Durati
 		writeJSON(w, http.StatusOK, statusResponse{Status: "ready"})
 	})
 
-	api := v1.NewHandler(services.Metadata, services.Permission, services.Documents, services.Actions)
+	api := v1.NewHandler(services.Metadata, services.Permission, services.Documents, services.Actions, services.Workflows)
 	mux.Handle("/api/v1/", http.StripPrefix("/api/v1", api))
 
 	return mux

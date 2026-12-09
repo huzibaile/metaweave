@@ -47,16 +47,18 @@ type Handler struct {
 	permission PermissionService
 	documents  DocumentServices
 	actions    ActionService
+	workflows  WorkflowService
 }
 
 // NewHandler creates a v1 handler.
-func NewHandler(metadata MetadataService, permission PermissionService, documents DocumentServices, actions ActionService) http.Handler {
+func NewHandler(metadata MetadataService, permission PermissionService, documents DocumentServices, actions ActionService, workflows WorkflowService) http.Handler {
 	h := &Handler{
 		router:     http.NewServeMux(),
 		metadata:   metadata,
 		permission: permission,
 		documents:  documents,
 		actions:    actions,
+		workflows:  workflows,
 	}
 
 	// Metadata endpoints
@@ -81,6 +83,9 @@ func NewHandler(metadata MetadataService, permission PermissionService, document
 
 	// Action endpoints
 	h.registerActionRoutes()
+
+	// Workflow endpoints
+	h.registerWorkflowRoutes()
 
 	return h.router
 }
