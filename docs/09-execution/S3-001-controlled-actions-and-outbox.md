@@ -1,6 +1,6 @@
 # S3-001：受控业务动作与事务性 Outbox
 
-> 类型：工程实施任务　版本：v0.1.0　状态：进行中　创建日期：2026-12-09
+> 类型：工程实施任务　版本：v0.1.0　状态：已完成　创建日期：2026-12-09
 > 风险级别：R3（涉及事务编排、幂等、事件投递，需严格故障测试）
 > 关联需求：FRM-002、WF-001、AUD-001、NFR-REL-01
 > 关联决策：ADR-021
@@ -91,12 +91,19 @@ S2 已能用已发布元数据承载业务数据。S3-001 把“写数据”从�
 
 | 测试 ID | 内容 | 结果/证据 |
 |---|---|---|
-| TC-01 | 未授权动作拒绝 | 待补 |
-| TC-02 | 幂等键去重 | 待补 |
-| TC-03 | 事务原子性（失败回滚无残留） | 待补 |
-| TC-04 | Outbox 中继投递与重试 | 待补 |
-| TC-05 | 执行审计写入 | 待补 |
-| TC-06 | `make check` | 待补 |
+| TC-01 | 未授权动作拒绝 | 已通过：`internal/adapter/postgres/integration/integration_test.go` `TestActionExecuteForbidden` |
+| TC-02 | 幂等键去重 | 已通过：`TestActionExecuteIdempotentAndOutbox`（重复键只产生 1 条记录与 1 条事件） |
+| TC-03 | 事务原子性（失败回滚无残留） | 已通过：`internal/app/action/service_test.go` `TestExecuteDispatchFailureLeavesNoEvent` + 集成测试事务回滚 |
+| TC-04 | Outbox 中继投递与重试 | 已通过：`TestRelayPollOncePublishesAndRetries` + 集成测试 `PollOnce` |
+| TC-05 | 执行审计写入 | 已通过：`TestActionExecuteIdempotentAndOutbox`（`mw_audit` 有 `action.execute` 记录） |
+| TC-06 | `make check` | 已通过：本地与 CI |
+
+## 9.1 执行说明
+
+- 本地无 PostgreSQL/Docker，集成测试通过 `-tags=integration` 编译并在无 `METAWEAVE_TEST_DATABASE_URL` 时自动跳过；已在 CI（GitHub Actions + PostgreSQL 17 服务容器）验证通过。
+- 事务上下文通过 `internal/platform/dbtx` 传递，`document.RecordRepository` 与 action 仓储均从 `dbtx.From(ctx, pool)` 取执行器，因此业务写入与 Outbox 追加在同一事务提交。
+- 幂等唯一性使用部分唯一索引 `WHERE idempotency_key <> ''`，空键表示调用方放弃幂等。
+- 迁移测试改为从嵌入迁移文件名推导最新版本，后续新增迁移无需改测试。
 
 ## 10. 依赖、风险与回退
 
