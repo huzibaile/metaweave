@@ -313,7 +313,7 @@ func TestDocumentCRUD(t *testing.T) {
 	auditService := auditsvc.NewService(auditRepo)
 	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
 	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
-	docService := docsvc.NewService(docSchemaRepo, docRecordRepo)
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
 
 	ctx := context.Background()
 
@@ -394,7 +394,7 @@ func TestDocumentCRUD(t *testing.T) {
 		t.Fatalf("expected version increment, got %d", updated.Version)
 	}
 
-	if err := docService.Delete(ctx, table, rec.ID); err != nil {
+	if err := docService.Delete(ctx, table, rec.ID, "admin"); err != nil {
 		t.Fatalf("delete record: %v", err)
 	}
 	if _, err := docService.Get(ctx, table, rec.ID); !errors.Is(err, docsvc.ErrRecordNotFound) {
@@ -416,7 +416,7 @@ func publishArticle(t *testing.T, pool *pgxpool.Pool) (*appsvc.Service, *domainm
 	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
 	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
 	permService := permsvc.NewService(permRepo)
-	docService := docsvc.NewService(docSchemaRepo, docRecordRepo)
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
 
 	ctx := context.Background()
 	pkg, err := metaService.RegisterPackage(ctx, domainmeta.Package{Namespace: "act", Name: "Action Test", Kind: domainmeta.PackageKindIndustry}, "admin")
@@ -600,7 +600,7 @@ func TestDocumentFormulaLifecycle(t *testing.T) {
 	auditService := auditsvc.NewService(auditRepo)
 	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
 	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
-	docService := docsvc.NewService(docSchemaRepo, docRecordRepo)
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
 	ctx := context.Background()
 
 	pkg, err := metaService.RegisterPackage(ctx, domainmeta.Package{Namespace: "fmla", Name: "Formula", Kind: domainmeta.PackageKindIndustry}, "admin")
@@ -834,5 +834,106 @@ func assertDecimal(t *testing.T, value any, want int64) {
 	}
 	if got.Cmp(decimal.New(want, 0)) != 0 {
 		t.Fatalf("expected %d, got %s", want, got.String())
+	}
+}
+
+func TestDocumentLifecycle(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+	ctx := context.Background()
+
+	_, res, docService, _ := publishArticle(t, pool)
+	docSchemaRepo := postgresdoc.NewSchemaRepository(pool)
+	table, err := docSchemaRepo.GetTable(ctx, res.ID, "")
+	if err != nil || table == nil {
+		t.Fatalf("get table: %v table=%+v", err, table)
+	}
+
+	rec, err := docService.Create(ctx, table, domaindoc.CreateInput{Data: map[string]any{"title": "Lifecycle"}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	submitted, err := docService.Submit(ctx, table, rec.ID, rec.Version, "admin")
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if submitted.DocStatus != domaindoc.DocStatusSubmitted {
+		t.Fatalf("expected submitted status, got %d", submitted.DocStatus)
+	}
+	if _, err := docService.Update(ctx, table, domaindoc.UpdateInput{ID: rec.ID, Data: map[string]any{"title": "X"}, Version: submitted.Version, Actor: "admin"}); !errors.Is(err, docsvc.ErrInvalidState) {
+		t.Fatalf("expected ErrInvalidState after submit, got %v", err)
+	}
+	if _, err := docService.Submit(ctx, table, rec.ID, submitted.Version, "admin"); !errors.Is(err, docsvc.ErrInvalidState) {
+		t.Fatalf("expected ErrInvalidState resubmitting, got %v", err)
+	}
+
+	archived, err := docService.Archive(ctx, table, rec.ID, submitted.Version, "admin")
+	if err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	if !archived.IsArchived() {
+		t.Fatal("expected archived record")
+	}
+	if _, err := docService.Update(ctx, table, domaindoc.UpdateInput{ID: rec.ID, Data: map[string]any{"title": "X"}, Version: archived.Version, Actor: "admin"}); !errors.Is(err, docsvc.ErrArchived) {
+		t.Fatalf("expected ErrArchived updating archived record, got %v", err)
+	}
+	if err := docService.Delete(ctx, table, rec.ID, "admin"); !errors.Is(err, docsvc.ErrArchived) {
+		t.Fatalf("expected ErrArchived deleting archived record, got %v", err)
+	}
+	if _, err := docService.Unarchive(ctx, table, rec.ID, archived.Version, "admin"); err != nil {
+		t.Fatalf("unarchive: %v", err)
+	}
+	if _, err := docService.Cancel(ctx, table, rec.ID, archived.Version+1, "admin"); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if err := docService.Delete(ctx, table, rec.ID, "admin"); err != nil {
+		t.Fatalf("delete cancelled record: %v", err)
+	}
+	if _, err := docService.Get(ctx, table, rec.ID); !errors.Is(err, docsvc.ErrRecordNotFound) {
+		t.Fatalf("expected ErrRecordNotFound after soft delete, got %v", err)
+	}
+
+	var docStatus int
+	var archivedAt, deletedAt *time.Time
+	var version int64
+	row := pool.QueryRow(ctx, fmt.Sprintf(`SELECT docstatus, archived_at, deleted_at, version FROM "%s" WHERE id=$1`, table.TableName), rec.ID)
+	if err := row.Scan(&docStatus, &archivedAt, &deletedAt, &version); err != nil {
+		t.Fatalf("scan lifecycle row: %v", err)
+	}
+	if docStatus != domaindoc.DocStatusCancelled || deletedAt == nil || archivedAt != nil {
+		t.Fatalf("unexpected persisted lifecycle: status=%d archived=%v deleted=%v", docStatus, archivedAt, deletedAt)
+	}
+
+	// Batch: per-item results, version conflict reported without aborting others.
+	first, err := docService.Create(ctx, table, domaindoc.CreateInput{Data: map[string]any{"title": "Batch A"}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create batch doc: %v", err)
+	}
+	second, err := docService.Create(ctx, table, domaindoc.CreateInput{Data: map[string]any{"title": "Batch B"}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create batch doc: %v", err)
+	}
+	results, err := docService.Batch(ctx, table, "submit", []domaindoc.BatchItem{
+		{ID: first.ID, Version: first.Version},
+		{ID: second.ID, Version: second.Version + 9},
+	}, "admin")
+	if err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	if len(results) != 2 || !results[0].OK || results[1].OK {
+		t.Fatalf("unexpected batch results: %+v", results)
+	}
+	if got, err := docService.Get(ctx, table, second.ID); err != nil || got.DocStatus != domaindoc.DocStatusDraft {
+		t.Fatalf("expected second document to stay draft, got %+v err=%v", got, err)
+	}
+
+	var auditCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mw_audit WHERE action LIKE 'document.%'`).Scan(&auditCount); err != nil {
+		t.Fatalf("count audit: %v", err)
+	}
+	if auditCount < 6 {
+		t.Fatalf("expected at least 6 document audit events, got %d", auditCount)
 	}
 }

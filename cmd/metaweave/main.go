@@ -89,7 +89,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 	schemaApplier := docsvc.NewSchemaApplier(database, docSchemaRepo)
 	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
 	permService := permsvc.NewService(permRepo)
-	docService := docsvc.NewService(docSchemaRepo, docRecordRepo)
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
 	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService)
 	workflowService := workflowsvc.NewService(workflowRepo, permService, auditService)
 

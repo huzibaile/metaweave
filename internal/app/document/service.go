@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
+	"metaweave/internal/domain/audit"
 	domain "metaweave/internal/domain/document"
 	"metaweave/internal/domain/formula"
 	"metaweave/internal/domain/metadata"
@@ -16,22 +18,41 @@ import (
 
 // Common errors.
 var (
-	ErrUnknownField    = errors.New("unknown field")
-	ErrRequiredField   = errors.New("required field missing")
-	ErrRecordNotFound  = errors.New("record not found")
-	ErrVersionConflict = errors.New("version conflict")
-	ErrInvalidFormula  = errors.New("invalid formula")
+	ErrUnknownField       = errors.New("unknown field")
+	ErrRequiredField      = errors.New("required field missing")
+	ErrRecordNotFound     = errors.New("record not found")
+	ErrVersionConflict    = errors.New("version conflict")
+	ErrInvalidFormula     = errors.New("invalid formula")
+	ErrInvalidState       = errors.New("document state does not allow this operation")
+	ErrArchived           = errors.New("document is archived")
+	ErrBatchTooLarge      = errors.New("batch size exceeds limit")
+	ErrInvalidBatchAction = errors.New("invalid batch action")
 )
 
-// Service handles business document CRUD.
+// MaxBatchSize bounds a single batch request.
+const MaxBatchSize = 50
+
+// AuditWriter records audit events.
+type AuditWriter interface {
+	Write(ctx context.Context, record audit.Record) error
+}
+
+// Service handles business document CRUD and lifecycle.
 type Service struct {
 	schema  domain.SchemaRepository
 	records domain.RecordRepository
+	audit   AuditWriter
+	now     func() time.Time
 }
 
-// NewService returns a new document service.
-func NewService(schema domain.SchemaRepository, records domain.RecordRepository) *Service {
-	return &Service{schema: schema, records: records}
+// NewService returns a new document service. The optional audit writer records
+// lifecycle transitions.
+func NewService(schema domain.SchemaRepository, records domain.RecordRepository, auditWriter ...AuditWriter) *Service {
+	s := &Service{schema: schema, records: records, now: time.Now}
+	if len(auditWriter) > 0 {
+		s.audit = auditWriter[0]
+	}
+	return s
 }
 
 // Create creates a business record.
@@ -213,6 +234,12 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 	if rec == nil {
 		return nil, ErrRecordNotFound
 	}
+	if rec.IsArchived() {
+		return nil, ErrArchived
+	}
+	if rec.DocStatus != domain.DocStatusDraft {
+		return nil, fmt.Errorf("%w: only draft documents can be edited", ErrInvalidState)
+	}
 	if input.Version != 0 && rec.Version != input.Version {
 		return nil, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, input.Version)
 	}
@@ -225,20 +252,221 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 	rec.UpdatedAt = time.Now().UTC()
 	rec.UpdatedBy = input.Actor
 	if err := s.records.Update(ctx, table.TableName, rec); err != nil {
-		if errors.Is(err, domain.ErrVersionConflict) {
-			return nil, ErrVersionConflict
-		}
-		return nil, fmt.Errorf("update record: %w", err)
+		return nil, mapRecordError(err)
 	}
 	return rec, nil
 }
 
-// Delete removes a record.
-func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id string) error {
-	if err := s.records.Delete(ctx, table.TableName, id); err != nil {
-		return fmt.Errorf("delete record: %w", err)
+// Submit moves a draft document to submitted. Submitted documents are immutable.
+func (s *Service) Submit(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) (*domain.Record, error) {
+	return s.transition(ctx, table, id, version, actor, "document.submit", domain.DocStatusDraft, domain.DocStatusSubmitted)
+}
+
+// Cancel moves a submitted document to cancelled. Cancellation is final.
+func (s *Service) Cancel(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) (*domain.Record, error) {
+	return s.transition(ctx, table, id, version, actor, "document.cancel", domain.DocStatusSubmitted, domain.DocStatusCancelled)
+}
+
+func (s *Service) transition(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor, event string, from, to int) (*domain.Record, error) {
+	rec, err := s.Get(ctx, table, id)
+	if err != nil {
+		return nil, err
 	}
+	if rec.IsArchived() {
+		return nil, ErrArchived
+	}
+	if rec.DocStatus != from {
+		return nil, fmt.Errorf("%w: current status %d", ErrInvalidState, rec.DocStatus)
+	}
+	if version != 0 && rec.Version != version {
+		return nil, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, version)
+	}
+	expected := rec.Version
+	if version != 0 {
+		expected = version
+	}
+	now := s.now().UTC()
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.records.SetDocStatus(ctx, table.TableName, id, from, to, expected, actor, now); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, actor, event, table.ResourceID, id,
+			map[string]any{"docstatus": from}, map[string]any{"docstatus": to})
+	}); err != nil {
+		return nil, mapRecordError(err)
+	}
+	rec.DocStatus = to
+	rec.Version++
+	rec.UpdatedAt = now
+	rec.UpdatedBy = actor
+	return rec, nil
+}
+
+// Archive archives a submitted or cancelled document, making it read-only.
+func (s *Service) Archive(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) (*domain.Record, error) {
+	rec, err := s.Get(ctx, table, id)
+	if err != nil {
+		return nil, err
+	}
+	if rec.IsArchived() {
+		return nil, ErrArchived
+	}
+	if rec.DocStatus == domain.DocStatusDraft {
+		return nil, fmt.Errorf("%w: draft documents cannot be archived", ErrInvalidState)
+	}
+	if version != 0 && rec.Version != version {
+		return nil, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, version)
+	}
+	expected := rec.Version
+	if version != 0 {
+		expected = version
+	}
+	return s.setArchived(ctx, table, rec, true, expected, actor, "document.archive")
+}
+
+// Unarchive restores an archived document to normal read/write rules.
+func (s *Service) Unarchive(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) (*domain.Record, error) {
+	rec, err := s.Get(ctx, table, id)
+	if err != nil {
+		return nil, err
+	}
+	if !rec.IsArchived() {
+		return nil, fmt.Errorf("%w: document is not archived", ErrInvalidState)
+	}
+	if version != 0 && rec.Version != version {
+		return nil, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, version)
+	}
+	expected := rec.Version
+	if version != 0 {
+		expected = version
+	}
+	return s.setArchived(ctx, table, rec, false, expected, actor, "document.unarchive")
+}
+
+func (s *Service) setArchived(ctx context.Context, table *domain.ResourceTable, rec *domain.Record, archived bool, expected int64, actor, event string) (*domain.Record, error) {
+	now := s.now().UTC()
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.records.SetArchived(ctx, table.TableName, rec.ID, archived, expected, actor, now); err != nil {
+			return err
+		}
+		before := map[string]any{"archived": rec.IsArchived()}
+		return s.writeAudit(ctx, actor, event, table.ResourceID, rec.ID, before, map[string]any{"archived": archived})
+	}); err != nil {
+		return nil, mapRecordError(err)
+	}
+	if archived {
+		rec.ArchivedAt = &now
+	} else {
+		rec.ArchivedAt = nil
+	}
+	rec.Version++
+	rec.UpdatedAt = now
+	rec.UpdatedBy = actor
+	return rec, nil
+}
+
+// Delete soft-deletes a draft or cancelled, non-archived document. Submitted
+// documents must be cancelled first; archived documents must be unarchived.
+func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, actor string) error {
+	rec, err := s.Get(ctx, table, id)
+	if err != nil {
+		return err
+	}
+	if rec.IsArchived() {
+		return ErrArchived
+	}
+	if rec.DocStatus == domain.DocStatusSubmitted {
+		return fmt.Errorf("%w: submitted documents must be cancelled before deletion", ErrInvalidState)
+	}
+	now := s.now().UTC()
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.records.SoftDelete(ctx, table.TableName, id, actor, now); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, actor, "document.delete", table.ResourceID, id,
+			map[string]any{"docstatus": rec.DocStatus}, nil)
+	}); err != nil {
+		return mapRecordError(err)
+	}
+	rec.DeletedAt = &now
 	return nil
+}
+
+// Batch applies one lifecycle action to up to MaxBatchSize documents. Each item
+// is processed independently and reported separately; no single transaction
+// spans the batch.
+func (s *Service) Batch(ctx context.Context, table *domain.ResourceTable, action string, items []domain.BatchItem, actor string) ([]domain.BatchResult, error) {
+	if len(items) == 0 || len(items) > MaxBatchSize {
+		return nil, fmt.Errorf("%w: expected 1-%d items, got %d", ErrBatchTooLarge, MaxBatchSize, len(items))
+	}
+	action = strings.ToLower(strings.TrimSpace(action))
+	results := make([]domain.BatchResult, 0, len(items))
+	for _, item := range items {
+		var err error
+		switch action {
+		case "submit":
+			_, err = s.Submit(ctx, table, item.ID, item.Version, actor)
+		case "cancel":
+			_, err = s.Cancel(ctx, table, item.ID, item.Version, actor)
+		case "archive":
+			_, err = s.Archive(ctx, table, item.ID, item.Version, actor)
+		case "unarchive":
+			_, err = s.Unarchive(ctx, table, item.ID, item.Version, actor)
+		case "delete":
+			err = s.Delete(ctx, table, item.ID, actor)
+		default:
+			return nil, fmt.Errorf("%w: unknown batch action %q", ErrInvalidBatchAction, action)
+		}
+		res := domain.BatchResult{ID: item.ID, OK: err == nil}
+		if err != nil {
+			res.Error = err.Error()
+		}
+		results = append(results, res)
+	}
+	return results, nil
+}
+
+func (s *Service) runInTx(ctx context.Context, fn func(context.Context) error) error {
+	if tx, ok := s.records.(interface {
+		RunInTx(context.Context, func(context.Context) error) error
+	}); ok {
+		return tx.RunInTx(ctx, fn)
+	}
+	return fn(ctx)
+}
+
+func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, targetID string, before, after map[string]any) error {
+	if s.audit == nil {
+		return nil
+	}
+	return s.audit.Write(ctx, audit.Record{
+		Timestamp:    s.now().UTC(),
+		PrincipalID:  principalID,
+		Action:       action,
+		ResourceKind: "mw_document",
+		ResourceID:   resourceID,
+		Effect:       "allow",
+		Before:       before,
+		After:        after,
+		Message:      targetID,
+	})
+}
+
+func mapRecordError(err error) error {
+	switch {
+	case errors.Is(err, domain.ErrRecordNotFound):
+		return ErrRecordNotFound
+	case errors.Is(err, domain.ErrVersionConflict):
+		return ErrVersionConflict
+	case errors.Is(err, domain.ErrArchived):
+		return ErrArchived
+	case errors.Is(err, domain.ErrInvalidState):
+		return ErrInvalidState
+	case errors.Is(err, ErrRecordNotFound), errors.Is(err, ErrInvalidState), errors.Is(err, ErrArchived):
+		return err
+	default:
+		return fmt.Errorf("lifecycle transition: %w", err)
+	}
 }
 
 // EvaluateFormula evaluates a formula expression against a record.

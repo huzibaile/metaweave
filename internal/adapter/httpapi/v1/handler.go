@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 
-	appsdoc "metaweave/internal/app/document"
 	appsvc "metaweave/internal/app/metadata"
 	permsvc "metaweave/internal/app/permission"
 	domaindoc "metaweave/internal/domain/document"
@@ -37,7 +36,7 @@ type PermissionService interface {
 // DocumentServices groups document-layer dependencies for handlers.
 type DocumentServices struct {
 	Schema  domaindoc.SchemaRepository
-	Service *appsdoc.Service
+	Service DocumentService
 }
 
 // Handler is the v1 API handler.

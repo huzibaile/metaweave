@@ -37,17 +37,48 @@ type TableColumn struct {
 	CreatedAt       time.Time
 }
 
+// Document lifecycle statuses. Draft documents are editable; submitted and
+// cancelled documents are immutable; cancellation and archival are explicit
+// transitions.
+const (
+	DocStatusDraft     = 0
+	DocStatusSubmitted = 1
+	DocStatusCancelled = 2
+)
+
 // Record is a business document instance.
 type Record struct {
 	ID         string
 	ResourceID string
 	Data       map[string]any
 	Version    int64
+	DocStatus  int
+	ArchivedAt *time.Time
+	DeletedAt  *time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 	CreatedBy  string
 	UpdatedBy  string
 }
+
+// BatchItem identifies one document and its expected version.
+type BatchItem struct {
+	ID      string `json:"id"`
+	Version int64  `json:"version"`
+}
+
+// BatchResult reports the outcome for one batch item.
+type BatchResult struct {
+	ID    string `json:"id"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// IsDeleted reports whether the record is soft-deleted.
+func (r *Record) IsDeleted() bool { return r.DeletedAt != nil }
+
+// IsArchived reports whether the record is archived.
+func (r *Record) IsArchived() bool { return r.ArchivedAt != nil }
 
 // CreateInput is input for creating a record.
 type CreateInput struct {

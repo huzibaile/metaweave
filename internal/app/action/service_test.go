@@ -121,7 +121,7 @@ func (f *fakeDocuments) Update(ctx context.Context, table *domaindoc.ResourceTab
 	return &domaindoc.Record{ID: input.ID, Version: input.Version + 1, Data: input.Data}, nil
 }
 
-func (f *fakeDocuments) Delete(ctx context.Context, table *domaindoc.ResourceTable, id string) error {
+func (f *fakeDocuments) Delete(ctx context.Context, table *domaindoc.ResourceTable, id, actor string) error {
 	if f.err != nil {
 		return f.err
 	}

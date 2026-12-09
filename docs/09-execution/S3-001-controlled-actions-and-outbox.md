@@ -25,7 +25,7 @@ S2 已能用已发布元数据承载业务数据。S3-001 把“写数据”从�
 
 - 动作领域模型与注册表：`mw_action`。
 - 动作执行器：鉴权 → 幂等 → 事务编排 → 审计。
-- 内置命令：`document.create`、`document.update`、`document.delete`。
+- 内置命令：`document.create`、`document.update`、`document.delete`。自 S3-003 起 `document.delete` 执行软删除，并遵守“仅草稿/已撤销、未归档”的生命周期前置条件（见 ADR-023）。
 - 幂等：`mw_action_execution` 唯一约束 `(action_id, idempotency_key)`。
 - 事务性 Outbox：`mw_outbox`，事务内追加，中继异步标记发布。
 - 事务上下文抽象 `dbtx`：使仓储可加入外部事务。

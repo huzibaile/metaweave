@@ -42,7 +42,7 @@ type AuditWriter interface {
 type DocumentWriter interface {
 	Create(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.CreateInput) (*domaindoc.Record, error)
 	Update(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.UpdateInput) (*domaindoc.Record, error)
-	Delete(ctx context.Context, table *domaindoc.ResourceTable, id string) error
+	Delete(ctx context.Context, table *domaindoc.ResourceTable, id, actor string) error
 }
 
 // Service registers and executes controlled business actions.
@@ -260,7 +260,7 @@ func (s *Service) dispatch(ctx context.Context, action *domain.Action, principal
 		if err != nil {
 			return nil, err
 		}
-		if err := s.documents.Delete(ctx, table, recordID); err != nil {
+		if err := s.documents.Delete(ctx, table, recordID, principalID); err != nil {
 			return nil, err
 		}
 		return map[string]any{"id": recordID, "deleted": true}, nil

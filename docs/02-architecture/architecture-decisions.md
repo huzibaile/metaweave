@@ -29,7 +29,8 @@
 | ADR-019 | S1 元数据与权限内核数据模型 | 已接受 | 见 [ADR-019](adr/ADR-019-s1-metadata-permission-kernel.md)。 |
 | ADR-020 | S2 业务数据 CRUD 与公式引擎 | 已接受 | 见 [ADR-020](adr/ADR-020-s2-crud-and-formula-engine.md)。 |
 | ADR-021 | S3 受控业务动作与事务性 Outbox | 已接受 | 见 [ADR-021](adr/ADR-021-s3-controlled-actions-and-outbox.md)。 |
-| ADR-020 | S2 业务数据 CRUD 与公式引擎 | 已接受 | 见 [ADR-020](adr/ADR-020-s2-crud-and-formula-engine.md)。 |
+| ADR-022 | S3 工作流与文档状态机 | 已接受 | 见 [ADR-022](adr/ADR-022-s3-workflow-and-state-machine.md)。 |
+| ADR-023 | S3 文档生命周期与批量边界 | 已接受 | 见 [ADR-023](adr/ADR-023-s3-document-lifecycle-and-batch.md)。 |
 
 ## 2. 当前不可绕过的不变量
 
