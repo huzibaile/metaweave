@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	domain "metaweave/internal/domain/document"
+	"metaweave/internal/platform/dbtx"
 )
 
 // RecordRepository implements domain.RecordRepository with PostgreSQL.
@@ -27,7 +28,7 @@ func (r *RecordRepository) Create(ctx context.Context, tableName string, record 
 	if err != nil {
 		return fmt.Errorf("marshal data: %w", err)
 	}
-	_, err = r.pool.Exec(ctx,
+	_, err = dbtx.From(ctx, r.pool).Exec(ctx,
 		fmt.Sprintf(`INSERT INTO "%s" (id, resource_id, data, version, created_at, updated_at, created_by, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, tableName),
 		record.ID, record.ResourceID, dataJSON, record.Version, record.CreatedAt, record.UpdatedAt, record.CreatedBy, record.UpdatedBy,
 	)
@@ -39,7 +40,7 @@ func (r *RecordRepository) Create(ctx context.Context, tableName string, record 
 
 // GetByID retrieves a record by ID.
 func (r *RecordRepository) GetByID(ctx context.Context, tableName, id string) (*domain.Record, error) {
-	row := r.pool.QueryRow(ctx,
+	row := dbtx.From(ctx, r.pool).QueryRow(ctx,
 		fmt.Sprintf(`SELECT id, resource_id, data, version, created_at, updated_at, created_by, updated_by FROM "%s" WHERE id=$1`, tableName),
 		id,
 	)
@@ -94,7 +95,7 @@ func (r *RecordRepository) Update(ctx context.Context, tableName string, record 
 	if err != nil {
 		return fmt.Errorf("marshal data: %w", err)
 	}
-	cmd, err := r.pool.Exec(ctx,
+	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		fmt.Sprintf(`UPDATE "%s" SET data=$1, version=$2, updated_at=$3, updated_by=$4 WHERE id=$5 AND version=$6`, tableName),
 		dataJSON, record.Version, record.UpdatedAt, record.UpdatedBy, record.ID, record.Version-1,
 	)
@@ -109,7 +110,7 @@ func (r *RecordRepository) Update(ctx context.Context, tableName string, record 
 
 // Delete removes a record.
 func (r *RecordRepository) Delete(ctx context.Context, tableName, id string) error {
-	_, err := r.pool.Exec(ctx,
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		fmt.Sprintf(`DELETE FROM "%s" WHERE id=$1`, tableName),
 		id,
 	)

@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"metaweave/internal/adapter/httpapi"
 	"metaweave/internal/adapter/postgres"
+	"metaweave/migrations"
 )
 
 func TestMigrateIsRepeatableAndSerialized(t *testing.T) {
@@ -31,16 +33,17 @@ func TestMigrateIsRepeatableAndSerialized(t *testing.T) {
 		_, _ = pool.Exec(cleanupContext, "DROP TABLE IF EXISTS goose_db_version")
 	})
 
+	expected := expectedMigrationVersion(t)
 	for run := 1; run <= 2; run++ {
 		version, err := postgres.Migrate(ctx, databaseURL)
 		if err != nil {
 			t.Fatalf("sequential migration %d: %v", run, err)
 		}
-		if version != 4 {
-			t.Fatalf("expected version 4, got %d", version)
+		if version != expected {
+			t.Fatalf("expected version %d, got %d", expected, version)
 		}
 	}
-	assertMigrationHistory(ctx, t, pool)
+	assertMigrationHistory(ctx, t, pool, expected)
 
 	resetMigrationHistory(ctx, t, pool)
 	start := make(chan struct{})
@@ -49,8 +52,8 @@ func TestMigrateIsRepeatableAndSerialized(t *testing.T) {
 		go func() {
 			<-start
 			version, err := postgres.Migrate(ctx, databaseURL)
-			if err == nil && version != 4 {
-				t.Errorf("expected concurrent version 4, got %d", version)
+			if err == nil && version != expected {
+				t.Errorf("expected concurrent version %d, got %d", expected, version)
 			}
 			errors <- err
 		}()
@@ -61,7 +64,7 @@ func TestMigrateIsRepeatableAndSerialized(t *testing.T) {
 			t.Fatalf("concurrent migration: %v", err)
 		}
 	}
-	assertMigrationHistory(ctx, t, pool)
+	assertMigrationHistory(ctx, t, pool, expected)
 }
 
 func TestReadinessWithRealPostgreSQL(t *testing.T) {
@@ -117,7 +120,7 @@ func resetMigrationHistory(ctx context.Context, t *testing.T, pool *pgxpool.Pool
 	}
 }
 
-func assertMigrationHistory(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
+func assertMigrationHistory(ctx context.Context, t *testing.T, pool *pgxpool.Pool, expected int64) {
 	t.Helper()
 	// goose records a baseline row for version 0 plus one row per applied migration.
 	var version int64
@@ -127,7 +130,32 @@ func assertMigrationHistory(ctx context.Context, t *testing.T, pool *pgxpool.Poo
 	).Scan(&version, &appliedRows); err != nil {
 		t.Fatalf("read migration history: %v", err)
 	}
-	if version != 4 || appliedRows != 4 {
+	if version != expected || appliedRows != int(expected) {
 		t.Fatalf("unexpected migration history: version=%d rows=%d", version, appliedRows)
 	}
+}
+
+// expectedMigrationVersion derives the latest migration version from the
+// embedded migration filenames so the test tracks new migrations automatically.
+func expectedMigrationVersion(t *testing.T) int64 {
+	t.Helper()
+	entries, err := migrations.FS.ReadDir(".")
+	if err != nil {
+		t.Fatalf("read embedded migrations: %v", err)
+	}
+	var max int64
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".sql") {
+			continue
+		}
+		var version int64
+		if _, err := fmt.Sscanf(name, "%d_", &version); err == nil && version > max {
+			max = version
+		}
+	}
+	if max == 0 {
+		t.Fatal("no embedded migrations found")
+	}
+	return max
 }
