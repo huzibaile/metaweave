@@ -16,6 +16,7 @@ const (
 	defaultConnectTimeout   = 5 * time.Second
 	defaultShutdownTimeout  = 10 * time.Second
 	defaultMigrationTimeout = 5 * time.Minute
+	defaultActionTimeout    = 10 * time.Second
 )
 
 // LogLevel is a recognized logging level.
@@ -36,6 +37,8 @@ type Config struct {
 	ConnectTimeout   time.Duration
 	ShutdownTimeout  time.Duration
 	MigrationTimeout time.Duration
+	// ActionTimeout bounds a single synchronous action execution.
+	ActionTimeout time.Duration
 }
 
 // Load reads configuration from the process environment.
@@ -50,6 +53,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		ConnectTimeout:   defaultConnectTimeout,
 		ShutdownTimeout:  defaultShutdownTimeout,
 		MigrationTimeout: defaultMigrationTimeout,
+		ActionTimeout:    defaultActionTimeout,
 	}
 
 	if value, ok := lookup("METAWEAVE_HTTP_ADDR"); ok && value != "" {
@@ -84,6 +88,12 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if cfg.MigrationTimeout, err = duration(lookup, "METAWEAVE_MIGRATION_TIMEOUT", cfg.MigrationTimeout); err != nil {
 		return Config{}, err
+	}
+	if cfg.ActionTimeout, err = duration(lookup, "METAWEAVE_ACTION_TIMEOUT", cfg.ActionTimeout); err != nil {
+		return Config{}, err
+	}
+	if cfg.ActionTimeout < time.Second || cfg.ActionTimeout > time.Minute {
+		return Config{}, errors.New("METAWEAVE_ACTION_TIMEOUT must be between 1s and 1m")
 	}
 
 	return cfg, nil

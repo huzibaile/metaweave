@@ -93,6 +93,8 @@ func mapActionError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
 	case errors.Is(err, appsaction.ErrNoPhysicalTable):
 		writeError(w, http.StatusConflict, "not_published", "resource has no published physical table")
+	case errors.Is(err, appsaction.ErrActionTimeout):
+		writeError(w, http.StatusGatewayTimeout, "action_timeout", "action execution exceeded its deadline")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")
 	}

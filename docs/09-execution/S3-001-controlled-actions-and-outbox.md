@@ -29,6 +29,7 @@ S2 已能用已发布元数据承载业务数据。S3-001 把“写数据”从�
 - 幂等：`mw_action_execution` 唯一约束 `(action_id, idempotency_key)`。
 - 事务性 Outbox：`mw_outbox`，事务内追加，中继异步标记发布。
 - 事务上下文抽象 `dbtx`：使仓储可加入外部事务。
+- 执行边界（S3-003 补充）：同步执行受 `METAWEAVE_ACTION_TIMEOUT` 截止时间约束；超时或请求取消沿事务边界回滚，写 `timeout` 审计并返回 504。
 - HTTP API：`POST /api/v1/actions/{name}/execute`。
 - 单元测试与真实 PostgreSQL 集成测试。
 

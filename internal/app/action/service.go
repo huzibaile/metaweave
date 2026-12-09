@@ -38,6 +38,17 @@ type AuditWriter interface {
 	Write(ctx context.Context, record domainaudit.Record) error
 }
 
+// ErrActionTimeout reports that an execution exceeded its server-side deadline.
+var ErrActionTimeout = errors.New("action execution timed out")
+
+// Option customizes the action service.
+type Option func(*Service)
+
+// WithTimeout bounds a single action execution. Zero disables the deadline.
+func WithTimeout(timeout time.Duration) Option {
+	return func(s *Service) { s.timeout = timeout }
+}
+
 // DocumentWriter performs controlled document writes.
 type DocumentWriter interface {
 	Create(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.CreateInput) (*domaindoc.Record, error)
@@ -53,6 +64,7 @@ type Service struct {
 	documents  DocumentWriter
 	schema     domaindoc.SchemaRepository
 	audit      AuditWriter
+	timeout    time.Duration
 	now        func() time.Time
 	runInTx    func(ctx context.Context, fn func(ctx context.Context) error) error
 }
@@ -65,6 +77,7 @@ func NewService(
 	documents DocumentWriter,
 	schema domaindoc.SchemaRepository,
 	audit AuditWriter,
+	opts ...Option,
 ) *Service {
 	s := &Service{
 		repo:       repo,
@@ -73,7 +86,11 @@ func NewService(
 		documents:  documents,
 		schema:     schema,
 		audit:      audit,
+		timeout:    0,
 		now:        time.Now,
+	}
+	for _, opt := range opts {
+		opt(s)
 	}
 	s.runInTx = func(ctx context.Context, fn func(ctx context.Context) error) error {
 		return dbtx.RunInTx(ctx, s.pool, fn)
@@ -123,6 +140,11 @@ func (s *Service) GetAction(ctx context.Context, name string) (*domain.Action, e
 
 // Execute authorizes, de-duplicates and runs an action inside one transaction.
 func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID string, input map[string]any) (*domain.Execution, error) {
+	if s.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+	}
 	action, err := s.repo.GetActionByName(ctx, name)
 	if err != nil {
 		return nil, err
@@ -195,6 +217,10 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			s.writeAudit(context.WithoutCancel(ctx), principalID, "action.execute", action.ResourceID, "timeout", "deadline exceeded", map[string]any{"name": action.Name, "executionId": execution.ID})
+			return nil, ErrActionTimeout
+		}
 		if errors.Is(err, domain.ErrIdempotencyConflict) && idempotencyKey != "" {
 			existing, gerr := s.repo.GetExecutionByKey(ctx, action.ID, idempotencyKey)
 			if gerr == nil && existing != nil && existing.Status == domain.StatusSucceeded {

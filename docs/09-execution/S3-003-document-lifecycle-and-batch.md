@@ -26,6 +26,7 @@ S2 只物理删除业务记录，删除前置条件与恢复策略缺失；S3-00
 - 持久化：动态业务表增加生命周期列；迁移 `000008` 幂等补齐存量表；迁移/归档/删除 SQL 使用 `(id, version, 前置状态)` 守卫。
 - 应用服务：`Submit/Cancel/Archive/Unarchive/Delete`（软删除）与 `Batch`；每步事务内写审计（fail-closed）。
 - HTTP API：`POST /data/{ns}/{resource}/{id}/submit`、`/cancel`、`/archive`、`/unarchive`、`POST /data/{ns}/{resource}/batch`；`DELETE` 改为软删除。
+- 动作执行边界：同步 Action 受服务端截止时间约束（`METAWEAVE_ACTION_TIMEOUT`，默认 `10s`，允许 `1s`–`1m`）；超时回滚数据与 Outbox，写 `timeout` 审计并返回 504；请求取消由 Context 传播。
 - 单元测试、HTTP 测试与真实 PostgreSQL 集成测试。
 
 ## 4. 非目标
@@ -44,6 +45,7 @@ S2 只物理删除业务记录，删除前置条件与恢复策略缺失；S3-00
 - 软删除：`deleted_at` 置位且版本递增；读取过滤 `deleted_at IS NULL`；删除不可重复（再次删除返回 `record not found`）。
 - 批量：`Batch` 串行逐条调用同一动作，单条使用独立事务；返回 `{id, ok, error?}`；空批量或超过 50 条整体拒绝；未知动作返回 400。
 - 审计：`document.submit/cancel/archive/unarchive/delete` 写 `mw_audit`（`resource_kind=mw_document`，before/after 记录状态或归档标记），与数据变更同事务。
+- 执行边界：`action.Execute` 用 `context.WithTimeout` 包装整个执行；超时沿事务边界回滚，不落成功执行记录、不投递 Outbox 事件；失败审计以 `context.WithoutCancel` 独立写入；HTTP 映射 `504 action_timeout`。客户端断开（Context 取消）同样回滚。
 
 ## 6. 验收标准
 
@@ -52,6 +54,7 @@ S2 只物理删除业务记录，删除前置条件与恢复策略缺失；S3-00
 - 版本过期返回 409 且不产生部分写入；归档是幂等拒绝（重复归档返回 409）。
 - 批量部分成功：单条失败不影响其他条；结果逐条报告。
 - 审计事件与生命周期动作一一对应，审计失败使变更回滚。
+- 阻塞的动作执行超过截止时间时返回 `ErrActionTimeout`，不产生 Outbox 事件，`mw_audit` 记录 `timeout`；可注入的 `WithTimeout` 选项让单元测试不依赖真实时钟。
 - `go vet ./...`、全量单元测试、HTTP 测试与真实 PostgreSQL 集成测试通过。
 
 ## 7. 测试证据
@@ -69,8 +72,9 @@ METAWEAVE_TEST_DATABASE_URL='postgres://metaweave@127.0.0.1:55432/metaweave_test
 - 单元（`internal/app/document/service_test.go`）：提交后不可变、撤销终态、归档冻结/取消归档、删除前置条件、批量逐条结果、审计事件顺序、审计失败回滚。
 - HTTP（`internal/adapter/httpapi/v1/document_handler_test.go`）：提交端点透传 actor/version；`invalid_state/archived/version_conflict` 映射 409；批量端点逐条结果；超限映射 400。
 - 集成（`internal/adapter/postgres/integration/integration_test.go::TestDocumentLifecycle`）：提交→归档→取消归档→撤销→软删除的完整链、数据库列与版本核对、批量部分成功、`mw_audit` 计数。
+- 执行边界（`internal/app/action/service_test.go::TestExecuteTimesOutBlockedAction`、`internal/platform/config/config_test.go`）：阻塞执行触发 `ErrActionTimeout`、无 Outbox 事件、写 `timeout` 审计；`METAWEAVE_ACTION_TIMEOUT` 默认值与非法区间被校验。
 
 ## 8. 证据与遗留
 
 - 迁移版本推进到 8；`TestDocumentCRUD` 与 `TestDocumentFormulaLifecycle` 在软删除后语义保持不变。
-- 遗留：文档列表/检索、软删除保留期与物理清理、组织级批量权限校验，进入后续增量。
+- 遗留：文档列表/检索、软删除保留期与物理清理、组织级批量权限校验；任务级分配/取消/超时升级语义仍属 WF-001 后续增量，当前取消/超时边界覆盖同步 Action 执行。
