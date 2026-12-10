@@ -266,9 +266,17 @@ bash ~/metaweave/app/deploy/test-env/verify-graceful-shutdown.sh
 - 独立安全评审通过。
 - 仅单机验证过的数据备份恢复能力。
 
+### 7.7 依赖故障演练
+
+```bash
+bash ~/metaweave/app/deploy/test-env/verify-dependency-failure.sh
+```
+
+按 S5-005 验证数据库停机、连接中断与恢复；演练期间 API 短暂不可用。
+
 ## 10. 待补充
 
 - 二进制校验和与部署时间（发布流水线建立后自动记录）。
 - 资源上限（容器 `--memory`/`--cpus`）与日志轮转策略。
 - 具备 sudo 后切换到 systemd 单元并停用容器，或正式采用容器化部署并补 compose。
-- 备份恢复演练（已完成：见 [S5-002](S5-002-backup-restore-drill.md)）；每日调度与优雅停机已验证（[S5-003](S5-003-graceful-stop-and-backup-schedule.md)）；异地与加密待补。
+- 备份恢复演练（已完成：见 [S5-002](S5-002-backup-restore-drill.md)）；每日调度与优雅停机已验证（[S5-003](S5-003-graceful-stop-and-backup-schedule.md)）；依赖故障演练已通过（[S5-005](S5-005-dependency-failure-drill.md)）；异地与加密待补。
