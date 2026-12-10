@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/huzibaile/metaweave/actions/workflows/ci.yml/badge.svg)](https://github.com/huzibaile/metaweave/actions/workflows/ci.yml)
 
-> 通用低代码应用平台　文档基线：v0.1.0　状态：草案　更新日期：2026-11-28
+> 通用低代码应用平台　文档基线：v0.1.0　状态：草案　更新日期：2026-12-11
 
 本项目拟使用 Go 构建一个**行业无关、元数据驱动、AI 原生、支持信创部署、原生使用 PostgreSQL** 的低代码应用平台。平台借鉴 Frappe 的设计思想，但不以完整复刻 Frappe 为目标；医院管理软件是重要的行业应用方向，而不是平台内核的唯一用途。
 
@@ -11,9 +11,11 @@
 - S0 最小后端骨架（配置、`/healthz`、`/readyz`、显式迁移）
 - S1 元数据/权限内核（包、资源、字段、版本发布、RBAC、审计、UI Schema API）
 - S2 业务数据 CRUD 与公式引擎（发布自动建表、JSONB 业务记录、字段公式计算、公式调试 API）
-- S3 受控业务动作与事务性 Outbox（动作注册、鉴权、幂等去重、事务内事件、异步中继）
+- S3 受控业务动作与事务性 Outbox、工作流状态机、文档生命周期与批量操作
+- S4 应用包安装/升级/停用/恢复、主子文档与引用完整性、聚合公式、包内角色/授权/工作流种子
+- S5 可观测性基线、备份与恢复演练、每日备份调度、优雅停机、依赖故障演练、离线制品与升级回退演练
 
-详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)。其余能力（设计器、工作流、多租户）均未实现，本文档不代表已通过任何认证或生产就绪。
+详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)。其余能力（设计器、多租户、Webhook 真实投递、告警与仪表盘、AI）尚未实现，本文档不代表已通过任何认证或生产就绪。
 
 ## 1. 阅读顺序
 
@@ -78,6 +80,12 @@
 - [S4-003 包内权限与工作流种子分发](docs/09-execution/S4-003-package-seeds.md)
 - [S4-004 采购申请样板包](docs/09-execution/S4-004-purchase-request-sample.md)
 - [S4-005 设备维修工单样板包](docs/09-execution/S4-005-repair-ticket-sample.md)
+- [S5-001 可观测性基线](docs/09-execution/S5-001-observability-baseline.md)
+- [S5-002 备份与恢复演练](docs/09-execution/S5-002-backup-restore-drill.md)
+- [S5-003 优雅停机与备份调度](docs/09-execution/S5-003-graceful-stop-and-backup-schedule.md)
+- [S5-004 不可变离线制品](docs/09-execution/S5-004-immutable-offline-artifact.md)
+- [S5-005 依赖故障演练](docs/09-execution/S5-005-dependency-failure-drill.md)
+- [S5-006 升级与回退演练](docs/09-execution/S5-006-upgrade-rollback-drill.md)
 - [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
 - [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
 - [ADR-019 S1 元数据与权限内核](docs/02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)
