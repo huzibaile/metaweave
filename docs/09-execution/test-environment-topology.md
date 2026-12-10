@@ -154,6 +154,7 @@ go test -tags=integration -v ./internal/adapter/postgres/
 - 仅限短期测试演示。对外长期开放前，MUST 至少增加：反向代理 + TLS、IP 允许清单或认证网关、请求限流与日志审计。
 - 浏览器演示入口：`/console` 验收控制台（安装记录、主从文档、公式、审批流都可直接操作），`/` 会重定向到它。
 - 部署后必须执行 `deploy/test-env/grant-app-role.sh`：包安装会创建文档物理表，运行时角色需要 schema CREATE、表 REFERENCES 与 DML 权限，否则安装会报权限不足。
+- API 的操作者通过请求头 `X-Actor-ID` 传入主体 UUID；缺失或非 UUID 时返回 400 `invalid_actor`。验收控制台首次打开会自动创建演示主体、演示角色并授权工作流动作。
 
 ### 7.3 HTTPS + Basic Auth 反向代理
 

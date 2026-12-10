@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 
 	appsvc "metaweave/internal/app/metadata"
@@ -318,9 +319,21 @@ func (h *Handler) getDecision(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, decision)
 }
 
+var actorUUIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 func actor(r *http.Request) string {
 	// TODO: IAM 层实现后替换为已认证的主体。
 	return r.Header.Get("X-Actor-ID")
+}
+
+// requireActor 提取并校验操作者；格式不合法时直接写出 400。
+func requireActor(w http.ResponseWriter, r *http.Request) (string, bool) {
+	a := actor(r)
+	if !actorUUIDPattern.MatchString(a) {
+		writeError(w, http.StatusBadRequest, "invalid_actor", "X-Actor-ID 必须是主体 UUID")
+		return "", false
+	}
+	return a, true
 }
 
 func mapMetadataError(w http.ResponseWriter, err error) {

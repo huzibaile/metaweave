@@ -106,12 +106,12 @@
 </main>
 <script>
 const API = "/api/v1";
-const state = { docId: null, version: 0, resourceId: null, workflowId: null, instanceId: null, instanceState: "", instanceVersion: 0 };
+const state = { actor: "", roleId: "", docId: null, version: 0, resourceId: null, workflowId: null, instanceId: null, instanceState: "", instanceVersion: 0 };
 const $ = (id) => document.getElementById(id);
 const log = (msg) => { $("log").textContent = msg; };
 
 async function call(method, path, body, headers = {}) {
-  const init = { method, headers: { "X-Principal-ID": "demo", ...headers } };
+  const init = { method, headers: { ...(state.actor ? { "X-Actor-ID": state.actor } : {}), ...headers } };
   if (body !== undefined) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
@@ -126,6 +126,42 @@ async function call(method, path, body, headers = {}) {
     throw err;
   }
   return data;
+}
+
+async function ensureActor() {
+  let id = localStorage.getItem("mw_actor");
+  try {
+    if (!id) {
+      const p = await call("POST", "/principals", { kind: "user", name: "演示用户" });
+      id = p.id;
+      localStorage.setItem("mw_actor", id);
+    }
+    state.actor = id;
+    await ensureRole();
+    log("演示主体：" + id);
+  } catch (e) { log("演示主体初始化失败：" + e.message); }
+}
+
+async function ensureRole() {
+  let roleId = localStorage.getItem("mw_role");
+  if (roleId) { state.roleId = roleId; }
+  else {
+    try {
+      const role = await call("POST", "/roles", { name: "演示审批人-" + state.actor.slice(0, 8) });
+      roleId = role.id;
+      localStorage.setItem("mw_role", role.id);
+      state.roleId = roleId;
+    } catch (e) { log("演示角色创建失败：" + e.message); return; }
+  }
+  await call("POST", "/role-assignments", { principalId: state.actor, roleId }, { "X-Actor-ID": state.actor }).catch(() => {});
+}
+
+async function grantWorkflowPermissions(def) {
+  if (!state.roleId || !def) return;
+  const perms = [...new Set((def.transitions || []).map(t => t.permission).filter(Boolean))];
+  for (const action of perms) {
+    await call("POST", "/grants", { roleId: state.roleId, resourceId: def.resourceId, action, effect: "allow" }, { "X-Actor-ID": state.actor }).catch(() => {});
+  }
 }
 
 function esc(v) { return String(v ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
@@ -165,6 +201,7 @@ async function loadSchema() {
     const wf = await call("GET", `/workflows?resourceId=${encodeURIComponent(schema.resourceId)}`);
     const defs = wf.workflows || [];
     state.workflowId = defs[0] ? defs[0].id : null;
+    await grantWorkflowPermissions(defs[0]);
     $("wfBox").innerHTML = defs.length
       ? `工作流：<b>${esc(defs[0].name)}</b>（${esc(defs[0].initialState)} → ${defs[0].states.filter(s => s.final).map(s => esc(s.code)).join(" / ") || "-"}），动作：${defs[0].transitions.map(t => esc(t.action)).join("、")}`
       : "该资源尚未绑定工作流";
@@ -302,8 +339,7 @@ $("btnLoadPkgs").onclick = loadPackages;
 
 checkHealth();
 addLine();
-loadSchema();
-loadPackages();
+ensureActor().then(() => { loadSchema(); loadPackages(); });
 </script>
 </body>
 </html>

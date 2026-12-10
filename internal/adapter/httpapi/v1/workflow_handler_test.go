@@ -11,6 +11,8 @@ import (
 	domainwf "metaweave/internal/domain/workflow"
 )
 
+const testActorID = "11111111-1111-1111-1111-111111111111"
+
 type mockWorkflowService struct {
 	def       *domainwf.Definition
 	instance  *domainwf.Instance
@@ -107,7 +109,7 @@ func TestTransitionWorkflowEndpoint(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/workflows/instances/inst-1/transitions", strings.NewReader(`{"action":"approve"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", "key-1")
-	req.Header.Set("X-Actor-ID", "admin")
+	req.Header.Set("X-Actor-ID", testActorID)
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 
@@ -138,11 +140,40 @@ func TestTransitionWorkflowErrorMapping(t *testing.T) {
 			handler := newWorkflowTestHandler(&mockWorkflowService{err: tc.err})
 			req := httptest.NewRequest(http.MethodPost, "/workflows/instances/inst-1/transitions", strings.NewReader(`{"action":"approve"}`))
 			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Actor-ID", testActorID)
 			rr := httptest.NewRecorder()
 			handler.ServeHTTP(rr, req)
 			if rr.Code != tc.code {
 				t.Fatalf("expected %d, got %d: %s", tc.code, rr.Code, rr.Body.String())
 			}
 		})
+	}
+}
+
+func TestTransitionWorkflowRequiresActor(t *testing.T) {
+	handler := newWorkflowTestHandler(&mockWorkflowService{})
+	req := httptest.NewRequest(http.MethodPost, "/workflows/instances/inst-1/transitions", strings.NewReader(`{"action":"approve"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "invalid_actor") {
+		t.Fatalf("unexpected body: %s", rr.Body.String())
+	}
+}
+
+func TestStartWorkflowRequiresActor(t *testing.T) {
+	handler := newWorkflowTestHandler(&mockWorkflowService{instance: &domainwf.Instance{ID: "inst-1"}})
+	req := httptest.NewRequest(http.MethodPost, "/workflows/wf-1/instances", strings.NewReader(`{"documentId":"doc-1"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Actor-ID", "not-a-uuid")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rr.Code, rr.Body.String())
 	}
 }
