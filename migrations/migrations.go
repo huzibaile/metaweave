@@ -1,9 +1,9 @@
-// Package migrations exposes the immutable SQL migrations embedded in the binary.
+// Package migrations 暴露嵌入二进制的不可变 SQL 迁移。
 package migrations
 
 import "embed"
 
-// FS contains versioned migrations. Callers must treat it as read-only.
+// FS 包含带版本的迁移。调用方必须将其视为只读。
 //
 //go:embed *.sql
 var FS embed.FS

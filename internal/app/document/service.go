@@ -17,7 +17,7 @@ import (
 	"metaweave/internal/platform/id"
 )
 
-// Common errors.
+// 常见错误。
 var (
 	ErrUnknownField       = errors.New("unknown field")
 	ErrRequiredField      = errors.New("required field missing")
@@ -31,15 +31,15 @@ var (
 	ErrInvalidBatchAction = errors.New("invalid batch action")
 )
 
-// MaxBatchSize bounds a single batch request.
+// MaxBatchSize 限制单次批量请求的大小。
 const MaxBatchSize = 50
 
-// AuditWriter records audit events.
+// AuditWriter 记录审计事件。
 type AuditWriter interface {
 	Write(ctx context.Context, record audit.Record) error
 }
 
-// Service handles business document CRUD and lifecycle.
+// Service 处理业务文档的 CRUD 与生命周期。
 type Service struct {
 	schema  domain.SchemaRepository
 	records domain.RecordRepository
@@ -47,8 +47,8 @@ type Service struct {
 	now     func() time.Time
 }
 
-// NewService returns a new document service. The optional audit writer records
-// lifecycle transitions.
+// NewService 返回一个新的文档服务。可选的审计写入器会记录
+// 生命周期状态流转。
 func NewService(schema domain.SchemaRepository, records domain.RecordRepository, auditWriter ...AuditWriter) *Service {
 	s := &Service{schema: schema, records: records, now: time.Now}
 	if len(auditWriter) > 0 {
@@ -57,10 +57,10 @@ func NewService(schema domain.SchemaRepository, records domain.RecordRepository,
 	return s
 }
 
-// Create creates a business record. When the resource has master_detail
-// relations, relation-keyed arrays in the payload are validated and written as
-// child documents in the same transaction: any invalid row rolls the whole
-// create back.
+// Create 创建一条业务记录。当资源具有 master_detail
+// 关系时，请求负载中以关系为键的数组会被校验，并在同一事务中
+// 作为子文档写入：任何无效行都会使整个
+// 创建回滚。
 func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input domain.CreateInput) (*domain.Record, error) {
 	now := s.now().UTC()
 	masterID := id.New()
@@ -105,7 +105,7 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 	return rec, nil
 }
 
-// prepareRelations prepares every relation-keyed collection in the payload.
+// prepareRelations 准备请求负载中每个以关系为键的集合。
 func (s *Service) prepareRelations(ctx context.Context, table *domain.ResourceTable, children map[string][]map[string]any, masterID, actor string, now time.Time) (map[string][]*domain.Record, error) {
 	prepared := make(map[string][]*domain.Record, len(children))
 	for name, rows := range children {
@@ -119,7 +119,7 @@ func (s *Service) prepareRelations(ctx context.Context, table *domain.ResourceTa
 	return prepared, nil
 }
 
-// insertChildren inserts prepared child records inside the caller's transaction.
+// insertChildren 在调用方事务内插入已准备好的子记录。
 func (s *Service) insertChildren(ctx context.Context, table *domain.ResourceTable, prepared map[string][]*domain.Record) error {
 	for name, records := range prepared {
 		rel := relationsByKey(table)[name]
@@ -136,7 +136,7 @@ func (s *Service) insertChildren(ctx context.Context, table *domain.ResourceTabl
 	return nil
 }
 
-// auditDataWithCounts returns audit payload data plus per-relation child counts.
+// auditDataWithCounts 返回审计负载数据以及各关系的子行计数。
 func auditDataWithCounts(data map[string]any, prepared map[string][]*domain.Record) map[string]any {
 	out := make(map[string]any, len(data)+1)
 	for k, v := range data {
@@ -161,8 +161,8 @@ func (s *Service) prepareData(ctx context.Context, table *domain.ResourceTable, 
 		}
 	}
 
-	// Start from the stored record so a partial update preserves fields the
-	// caller did not send, then overlay the submitted values.
+	// 从已存储的记录开始，这样部分更新能保留调用方
+	// 未发送的字段，然后覆盖提交的值。
 	data := make(map[string]any, len(existing)+len(input))
 	for k, v := range existing {
 		data[k] = v
@@ -204,9 +204,9 @@ func (s *Service) prepareData(ctx context.Context, table *domain.ResourceTable, 
 	return data, nil
 }
 
-// parseFieldDefault converts a metadata default value string into the value
-// stored in the JSONB payload. Integers become numbers; decimals stay as
-// strings so they keep arbitrary precision; everything else stays a string.
+// parseFieldDefault 将元数据默认值字符串转换为
+// 存入 JSONB 负载的值。整数转为数字；小数保持
+// 字符串形式以保留任意精度；其余值保持字符串。
 func parseFieldDefault(c domain.ColumnMapping) (any, error) {
 	switch metadata.FieldType(c.FieldType) {
 	case metadata.FieldTypeInteger:
@@ -231,8 +231,8 @@ func parseFieldDefault(c domain.ColumnMapping) (any, error) {
 	}
 }
 
-// applyFormulas recomputes every formula column in dependency order and
-// overwrites any client-supplied value for computed fields.
+// applyFormulas 按依赖顺序重算每个公式列，
+// 并覆盖客户端为计算字段提供的任何值。
 func (s *Service) applyFormulas(table *domain.ResourceTable, data map[string]any, collections map[string][]map[string]any) error {
 	formulas := make(map[string]string)
 	columns := make(map[string]domain.ColumnMapping, len(table.Columns))
@@ -325,7 +325,7 @@ func toFormulaValue(v any) any {
 	}
 }
 
-// Get retrieves a record by ID with its live child collections attached.
+// Get 按 ID 检索记录，并附带其存活的子集合。
 func (s *Service) Get(ctx context.Context, table *domain.ResourceTable, id string) (*domain.Record, error) {
 	rec, err := s.records.GetByID(ctx, table.TableName, id)
 	if err != nil {
@@ -343,11 +343,11 @@ func (s *Service) Get(ctx context.Context, table *domain.ResourceTable, id strin
 	return rec, nil
 }
 
-// Update updates a draft record. Relation-keyed arrays replace the children
-// of that relation as a whole: rows with an id are updated, rows without one
-// are created, and live rows missing from the payload are soft-deleted. Omitted
-// relations keep their children. The master and all child changes commit in one
-// transaction.
+// Update 更新草稿记录。以关系为键的数组会整体替换该关系的
+// 子行：带 id 的行被更新，不带 id 的行
+// 被新建，请求负载中缺失的存活行被软删除。被省略的
+// 关系保留其子行。主表及所有子行变更在同一个
+// 事务中提交。
 func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input domain.UpdateInput) (*domain.Record, error) {
 	rec, err := s.records.GetByID(ctx, table.TableName, input.ID)
 	if err != nil {
@@ -430,12 +430,12 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 	return rec, nil
 }
 
-// Submit moves a draft document to submitted. Submitted documents are immutable.
+// Submit 将草稿文档转为已提交状态。已提交文档不可变。
 func (s *Service) Submit(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) (*domain.Record, error) {
 	return s.transition(ctx, table, id, version, actor, "document.submit", domain.DocStatusDraft, domain.DocStatusSubmitted)
 }
 
-// Cancel moves a submitted document to cancelled. Cancellation is final.
+// Cancel 将已提交文档转为已取消状态。取消是最终状态。
 func (s *Service) Cancel(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) (*domain.Record, error) {
 	return s.transition(ctx, table, id, version, actor, "document.cancel", domain.DocStatusSubmitted, domain.DocStatusCancelled)
 }
@@ -469,7 +469,7 @@ func (s *Service) transition(ctx context.Context, table *domain.ResourceTable, i
 	return rec, nil
 }
 
-// Archive archives a submitted or cancelled document, making it read-only.
+// Archive 归档已提交或已取消的文档，使其变为只读。
 func (s *Service) Archive(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) (*domain.Record, error) {
 	rec, expected, err := s.loadForLifecycle(ctx, table, id, version)
 	if err != nil {
@@ -484,7 +484,7 @@ func (s *Service) Archive(ctx context.Context, table *domain.ResourceTable, id s
 	return s.setArchived(ctx, table, rec, true, expected, actor, "document.archive")
 }
 
-// Unarchive restores an archived document to normal read/write rules.
+// Unarchive 将已归档文档恢复为正常的读写规则。
 func (s *Service) Unarchive(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) (*domain.Record, error) {
 	rec, expected, err := s.loadForLifecycle(ctx, table, id, version)
 	if err != nil {
@@ -496,8 +496,8 @@ func (s *Service) Unarchive(ctx context.Context, table *domain.ResourceTable, id
 	return s.setArchived(ctx, table, rec, false, expected, actor, "document.unarchive")
 }
 
-// loadForLifecycle loads a live record and validates the optional expected
-// version, returning the version to guard the UPDATE with.
+// loadForLifecycle 加载存活记录并校验可选的预期
+// 版本，返回用于守护 UPDATE 的版本号。
 func (s *Service) loadForLifecycle(ctx context.Context, table *domain.ResourceTable, id string, version int64) (*domain.Record, int64, error) {
 	rec, err := s.Get(ctx, table, id)
 	if err != nil {
@@ -536,8 +536,8 @@ func (s *Service) setArchived(ctx context.Context, table *domain.ResourceTable, 
 	return rec, nil
 }
 
-// Delete soft-deletes a draft or cancelled, non-archived document. Submitted
-// documents must be cancelled first; archived documents must be unarchived.
+// Delete 软删除草稿或已取消且未归档的文档。已提交
+// 文档必须先取消；已归档文档必须先取消归档。
 func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, actor string) error {
 	rec, err := s.Get(ctx, table, id)
 	if err != nil {
@@ -586,9 +586,9 @@ func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, a
 	return nil
 }
 
-// Batch applies one lifecycle action to up to MaxBatchSize documents. Each item
-// is processed independently and reported separately; no single transaction
-// spans the batch.
+// Batch 对至多 MaxBatchSize 个文档应用一个生命周期动作。每个条目
+// 独立处理并单独报告；没有单个事务
+// 跨越整个批次。
 func (s *Service) Batch(ctx context.Context, table *domain.ResourceTable, action string, items []domain.BatchItem, actor string) ([]domain.BatchResult, error) {
 	if len(items) == 0 || len(items) > MaxBatchSize {
 		return nil, fmt.Errorf("%w: expected 1-%d items, got %d", ErrBatchTooLarge, MaxBatchSize, len(items))
@@ -624,8 +624,8 @@ func (s *Service) runInTx(ctx context.Context, fn func(context.Context) error) e
 	return dbtx.RunInTxOn(ctx, s.records, fn)
 }
 
-// writeAudit records a best-effort management action. Audit failures are
-// logged by the audit service and never abort the business operation.
+// writeAudit 尽力记录一次管理动作。审计失败由审计服务
+// 记录日志，绝不中断业务操作。
 func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, targetID string, before, after map[string]any) {
 	if s.audit == nil {
 		return
@@ -658,7 +658,7 @@ func mapRecordError(err error) error {
 	}
 }
 
-// EvaluateFormula evaluates a formula expression against a record.
+// EvaluateFormula 针对一条记录求值公式表达式。
 func (s *Service) EvaluateFormula(ctx context.Context, table *domain.ResourceTable, fields []metadata.Field, expr string, rec *domain.Record) (any, error) {
 	node, err := formula.NewParser(expr).Parse()
 	if err != nil {

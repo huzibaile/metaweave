@@ -6,10 +6,10 @@ import (
 	"unicode"
 )
 
-// TokenType is the kind of lexical token.
+// TokenType 是词法记号的类型。
 type TokenType int
 
-// Token types produced by the lexer.
+// 词法分析器产生的记号类型。
 const (
 	TokenEOF TokenType = iota
 	TokenNumber
@@ -39,25 +39,25 @@ const (
 	TokenColon
 )
 
-// Token is a lexical token.
+// Token 是一个词法记号。
 type Token struct {
 	Type  TokenType
 	Value string
 	Pos   int
 }
 
-// Lexer tokenizes formula source.
+// Lexer 对公式源码进行词法分析。
 type Lexer struct {
 	src string
 	pos int
 }
 
-// NewLexer creates a lexer for the source string.
+// NewLexer 为源码字符串创建一个词法分析器。
 func NewLexer(src string) *Lexer {
 	return &Lexer{src: src}
 }
 
-// Next returns the next token.
+// Next 返回下一个记号。
 func (l *Lexer) Next() (Token, error) {
 	l.skipWhitespace()
 	if l.pos >= len(l.src) {
@@ -171,7 +171,7 @@ func (l *Lexer) match(ch byte) bool {
 
 func (l *Lexer) readString() (Token, error) {
 	start := l.pos
-	l.pos++ // opening quote
+	l.pos++ // 开引号
 	var b strings.Builder
 	for l.pos < len(l.src) {
 		ch := l.src[l.pos]

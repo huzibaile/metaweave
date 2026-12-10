@@ -122,7 +122,7 @@ func resetMigrationHistory(ctx context.Context, t *testing.T, pool *pgxpool.Pool
 
 func assertMigrationHistory(ctx context.Context, t *testing.T, pool *pgxpool.Pool, expected int64) {
 	t.Helper()
-	// goose records a baseline row for version 0 plus one row per applied migration.
+	// goose 会为版本 0 记录一行基线，并为每个已应用的迁移各记录一行。
 	var version int64
 	var appliedRows int
 	if err := pool.QueryRow(ctx,
@@ -135,8 +135,8 @@ func assertMigrationHistory(ctx context.Context, t *testing.T, pool *pgxpool.Poo
 	}
 }
 
-// expectedMigrationVersion derives the latest migration version from the
-// embedded migration filenames so the test tracks new migrations automatically.
+// expectedMigrationVersion 从内嵌的迁移文件名推导最新迁移版本，
+// 使测试能自动跟踪新增的迁移。
 func expectedMigrationVersion(t *testing.T) int64 {
 	t.Helper()
 	entries, err := migrations.FS.ReadDir(".")

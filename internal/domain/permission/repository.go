@@ -2,7 +2,7 @@ package permission
 
 import "context"
 
-// Repository provides persistence for permission objects.
+// Repository 为权限对象提供持久化。
 type Repository interface {
 	CreatePrincipal(ctx context.Context, p *Principal) error
 	GetPrincipal(ctx context.Context, id string) (*Principal, error)

@@ -1,12 +1,12 @@
-// Package audit defines the core audit domain model.
+// Package audit 定义核心审计领域模型。
 package audit
 
 import "time"
 
-// Severity classifies an audit record.
+// Severity 对审计记录进行分类。
 type Severity string
 
-// Severity values ordered from informational to critical.
+// 严重级别值，按从提示到严重排序。
 const (
 	SeverityInfo     Severity = "info"
 	SeverityWarning  Severity = "warning"
@@ -14,7 +14,7 @@ const (
 	SeverityCritical Severity = "critical"
 )
 
-// Effect values classify the outcome of an audited action.
+// Effect 值对被审计操作的结果进行分类。
 const (
 	EffectAllow   = "allow"
 	EffectDeny    = "deny"
@@ -22,7 +22,7 @@ const (
 	EffectTimeout = "timeout"
 )
 
-// ResourceKind values identify the audited aggregate.
+// ResourceKind 值标识被审计的聚合。
 const (
 	ResourceKindDocument  = "mw_document"
 	ResourceKindPackage   = "mw_package"
@@ -35,7 +35,7 @@ const (
 	ResourceKindGrant     = "mw_grant"
 )
 
-// Record is an immutable audit log entry for a management action.
+// Record 是一条针对管理操作、不可变的审计日志条目。
 type Record struct {
 	ID           string
 	Timestamp    time.Time

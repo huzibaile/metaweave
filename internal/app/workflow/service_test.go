@@ -99,8 +99,8 @@ func (f *fakeRepo) UpdateInstanceState(ctx context.Context, id, fromState, toSta
 	if !ok || i.Version != version || i.CurrentState != fromState {
 		return domain.ErrConcurrentUpdate
 	}
-	// Version is mirrored by the service after a successful update, as the
-	// SQL adapter only bumps it in the database.
+	// 成功更新后由服务镜像版本号，因为
+	// SQL 适配器只在数据库中递增它。
 	i.CurrentState = toState
 	i.UpdatedAt = updatedAt
 	return nil
@@ -225,7 +225,7 @@ func TestRegisterDefinitionStoresAndAudits(t *testing.T) {
 	if len(auditWriter.events) != 1 || auditWriter.events[0].Action != "workflow.register" {
 		t.Fatalf("unexpected audit events: %+v", auditWriter.events)
 	}
-	// Registering the same logical workflow twice is rejected by the repository.
+	// 重复注册同一逻辑工作流会被仓储拒绝。
 	if _, err := svc.RegisterDefinition(context.Background(), testDefinition(), "admin"); !errors.Is(err, domain.ErrDefinitionExists) {
 		t.Fatalf("expected ErrDefinitionExists, got %v", err)
 	}

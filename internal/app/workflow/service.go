@@ -1,4 +1,4 @@
-// Package workflow provides the workflow application service.
+// Package workflow 提供工作流应用服务。
 package workflow
 
 import (
@@ -15,24 +15,24 @@ import (
 	"metaweave/internal/platform/id"
 )
 
-// Common application errors.
+// 常见应用错误。
 var (
 	ErrInvalidInput = errors.New("invalid workflow input")
 	ErrForbidden    = errors.New("workflow transition forbidden")
 	ErrNotFound     = domain.ErrDefinitionNotFound
 )
 
-// PermissionDecider authorizes a principal for a resource action.
+// PermissionDecider 为某主体对某资源的动作进行授权判定。
 type PermissionDecider interface {
 	Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error)
 }
 
-// AuditWriter records audit events.
+// AuditWriter 记录审计事件。
 type AuditWriter interface {
 	Write(ctx context.Context, record audit.Record) error
 }
 
-// Service registers workflows and drives document instances.
+// Service 注册工作流并驱动文档实例。
 type Service struct {
 	repo       domain.Repository
 	permission PermissionDecider
@@ -41,7 +41,7 @@ type Service struct {
 	runInTx    func(ctx context.Context, fn func(context.Context) error) error
 }
 
-// NewService creates a workflow service.
+// NewService 创建一个工作流服务。
 func NewService(repo domain.Repository, permission PermissionDecider, audit AuditWriter) *Service {
 	s := &Service{
 		repo:       repo,
@@ -55,7 +55,7 @@ func NewService(repo domain.Repository, permission PermissionDecider, audit Audi
 	return s
 }
 
-// RegisterDefinition validates and stores a workflow definition.
+// RegisterDefinition 校验并存储工作流定义。
 func (s *Service) RegisterDefinition(ctx context.Context, def domain.Definition, actor string) (*domain.Definition, error) {
 	def.LogicalID = strings.TrimSpace(def.LogicalID)
 	def.ResourceID = strings.TrimSpace(def.ResourceID)
@@ -81,7 +81,7 @@ func (s *Service) RegisterDefinition(ctx context.Context, def domain.Definition,
 	return &def, nil
 }
 
-// ListDefinitionsByResource returns the workflows bound to one resource.
+// ListDefinitionsByResource 返回绑定到某个资源的工作流。
 func (s *Service) ListDefinitionsByResource(ctx context.Context, resourceID string) ([]domain.Definition, error) {
 	if strings.TrimSpace(resourceID) == "" {
 		return nil, fmt.Errorf("%w: resourceId is required", ErrInvalidInput)
@@ -89,8 +89,8 @@ func (s *Service) ListDefinitionsByResource(ctx context.Context, resourceID stri
 	return s.repo.ListDefinitionsByResource(ctx, resourceID)
 }
 
-// Start creates an instance for a document. Starting twice returns the existing
-// instance so callers can retry safely.
+// Start 为文档创建一个实例。重复启动会返回已存在的
+// 实例，以便调用方安全重试。
 func (s *Service) Start(ctx context.Context, workflowID, documentID, actor string) (*domain.Instance, error) {
 	if strings.TrimSpace(workflowID) == "" || strings.TrimSpace(documentID) == "" {
 		return nil, fmt.Errorf("%w: workflowId and documentId are required", ErrInvalidInput)
@@ -138,7 +138,7 @@ func (s *Service) Start(ctx context.Context, workflowID, documentID, actor strin
 	return &inst, nil
 }
 
-// Transition applies one transition to an instance after authorization.
+// Transition 在授权后对实例应用一个流转。
 func (s *Service) Transition(ctx context.Context, instanceID, action, actor, idempotencyKey string) (*domain.Instance, *domain.History, error) {
 	if strings.TrimSpace(instanceID) == "" || strings.TrimSpace(action) == "" {
 		return nil, nil, fmt.Errorf("%w: instanceId and action are required", ErrInvalidInput)
@@ -158,8 +158,8 @@ func (s *Service) Transition(ctx context.Context, instanceID, action, actor, ide
 		return nil, nil, domain.ErrDefinitionNotFound
 	}
 
-	// An idempotent replay returns the recorded outcome even when the instance
-	// has advanced since the original request.
+	// 幂等重放会返回已记录的结果，即使实例
+	// 自原始请求以来已向前推进。
 	if idempotencyKey != "" {
 		existing, err := s.repo.GetHistoryByKey(ctx, inst.ID, idempotencyKey)
 		if err != nil {
@@ -204,7 +204,7 @@ func (s *Service) Transition(ctx context.Context, instanceID, action, actor, ide
 		)
 	})
 	if errors.Is(err, domain.ErrDuplicateTransition) {
-		// A concurrent request committed the same idempotent transition first.
+		// 一个并发请求先提交了相同的幂等流转。
 		existing, getErr := s.repo.GetHistoryByKey(ctx, inst.ID, idempotencyKey)
 		if getErr == nil && existing != nil {
 			fresh, instErr := s.repo.GetInstance(ctx, inst.ID)
@@ -224,7 +224,7 @@ func (s *Service) Transition(ctx context.Context, instanceID, action, actor, ide
 	return inst, &history, nil
 }
 
-// GetInstance returns one instance.
+// GetInstance 返回一个实例。
 func (s *Service) GetInstance(ctx context.Context, instanceID string) (*domain.Instance, error) {
 	inst, err := s.repo.GetInstance(ctx, instanceID)
 	if err != nil {
@@ -236,7 +236,7 @@ func (s *Service) GetInstance(ctx context.Context, instanceID string) (*domain.I
 	return inst, nil
 }
 
-// History returns applied transitions for an instance in order.
+// History 按顺序返回实例已应用的流转。
 func (s *Service) History(ctx context.Context, instanceID string) ([]domain.History, error) {
 	if _, err := s.GetInstance(ctx, instanceID); err != nil {
 		return nil, err
@@ -264,8 +264,8 @@ func (s *Service) authorize(ctx context.Context, principalID, resourceID, permis
 	return nil
 }
 
-// writeAudit records a best-effort management action. Audit failures are
-// logged by the audit service and never abort the business operation.
+// writeAudit 尽力记录一次管理动作。审计失败由审计服务
+// 记录日志，绝不中断业务操作。
 func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, targetID string, before, after map[string]any) error {
 	if s.audit == nil {
 		return nil

@@ -1,4 +1,4 @@
-// Package v1 implements the API version 1 HTTP handlers.
+// Package v1 实现 API 版本 1 的 HTTP 处理器。
 package v1
 
 import (
@@ -15,7 +15,7 @@ import (
 	domainperm "metaweave/internal/domain/permission"
 )
 
-// MetadataService is the application service for metadata operations.
+// MetadataService 是元数据操作的应用服务。
 type MetadataService interface {
 	RegisterPackage(ctx context.Context, p domainmeta.Package, actor string) (*domainmeta.Package, error)
 	RegisterResource(ctx context.Context, r domainmeta.Resource, actor string) (*domainmeta.Resource, error)
@@ -29,7 +29,7 @@ type MetadataService interface {
 	ListInstallRecords(ctx context.Context, namespace string) ([]domainmeta.InstallRecord, error)
 }
 
-// PermissionService is the application service for permission operations.
+// PermissionService 是权限操作的应用服务。
 type PermissionService interface {
 	CreatePrincipal(ctx context.Context, p domainperm.Principal) (*domainperm.Principal, error)
 	CreateRole(ctx context.Context, r domainperm.Role) (*domainperm.Role, error)
@@ -38,13 +38,13 @@ type PermissionService interface {
 	Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error)
 }
 
-// DocumentServices groups document-layer dependencies for handlers.
+// DocumentServices 将文档层的依赖分组，供处理器使用。
 type DocumentServices struct {
 	Schema  domaindoc.SchemaRepository
 	Service DocumentService
 }
 
-// Services groups the application services the v1 API depends on.
+// Services 将 v1 API 所依赖的应用服务分组。
 type Services struct {
 	Metadata   MetadataService
 	Permission PermissionService
@@ -53,7 +53,7 @@ type Services struct {
 	Workflows  WorkflowService
 }
 
-// Handler is the v1 API handler.
+// Handler 是 v1 API 处理器。
 type Handler struct {
 	router     *http.ServeMux
 	metadata   MetadataService
@@ -63,7 +63,7 @@ type Handler struct {
 	workflows  WorkflowService
 }
 
-// NewHandler creates a v1 handler.
+// NewHandler 创建 v1 处理器。
 func NewHandler(services Services) http.Handler {
 	h := &Handler{
 		router:     http.NewServeMux(),
@@ -74,33 +74,33 @@ func NewHandler(services Services) http.Handler {
 		workflows:  services.Workflows,
 	}
 
-	// Metadata endpoints
+	// 元数据端点
 	h.router.HandleFunc("POST /packages", h.registerPackage)
 	h.router.HandleFunc("POST /resources", h.registerResource)
 	h.router.HandleFunc("POST /fields", h.registerField)
 	h.router.HandleFunc("POST /packages/{id}/publish", h.publishPackage)
 	h.router.HandleFunc("GET /schema/{namespace}/{resource}", h.getSchema)
 
-	// Package installation endpoints
+	// 包安装端点
 	h.registerInstallRoutes()
 
-	// Permission endpoints
+	// 权限端点
 	h.router.HandleFunc("POST /principals", h.createPrincipal)
 	h.router.HandleFunc("POST /roles", h.createRole)
 	h.router.HandleFunc("POST /role-assignments", h.assignRole)
 	h.router.HandleFunc("POST /grants", h.createGrant)
 	h.router.HandleFunc("GET /decisions", h.getDecision)
 
-	// Document endpoints
+	// 文档端点
 	h.registerDocumentRoutes()
 
-	// Formula endpoints
+	// 公式端点
 	h.registerFormulaRoutes()
 
-	// Action endpoints
+	// 动作端点
 	h.registerActionRoutes()
 
-	// Workflow endpoints
+	// 工作流端点
 	h.registerWorkflowRoutes()
 
 	return h.router
@@ -319,7 +319,7 @@ func (h *Handler) getDecision(w http.ResponseWriter, r *http.Request) {
 }
 
 func actor(r *http.Request) string {
-	// TODO: replace with authenticated principal once IAM layer is implemented.
+	// TODO: IAM 层实现后替换为已认证的主体。
 	return r.Header.Get("X-Actor-ID")
 }
 
@@ -353,7 +353,7 @@ func mapPermissionError(w http.ResponseWriter, err error) {
 	}
 }
 
-// decodeOrFail decodes the JSON request body, writing a 400 response on error.
+// decodeOrFail 解码 JSON 请求体，出错时写出 400 响应。
 func decodeOrFail(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if err := decodeJSON(w, r, dst); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")

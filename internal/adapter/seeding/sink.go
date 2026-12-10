@@ -1,5 +1,5 @@
-// Package seeding installs package-declared runtime seeds: permission roles,
-// grants and workflow definitions (ADR-026).
+// Package seeding 安装包声明的运行时种子：权限角色、
+// 授权和工作流定义（ADR-026）。
 package seeding
 
 import (
@@ -13,23 +13,23 @@ import (
 	"metaweave/internal/platform/id"
 )
 
-// Sink implements metadata.SeedSink on top of the permission and workflow
-// repositories. The repositories honour the ambient transaction carried by
-// ctx, so seeds commit or roll back together with the metadata install.
+// Sink 基于权限仓储和工作流仓储实现 metadata.SeedSink。
+// 这些仓储会遵循 ctx 携带的环境事务，
+// 因此种子会与元数据安装一同提交或回滚。
 type Sink struct {
 	roles     domainperm.Repository
 	workflows domainwf.Repository
 	now       func() time.Time
 }
 
-// New creates a seed sink.
+// New 创建一个种子接收器。
 func New(roles domainperm.Repository, workflows domainwf.Repository) *Sink {
 	return &Sink{roles: roles, workflows: workflows, now: time.Now}
 }
 
-// UpsertRole creates the role on first install and refreshes its description
-// on later installs. Role name is the global identity: renaming a seed role in
-// a new version creates a new role and leaves assignments on the old one.
+// UpsertRole 在首次安装时创建角色，并在后续安装时刷新其描述。
+// 角色名是全局身份标识：在新版本中重命名种子角色
+// 会创建新角色，而旧角色上的分配保持不变。
 func (s *Sink) UpsertRole(ctx context.Context, seed domainmeta.ManifestRole, actor string) (string, error) {
 	existing, err := s.roles.GetRoleByName(ctx, seed.Name)
 	if err != nil {
@@ -59,8 +59,7 @@ func (s *Sink) UpsertRole(ctx context.Context, seed domainmeta.ManifestRole, act
 	return existing.ID, nil
 }
 
-// UpsertGrant creates or replaces the allow/deny grant for one role, resource
-// and action.
+// UpsertGrant 为单个角色、资源和动作创建或替换 allow/deny 授权。
 func (s *Sink) UpsertGrant(ctx context.Context, roleID, resourceID string, seed domainmeta.ManifestGrant, actor string) error {
 	effect := domainperm.EffectAllow
 	if seed.Effect == domainmeta.ManifestEffectDeny {
@@ -81,10 +80,10 @@ func (s *Sink) UpsertGrant(ctx context.Context, roleID, resourceID string, seed 
 	return nil
 }
 
-// UpsertWorkflow creates the definition on first install and replaces its
-// states and transitions on upgrade. Existing instances keep their current
-// state code; removed codes are not migrated (expand-only package upgrades
-// should keep state codes stable).
+// UpsertWorkflow 在首次安装时创建定义，并在升级时替换其
+// 状态与流转。已有实例保留当前状态码；
+// 被移除的状态码不会迁移（仅扩展式的包升级
+// 应保持状态码稳定）。
 func (s *Sink) UpsertWorkflow(ctx context.Context, resourceID string, seed domainmeta.ManifestWorkflow, actor string) error {
 	def := domainwf.Definition{
 		ResourceID:   resourceID,

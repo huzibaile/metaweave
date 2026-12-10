@@ -10,7 +10,7 @@ import (
 	domainaction "metaweave/internal/domain/action"
 )
 
-// ActionService is the application service for controlled business actions.
+// ActionService 是受控业务动作的应用服务。
 type ActionService interface {
 	RegisterAction(ctx context.Context, a domainaction.Action, actor string) (*domainaction.Action, error)
 	Execute(ctx context.Context, name, idempotencyKey, principalID string, input map[string]any) (*domainaction.Execution, error)

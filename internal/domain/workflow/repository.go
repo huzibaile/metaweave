@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Repository persists workflow definitions, instances and history.
+// Repository 持久化工作流定义、实例和历史。
 type Repository interface {
 	CreateDefinition(ctx context.Context, d *Definition) error
 	GetDefinition(ctx context.Context, id string) (*Definition, error)

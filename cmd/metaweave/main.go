@@ -1,4 +1,4 @@
-// Command metaweave runs the MetaWeave HTTP API server.
+// Command metaweave 运行 MetaWeave HTTP API 服务器。
 package main
 
 import (

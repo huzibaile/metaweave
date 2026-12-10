@@ -1,4 +1,4 @@
-// Package document implements the PostgreSQL document record and schema repositories.
+// Package document 实现文档记录与 schema 仓储的 PostgreSQL 版本。
 package document
 
 import (
@@ -18,22 +18,22 @@ import (
 
 const recordColumns = `id, resource_id, data, version, docstatus, archived_at, deleted_at, created_at, updated_at, created_by, updated_by`
 
-// RecordRepository implements domain.RecordRepository with PostgreSQL.
+// RecordRepository 使用 PostgreSQL 实现 domain.RecordRepository。
 type RecordRepository struct {
 	pool *pgxpool.Pool
 }
 
-// NewRecordRepository returns a new record repository.
+// NewRecordRepository 返回一个新的记录仓储。
 func NewRecordRepository(pool *pgxpool.Pool) *RecordRepository {
 	return &RecordRepository{pool: pool}
 }
 
-// RunInTx runs fn inside a database transaction.
+// RunInTx 在数据库事务中运行 fn。
 func (r *RecordRepository) RunInTx(ctx context.Context, fn func(context.Context) error) error {
 	return dbtx.RunInTx(ctx, r.pool, fn)
 }
 
-// Create inserts a new business record in draft status.
+// Create 以草稿状态插入一条新的业务记录。
 func (r *RecordRepository) Create(ctx context.Context, tableName string, record *domain.Record) error {
 	dataJSON, err := json.Marshal(record.Data)
 	if err != nil {
@@ -49,7 +49,7 @@ func (r *RecordRepository) Create(ctx context.Context, tableName string, record 
 	return nil
 }
 
-// GetByID retrieves a live record by ID. Soft-deleted records are hidden.
+// GetByID 按 ID 获取未删除的记录。软删除的记录会被隐藏。
 func (r *RecordRepository) GetByID(ctx context.Context, tableName, id string) (*domain.Record, error) {
 	rec, err := r.getRecord(ctx, tableName, id, false)
 	if err != nil {
@@ -113,7 +113,7 @@ func normalizeJSONValue(v any) any {
 	}
 }
 
-// Update updates a draft record with optimistic locking.
+// Update 使用乐观锁更新一条草稿记录。
 func (r *RecordRepository) Update(ctx context.Context, tableName string, record *domain.Record) error {
 	dataJSON, err := json.Marshal(record.Data)
 	if err != nil {
@@ -132,8 +132,8 @@ func (r *RecordRepository) Update(ctx context.Context, tableName string, record 
 	return nil
 }
 
-// SoftDelete marks a record deleted. Only drafts and cancelled documents that
-// are not archived can be deleted.
+// SoftDelete 将记录标记为已删除。只有未归档的草稿和已取消文档
+// 才可以被删除。
 func (r *RecordRepository) SoftDelete(ctx context.Context, tableName, id, actor string, at time.Time) error {
 	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		fmt.Sprintf(`UPDATE %s SET deleted_at=$1, version=version+1, updated_at=$1, updated_by=$2 WHERE id=$3 AND deleted_at IS NULL AND archived_at IS NULL AND docstatus IN ($4,$5)`, pgx.Identifier{tableName}.Sanitize()),
@@ -148,7 +148,7 @@ func (r *RecordRepository) SoftDelete(ctx context.Context, tableName, id, actor 
 	return nil
 }
 
-// SetDocStatus applies a lifecycle transition guarded by status and version.
+// SetDocStatus 在状态和版本校验的保护下应用一次生命周期迁移。
 func (r *RecordRepository) SetDocStatus(ctx context.Context, tableName, id string, from, to int, version int64, actor string, at time.Time) error {
 	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		fmt.Sprintf(`UPDATE %s SET docstatus=$1, version=version+1, updated_at=$2, updated_by=$3 WHERE id=$4 AND docstatus=$5 AND version=$6 AND deleted_at IS NULL AND archived_at IS NULL`, pgx.Identifier{tableName}.Sanitize()),
@@ -163,7 +163,7 @@ func (r *RecordRepository) SetDocStatus(ctx context.Context, tableName, id strin
 	return nil
 }
 
-// SetArchived archives or unarchives a record guarded by version.
+// SetArchived 在版本校验的保护下归档或取消归档记录。
 func (r *RecordRepository) SetArchived(ctx context.Context, tableName, id string, archived bool, version int64, actor string, at time.Time) error {
 	var archivedAt any
 	if archived {
@@ -186,7 +186,7 @@ func (r *RecordRepository) SetArchived(ctx context.Context, tableName, id string
 	return nil
 }
 
-// classifyConflict maps a failed guarded write to the most precise domain error.
+// classifyConflict 将失败的受保护写入映射为最精确的领域错误。
 func (r *RecordRepository) classifyConflict(ctx context.Context, tableName, id string, expectedVersion int64) error {
 	rec, err := r.getRecord(ctx, tableName, id, true)
 	if err != nil {
@@ -221,8 +221,8 @@ func (r *RecordRepository) classifyArchiveConflict(ctx context.Context, tableNam
 	return domain.ErrInvalidState
 }
 
-// ListByOwner returns live records whose owner reference column matches
-// ownerID, oldest first.
+// ListByOwner 返回所有者引用列匹配 ownerID 的未删除记录，
+// 按创建时间从旧到新排列。
 func (r *RecordRepository) ListByOwner(ctx context.Context, tableName, ownerField, ownerID string) ([]domain.Record, error) {
 	query := fmt.Sprintf(`SELECT %s FROM %s WHERE data->>$1 = $2 AND deleted_at IS NULL ORDER BY created_at, id`,
 		recordColumns, pgx.Identifier{tableName}.Sanitize())
@@ -252,8 +252,8 @@ func (r *RecordRepository) ListByOwner(ctx context.Context, tableName, ownerFiel
 	return records, nil
 }
 
-// ExistsReference reports whether any live record has value in the given
-// JSONB field.
+// ExistsReference 报告是否有未删除记录在给定 JSONB 字段中
+// 含有该值。
 func (r *RecordRepository) ExistsReference(ctx context.Context, tableName, field, value string) (bool, error) {
 	query := fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE data->>$1 = $2 AND deleted_at IS NULL)`,
 		pgx.Identifier{tableName}.Sanitize())

@@ -5,7 +5,7 @@ import (
 	"net/http"
 )
 
-// RespondJSON writes a JSON response with the given status.
+// RespondJSON 以给定状态码写出 JSON 响应。
 func RespondJSON(w http.ResponseWriter, status int, response any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

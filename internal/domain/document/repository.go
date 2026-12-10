@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Repository errors.
+// Repository 错误。
 var (
 	ErrRecordNotFound  = errors.New("record not found")
 	ErrVersionConflict = errors.New("version conflict")
@@ -14,41 +14,41 @@ var (
 	ErrArchived        = errors.New("document is archived")
 )
 
-// ReferenceColumn identifies one physical column that references a resource.
+// ReferenceColumn 标识一个引用某资源的物理列。
 type ReferenceColumn struct {
 	TableName       string
 	ColumnLogicalID string
 }
 
-// SchemaRepository manages physical table mappings.
+// SchemaRepository 管理物理表映射。
 type SchemaRepository interface {
 	GetTable(ctx context.Context, resourceID, revisionID string) (*ResourceTable, error)
 	CreateTable(ctx context.Context, table *ResourceTable) error
 	CreateColumn(ctx context.Context, column *TableColumn) error
 	ListColumns(ctx context.Context, resourceTableID string) ([]TableColumn, error)
-	// CreateTableRelation records one materialized master_detail binding.
+	// CreateTableRelation 记录一个已物化的 master_detail 绑定。
 	CreateTableRelation(ctx context.Context, relation *TableRelation) error
-	// ListReferencesTo returns physical columns whose reference target is the
-	// given resource, across all published revisions.
+	// ListReferencesTo 返回引用目标为指定资源的物理列，
+	// 覆盖所有已发布修订。
 	ListReferencesTo(ctx context.Context, targetResourceID string) ([]ReferenceColumn, error)
 }
 
-// RecordRepository manages business records.
+// RecordRepository 管理业务记录。
 type RecordRepository interface {
 	Create(ctx context.Context, tableName string, record *Record) error
 	GetByID(ctx context.Context, tableName, id string) (*Record, error)
 	Update(ctx context.Context, tableName string, record *Record) error
-	// SoftDelete marks a record deleted without physically removing it.
+	// SoftDelete 将记录标记为已删除，但不物理删除。
 	SoftDelete(ctx context.Context, tableName, id, actor string, at time.Time) error
-	// SetDocStatus applies a lifecycle transition guarded by the expected
-	// version and current status.
+	// SetDocStatus 在预期版本和当前状态的保护下应用
+	// 生命周期状态转换。
 	SetDocStatus(ctx context.Context, tableName, id string, from, to int, version int64, actor string, at time.Time) error
-	// SetArchived archives or unarchives a record under the expected version.
+	// SetArchived 在预期版本下归档或取消归档记录。
 	SetArchived(ctx context.Context, tableName, id string, archived bool, version int64, actor string, at time.Time) error
-	// ListByOwner returns live records whose owner reference column matches
-	// ownerID, ordered by creation time.
+	// ListByOwner 返回所有者引用列匹配 ownerID 的存活记录，
+	// 按创建时间排序。
 	ListByOwner(ctx context.Context, tableName, ownerField, ownerID string) ([]Record, error)
-	// ExistsReference reports whether any live record has value in the given
-	// JSONB field (used for delete protection).
+	// ExistsReference 报告是否有存活记录在给定 JSONB 字段中
+	// 含有值（用于删除保护）。
 	ExistsReference(ctx context.Context, tableName, field, value string) (bool, error)
 }

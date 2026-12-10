@@ -1,4 +1,4 @@
-// Package metadata defines the core metadata domain model.
+// Package metadata 定义核心元数据领域模型。
 package metadata
 
 import (
@@ -8,16 +8,16 @@ import (
 	"time"
 )
 
-// ErrAlreadyExists reports a uniqueness conflict in the metadata repository.
+// ErrAlreadyExists 表示元数据仓库中的唯一性冲突。
 var ErrAlreadyExists = errors.New("metadata already exists")
 
-// ErrNotFound reports that a repository update or delete matched no row.
+// ErrNotFound 表示仓库更新或删除未匹配任何行。
 var ErrNotFound = errors.New("metadata not found")
 
-// PackageKind classifies a package in the platform layering.
+// PackageKind 对平台分层中的包进行分类。
 type PackageKind string
 
-// Package kinds ordered from platform kernel to customer extension.
+// 包类型，按从平台内核到客户扩展排序。
 const (
 	PackageKindKernel            PackageKind = "kernel"
 	PackageKindCommon            PackageKind = "common"
@@ -26,7 +26,7 @@ const (
 	PackageKindCustomerExtension PackageKind = "customer_extension"
 )
 
-// Valid reports whether the package kind is registered.
+// Valid 报告包类型是否已注册。
 func (k PackageKind) Valid() bool {
 	switch k {
 	case PackageKindKernel, PackageKindCommon, PackageKindIndustry, PackageKindApplication, PackageKindCustomerExtension:
@@ -35,17 +35,17 @@ func (k PackageKind) Valid() bool {
 	return false
 }
 
-// ResourceKind classifies a resource.
+// ResourceKind 对资源进行分类。
 type ResourceKind string
 
-// Resource kinds.
+// 资源类型。
 const (
 	ResourceKindEntity       ResourceKind = "entity"
 	ResourceKindDocument     ResourceKind = "document"
 	ResourceKindWorkflowTask ResourceKind = "workflow_task"
 )
 
-// Valid reports whether the resource kind is registered.
+// Valid 报告资源类型是否已注册。
 func (k ResourceKind) Valid() bool {
 	switch k {
 	case ResourceKindEntity, ResourceKindDocument, ResourceKindWorkflowTask:
@@ -54,10 +54,10 @@ func (k ResourceKind) Valid() bool {
 	return false
 }
 
-// FieldType is the logical data type of a field.
+// FieldType 是字段的逻辑数据类型。
 type FieldType string
 
-// Field types supported by metadata and formula evaluation.
+// 元数据和公式求值支持的字段类型。
 const (
 	FieldTypeString    FieldType = "string"
 	FieldTypeText      FieldType = "text"
@@ -70,7 +70,7 @@ const (
 	FieldTypeFormula   FieldType = "formula"
 )
 
-// Valid reports whether t is a supported field type.
+// Valid 报告 t 是否为受支持的字段类型。
 func (t FieldType) Valid() bool {
 	switch t {
 	case FieldTypeString, FieldTypeText, FieldTypeInteger, FieldTypeDecimal,
@@ -80,20 +80,20 @@ func (t FieldType) Valid() bool {
 	return false
 }
 
-// RelationKind is the semantic kind of a relation.
+// RelationKind 是关系的语义类型。
 type RelationKind string
 
-// Relation kinds. master_detail binds a detail resource to its master through
-// a required reference field (owner field) on the detail resource.
+// 关系类型。master_detail 通过明细资源上的必需引用字段
+// （所有者字段）将明细资源绑定到其主资源。
 const (
 	RelationKindReference    RelationKind = "reference"
 	RelationKindMasterDetail RelationKind = "master_detail"
-	// RelationKindSelf is a legacy self-relation (source equals target). It has
-	// no runtime semantics; it is preserved so existing manifests stay valid.
+	// RelationKindSelf 是旧式自关联（源等于目标）。它没有
+	// 运行时语义；保留它是为了让现有 manifest 保持有效。
 	RelationKindSelf RelationKind = "self"
 )
 
-// Valid reports whether k is a registered relation kind.
+// Valid 报告 k 是否为已注册的关系类型。
 func (k RelationKind) Valid() bool {
 	switch k {
 	case RelationKindReference, RelationKindMasterDetail, RelationKindSelf:
@@ -102,7 +102,7 @@ func (k RelationKind) Valid() bool {
 	return false
 }
 
-// Package is an installable unit of metadata and extensions.
+// Package 是元数据和扩展的可安装单元。
 type Package struct {
 	ID          string
 	Namespace   string
@@ -110,15 +110,15 @@ type Package struct {
 	Kind        PackageKind
 	Description string
 	Version     string
-	// DisabledAt marks a package deactivated via the install service; a nil
-	// value means the package is active. Disabled packages fail closed at
-	// runtime but keep their data and published metadata.
+	// DisabledAt 标记经安装服务停用的包；nil 值表示包处于活动状态。
+	// 已停用的包在运行时采用失败关闭策略，
+	// 但保留其数据和已发布元数据。
 	DisabledAt *time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
 
-// Resource is a logical business object described by metadata.
+// Resource 是由元数据描述的逻辑业务对象。
 type Resource struct {
 	ID          string
 	PackageID   string
@@ -132,7 +132,7 @@ type Resource struct {
 	UpdatedAt   time.Time
 }
 
-// Field is a logical field belonging to a resource.
+// Field 是属于某个资源的逻辑字段。
 type Field struct {
 	ID                  string
 	ResourceID          string
@@ -151,9 +151,9 @@ type Field struct {
 	UpdatedAt           time.Time
 }
 
-// Relation defines an association between two resources. OwnerField is set
-// only for master_detail relations and names the required reference field on
-// the target resource.
+// Relation 定义两个资源之间的关联。OwnerField 仅对
+// master_detail 关系设置，用于指定目标资源上的
+// 必需引用字段。
 type Relation struct {
 	ID               string
 	PackageID        string
@@ -166,20 +166,20 @@ type Relation struct {
 	UpdatedAt        time.Time
 }
 
-// Revision is an immutable snapshot of a package's metadata at publish time.
+// Revision 是发布时包元数据的不可变快照。
 type Revision struct {
 	ID        string
 	PackageID string
 	Version   string
 	Snapshot  map[string]any
-	// ManifestDigest is the SHA-256 of the canonical install manifest JSON;
-	// empty for revisions created outside the manifest install flow.
+	// ManifestDigest 是规范安装 manifest JSON 的 SHA-256；
+	// 对于在 manifest 安装流程之外创建的修订为空。
 	ManifestDigest string
 	CreatedAt      time.Time
 	CreatedBy      string
 }
 
-// PublishRecord tracks a publication event.
+// PublishRecord 跟踪一次发布事件。
 type PublishRecord struct {
 	ID          string
 	PackageID   string
@@ -189,11 +189,11 @@ type PublishRecord struct {
 	PublishedBy string
 }
 
-// InstallOperation enumerates the package lifecycle operations recorded in
-// the install journal (ADR-024).
+// InstallOperation 枚举记录在安装日志中的
+// 包生命周期操作（ADR-024）。
 type InstallOperation string
 
-// Install operations recorded on mw_package_install.
+// 记录在 mw_package_install 上的安装操作。
 const (
 	InstallOpInstall    InstallOperation = "install"
 	InstallOpUpgrade    InstallOperation = "upgrade"
@@ -202,16 +202,16 @@ const (
 	InstallOpReactivate InstallOperation = "reactivate"
 )
 
-// InstallOutcome is the result of one journal entry.
+// InstallOutcome 是一条日志条目的结果。
 type InstallOutcome string
 
-// Install outcomes.
+// 安装结果。
 const (
 	InstallOutcomeSuccess InstallOutcome = "success"
 	InstallOutcomeFailed  InstallOutcome = "failed"
 )
 
-// InstallRecord is one append-only entry in the package operation journal.
+// InstallRecord 是包操作日志中的一条仅追加条目。
 type InstallRecord struct {
 	ID          string
 	PackageID   string
@@ -224,7 +224,7 @@ type InstallRecord struct {
 	CreatedAt   time.Time
 }
 
-// PublishedPackage holds the currently published metadata for a package.
+// PublishedPackage 保存包当前已发布的元数据。
 type PublishedPackage struct {
 	Package   Package
 	Revision  Revision
@@ -233,13 +233,13 @@ type PublishedPackage struct {
 	Relations []Relation
 }
 
-// identifierPattern matches SQL-safe identifiers: a lowercase letter followed
-// by lowercase letters, digits or underscores, at most 48 characters. Logical
-// IDs become physical table and column names, so quotes, spaces and hyphens
-// are rejected rather than escaped.
+// identifierPattern 匹配 SQL 安全标识符：以小写字母开头，
+// 后跟小写字母、数字或下划线，最长 48 个字符。逻辑
+// ID 会成为物理表和列名，因此引号、空格和连字符
+// 会被拒绝而非转义。
 var identifierPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
 
-// ValidateIdentifier reports whether value is a safe logical identifier.
+// ValidateIdentifier 报告 value 是否为安全的逻辑标识符。
 func ValidateIdentifier(kind, value string) error {
 	if !identifierPattern.MatchString(value) {
 		return fmt.Errorf("%s %q must match %s", kind, value, identifierPattern.String())

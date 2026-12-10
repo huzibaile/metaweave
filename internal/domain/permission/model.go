@@ -1,27 +1,27 @@
-// Package permission defines the core authorization domain model.
+// Package permission 定义核心授权领域模型。
 package permission
 
 import "time"
 
-// PrincipalKind identifies the type of principal.
+// PrincipalKind 标识主体类型。
 type PrincipalKind string
 
-// Principal kinds.
+// 主体类型。
 const (
 	PrincipalKindUser           PrincipalKind = "user"
 	PrincipalKindServiceAccount PrincipalKind = "service_account"
 )
 
-// Effect is the outcome of a grant.
+// Effect 是授权的结果。
 type Effect string
 
-// Effect values.
+// 效果值。
 const (
 	EffectAllow Effect = "allow"
 	EffectDeny  Effect = "deny"
 )
 
-// Principal is a security principal (user or service account).
+// Principal 是一个安全主体（用户或服务账户）。
 type Principal struct {
 	ID        string
 	Kind      PrincipalKind
@@ -32,7 +32,7 @@ type Principal struct {
 	UpdatedAt time.Time
 }
 
-// Role is a named collection of permissions.
+// Role 是命名的权限集合。
 type Role struct {
 	ID          string
 	Name        string
@@ -42,7 +42,7 @@ type Role struct {
 	UpdatedAt   time.Time
 }
 
-// RoleAssignment links a principal to a role.
+// RoleAssignment 将主体关联到角色。
 type RoleAssignment struct {
 	ID          string
 	PrincipalID string
@@ -51,7 +51,7 @@ type RoleAssignment struct {
 	CreatedBy   string
 }
 
-// Grant gives or denies permission to perform an action on a resource.
+// Grant 授予或拒绝在资源上执行某操作的权限。
 type Grant struct {
 	ID         string
 	RoleID     string
@@ -62,7 +62,7 @@ type Grant struct {
 	CreatedBy  string
 }
 
-// DataScopePolicy defines a named data scope that can be attached to a grant.
+// DataScopePolicy 定义可附加到授权的命名数据范围。
 type DataScopePolicy struct {
 	ID          string
 	Name        string
@@ -72,7 +72,7 @@ type DataScopePolicy struct {
 	UpdatedAt   time.Time
 }
 
-// Decision is the result of an authorization check.
+// Decision 是授权检查的结果。
 type Decision struct {
 	Allowed           bool
 	Effect            Effect

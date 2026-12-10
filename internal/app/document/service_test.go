@@ -56,8 +56,8 @@ func newFakeRecordRepository() *fakeRecordRepository {
 	return &fakeRecordRepository{records: make(map[string]*domain.Record)}
 }
 
-// RunInTx gives the fake transactional semantics: on error the in-memory
-// records are restored so service-level rollback behaviour can be tested.
+// RunInTx 为假实现赋予事务语义：出错时会恢复内存中的
+// 记录，以便测试服务层的回滚行为。
 func (r *fakeRecordRepository) RunInTx(ctx context.Context, fn func(context.Context) error) error {
 	backup := make(map[string]*domain.Record, len(r.records))
 	for id, rec := range r.records {
@@ -228,8 +228,8 @@ func TestCreateRecalculatesFormula(t *testing.T) {
 }
 
 func TestExtractFieldsAfterJSONRoundTrip(t *testing.T) {
-	// Simulate the snapshot structure built by the metadata service and
-	// round-tripped through PostgreSQL JSONB (which decodes arrays as []any).
+	// 模拟元数据服务构建、并经过 PostgreSQL JSONB 往返
+	// 的快照结构（JSONB 会将数组解码为 []any）。
 	snapshot := map[string]any{
 		"resources": []map[string]any{
 			{"id": "res-uuid", "logicalId": "article", "name": "article"},
@@ -240,7 +240,7 @@ func TestExtractFieldsAfterJSONRoundTrip(t *testing.T) {
 		},
 	}
 
-	// Round-trip through JSON to mimic pgx JSONB decode.
+	// 通过 JSON 往返以模拟 pgx 的 JSONB 解码。
 	encoded, err := json.Marshal(snapshot)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -597,8 +597,8 @@ func TestAuditFailureDoesNotAbortLifecycle(t *testing.T) {
 	}
 }
 
-// relationFixture builds a master table with an items relation and the child
-// table it points at.
+// relationFixture 构建一个带 items 关系的 master 表，以及
+// 该关系所指向的子表。
 func relationFixture() (*domain.ResourceTable, *domain.ResourceTable) {
 	child := &domain.ResourceTable{
 		ResourceID: "child-res",
@@ -735,7 +735,7 @@ func TestUpdateReplacesChildren(t *testing.T) {
 	if total, ok := updated.Data["total"].(formula.DecimalValue); !ok || total.Cmp(decimal.New(10, 0)) != 0 {
 		t.Fatalf("expected total 10 after replace, got %#v", updated.Data["total"])
 	}
-	// The original second row was replaced and must be soft-deleted.
+	// 原来的第二行已被替换，必须被软删除。
 	deleted := records.Get(rows[1].ID)
 	if deleted != nil && deleted.DeletedAt == nil {
 		t.Fatal("expected the replaced child to be soft-deleted")

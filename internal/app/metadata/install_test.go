@@ -24,8 +24,8 @@ func installSvc() (*Service, *metadatatest.Repository) {
 	return NewService(repo, nil, nil), repo
 }
 
-// testManifest returns a valid manifest for the crm package depending on a
-// pre-installed core package.
+// testManifest 返回 crm 包的一个有效清单，它依赖一个
+// 预先安装的 core 包。
 func testManifest() *domain.Manifest {
 	return &domain.Manifest{
 		APIVersion:  domain.ManifestAPIVersion,
@@ -133,34 +133,34 @@ func TestInstallPackageUpgradeRules(t *testing.T) {
 	base.Version = "0.2.0"
 	base.Dependencies = nil
 
-	// Downgrade rejected. (Same-version idempotency has its own test.)
+	// 拒绝降级。（同版本幂等性有单独的测试。）
 	downgrade := testManifest()
 	downgrade.Version = "0.0.9"
 	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, downgrade), "tester"); !errors.Is(err, ErrInstallConflict) {
 		t.Fatalf("downgrade accepted: %v", err)
 	}
-	// Kind change rejected.
+	// 拒绝类型变更。
 	kindChange := testManifest()
 	kindChange.Version = "0.2.0"
 	kindChange.PackageKind = domain.PackageKindCommon
 	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, kindChange), "tester"); !errors.Is(err, ErrInstallConflict) {
 		t.Fatalf("kind change accepted: %v", err)
 	}
-	// Field removal rejected.
+	// 拒绝字段删除。
 	removeField := testManifest()
 	removeField.Version = "0.2.0"
 	removeField.Resources[0].Fields = removeField.Resources[0].Fields[:1]
 	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, removeField), "tester"); !errors.Is(err, ErrInstallConflict) {
 		t.Fatalf("field removal accepted: %v", err)
 	}
-	// Type change rejected.
+	// 拒绝字段类型变更。
 	typeChange := testManifest()
 	typeChange.Version = "0.2.0"
 	typeChange.Resources[0].Fields[0].Type = domain.FieldTypeText
 	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, typeChange), "tester"); !errors.Is(err, ErrInstallConflict) {
 		t.Fatalf("type change accepted: %v", err)
 	}
-	// Required tightening rejected.
+	// 拒绝收紧必填设置。
 	tighten := testManifest()
 	tighten.Version = "0.2.0"
 	tighten.Resources[0].Fields[1].Required = true
@@ -168,7 +168,7 @@ func TestInstallPackageUpgradeRules(t *testing.T) {
 		t.Fatalf("required tightening accepted: %v", err)
 	}
 
-	// Expand-only upgrade succeeds and journals an upgrade record.
+	// 仅扩展升级成功，并记录一条升级日志。
 	upgrade := testManifest()
 	upgrade.Version = "0.2.0"
 	upgrade.Resources[0].Fields = append(upgrade.Resources[0].Fields,
@@ -237,7 +237,7 @@ func TestDeactivateReactivate(t *testing.T) {
 		t.Fatalf("double deactivate accepted: %v", err)
 	}
 
-	// A disabled dependency blocks new installs that require it.
+	// 已停用的依赖会阻止需要它的新安装。
 	blocked := testManifest()
 	blocked.Namespace = "sales"
 	blocked.Dependencies = []domain.ManifestDependency{{Namespace: "crm", Range: ">=0.1.0 <0.2.0"}}
@@ -285,7 +285,7 @@ func TestRollbackPackage(t *testing.T) {
 	if pub.RevisionID != recV1.RevisionID {
 		t.Fatalf("publish pointer not restored: %+v", pub)
 	}
-	// Rolling back again to the same revision is a no-op conflict.
+	// 再次回滚到同一版本是空操作式冲突。
 	if _, err := svc.RollbackPackage(context.Background(), "crm", recV1.RevisionID, "tester"); !errors.Is(err, ErrInstallConflict) {
 		t.Fatalf("rollback to current revision accepted: %v", err)
 	}
@@ -301,7 +301,7 @@ func TestInstallPackageSameVersionIdempotent(t *testing.T) {
 	}
 	revisionsBefore := len(repo.Revisions)
 
-	// Same version, identical manifest: idempotent no-op success.
+	// 同一版本、完全相同的清单：幂等空操作成功。
 	again, err := svc.InstallPackage(context.Background(), manifestJSON(t, testManifest()), "tester")
 	if err != nil {
 		t.Fatalf("idempotent reinstall rejected: %v", err)
@@ -313,7 +313,7 @@ func TestInstallPackageSameVersionIdempotent(t *testing.T) {
 		t.Fatalf("no-op reinstall created a new revision")
 	}
 
-	// Same version, different content: conflict, journaled as failed.
+	// 同一版本、内容不同：冲突，并记录为失败日志。
 	changed := testManifest()
 	changed.Resources[0].Fields[0].Label = "Renamed"
 	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, changed), "tester"); !errors.Is(err, ErrInstallConflict) {
@@ -331,7 +331,7 @@ func TestInstallPackageSameVersionIdempotent(t *testing.T) {
 func TestInstallPackageFailureJournaledAndRetryable(t *testing.T) {
 	svc, repo := installSvc()
 
-	// Missing dependency on a first install: journaled against the draft row.
+	// 首次安装时缺少依赖：针对草稿行记录日志。
 	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, testManifest()), "tester"); !errors.Is(err, ErrDependencyNotSatisfied) {
 		t.Fatalf("missing dependency accepted: %v", err)
 	}
@@ -344,7 +344,7 @@ func TestInstallPackageFailureJournaledAndRetryable(t *testing.T) {
 		t.Fatalf("draft package row missing or prematurely versioned: %+v", pkg)
 	}
 
-	// Retrying with the dependency in place succeeds on the same row.
+	// 依赖就绪后重试，在同一行上成功。
 	installDependency(t, svc)
 	rec, err := svc.InstallPackage(context.Background(), manifestJSON(t, testManifest()), "tester")
 	if err != nil {

@@ -1,4 +1,4 @@
-// Package action defines controlled business actions and the transactional outbox.
+// Package action 定义受控业务操作与事务性发件箱。
 package action
 
 import (
@@ -6,20 +6,20 @@ import (
 	"time"
 )
 
-// Kind identifies a built-in document command or a registered domain command.
+// Kind 标识内置文档命令或已注册的领域命令。
 type Kind string
 
-// Built-in document action kinds.
+// 内置文档操作类型。
 const (
 	KindDocumentCreate Kind = "document.create"
 	KindDocumentUpdate Kind = "document.update"
 	KindDocumentDelete Kind = "document.delete"
 )
 
-// ErrAlreadyExists reports an action name uniqueness conflict.
+// ErrAlreadyExists 表示操作名称唯一性冲突。
 var ErrAlreadyExists = errors.New("action already exists")
 
-// Action is a registered, controlled business action.
+// Action 是一个已注册的受控业务操作。
 type Action struct {
 	ID          string
 	Name        string
@@ -32,16 +32,16 @@ type Action struct {
 	UpdatedAt   time.Time
 }
 
-// ExecutionStatus is the terminal outcome of an action execution.
+// ExecutionStatus 是操作执行的最终结果。
 type ExecutionStatus string
 
-// Execution status values.
+// 执行状态值。
 const (
 	StatusSucceeded ExecutionStatus = "succeeded"
 	StatusFailed    ExecutionStatus = "failed"
 )
 
-// Execution is one invocation of an action and the idempotency anchor.
+// Execution 是一次操作调用，也是幂等锚点。
 type Execution struct {
 	ID             string
 	ActionID       string
@@ -54,7 +54,7 @@ type Execution struct {
 	CreatedAt      time.Time
 }
 
-// Event is a transactional outbox message.
+// Event 是一条事务性发件箱消息。
 type Event struct {
 	ID            string
 	EventType     string

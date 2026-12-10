@@ -1,4 +1,4 @@
-// Package metadata provides the metadata application service.
+// Package metadata 提供元数据应用服务。
 package metadata
 
 import (
@@ -15,7 +15,7 @@ import (
 	"metaweave/internal/platform/id"
 )
 
-// Common errors.
+// 常见错误。
 var (
 	ErrNotFound      = errors.New("metadata not found")
 	ErrAlreadyExists = domain.ErrAlreadyExists
@@ -24,26 +24,26 @@ var (
 	ErrValidation    = errors.New("metadata validation failed")
 )
 
-// AuditWriter records management actions.
+// AuditWriter 记录管理动作。
 type AuditWriter interface {
 	Write(ctx context.Context, record audit.Record) error
 }
 
-// SchemaApplier creates physical tables from published metadata.
+// SchemaApplier 根据已发布元数据创建物理表。
 type SchemaApplier interface {
 	Apply(ctx context.Context, pkg domain.Package, res domain.Resource, rev domain.Revision) error
 }
 
-// Option configures optional Service collaborators.
+// Option 配置 Service 的可选协作者。
 type Option func(*Service)
 
-// WithSeedSink installs runtime seeds (roles, grants, workflow definitions)
-// as part of package install and rollback (ADR-026).
+// WithSeedSink 在包安装和回滚过程中安装运行时种子
+// （角色、授权、工作流定义）（ADR-026）。
 func WithSeedSink(sink SeedSink) Option {
 	return func(s *Service) { s.seedSink = sink }
 }
 
-// Service orchestrates metadata operations.
+// Service 编排元数据操作。
 type Service struct {
 	repo          domain.Repository
 	audit         AuditWriter
@@ -52,7 +52,7 @@ type Service struct {
 	now           func() time.Time
 }
 
-// NewService creates a metadata service.
+// NewService 创建一个元数据服务。
 func NewService(repo domain.Repository, audit AuditWriter, schemaApplier SchemaApplier, opts ...Option) *Service {
 	s := &Service{
 		repo:          repo,
@@ -66,7 +66,7 @@ func NewService(repo domain.Repository, audit AuditWriter, schemaApplier SchemaA
 	return s
 }
 
-// RegisterPackage creates a new package.
+// RegisterPackage 创建一个新包。
 func (s *Service) RegisterPackage(ctx context.Context, p domain.Package, actor string) (*domain.Package, error) {
 	if err := validatePackage(p); err != nil {
 		return nil, err
@@ -81,7 +81,7 @@ func (s *Service) RegisterPackage(ctx context.Context, p domain.Package, actor s
 	return &p, nil
 }
 
-// RegisterResource creates a new resource under a package.
+// RegisterResource 在包下创建一个新资源。
 func (s *Service) RegisterResource(ctx context.Context, r domain.Resource, actor string) (*domain.Resource, error) {
 	if err := validateResource(r); err != nil {
 		return nil, err
@@ -96,7 +96,7 @@ func (s *Service) RegisterResource(ctx context.Context, r domain.Resource, actor
 	return &r, nil
 }
 
-// RegisterField creates a new field under a resource.
+// RegisterField 在资源下创建一个新字段。
 func (s *Service) RegisterField(ctx context.Context, f domain.Field, actor string) (*domain.Field, error) {
 	if err := validateField(f); err != nil {
 		return nil, err
@@ -111,9 +111,9 @@ func (s *Service) RegisterField(ctx context.Context, f domain.Field, actor strin
 	return &f, nil
 }
 
-// PublishPackage creates a revision snapshot and publishes it atomically:
-// the revision, the publish record, the physical schema and the audit record
-// either all commit or all roll back.
+// PublishPackage 创建版本快照并以原子方式发布：
+// 版本、发布记录、物理 schema 和审计记录
+// 要么全部提交，要么全部回滚。
 func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor string) (*domain.PublishRecord, error) {
 	if version == "" {
 		return nil, fmt.Errorf("%w: version is required", ErrInvalidInput)
@@ -176,7 +176,7 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 	return &pr, nil
 }
 
-// GetPublishedResourceSchema returns the published metadata for a resource.
+// GetPublishedResourceSchema 返回某资源的已发布元数据。
 func (s *Service) GetPublishedResourceSchema(ctx context.Context, packageNamespace, resourceLogicalID string) (*UISchema, error) {
 	pkg, err := s.repo.GetPackageByNamespace(ctx, packageNamespace)
 	if err != nil {
@@ -208,7 +208,7 @@ func (s *Service) GetPublishedResourceSchema(ctx context.Context, packageNamespa
 	return extractResourceUISchema(rev.Snapshot, resourceLogicalID)
 }
 
-// UISchema is the runtime JSON description of a resource's visible form.
+// UISchema 是资源可见表单的运行时 JSON 描述。
 type UISchema struct {
 	ResourceID string    `json:"resourceId"`
 	Name       string    `json:"name"`
@@ -216,7 +216,7 @@ type UISchema struct {
 	Fields     []UIField `json:"fields"`
 }
 
-// UIField is a single field in the UI schema.
+// UIField 是 UI schema 中的单个字段。
 type UIField struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
@@ -312,8 +312,8 @@ func validateForPublish(pkg *domain.PublishedPackage) error {
 		}
 	}
 
-	// Relation names are valid aggregate inputs for formulas on the source
-	// resource (ADR-025).
+	// 关系名可作为源资源上公式的合法聚合输入
+	// （ADR-025）。
 	for _, rel := range pkg.Relations {
 		if knownByResource[rel.SourceResourceID] == nil {
 			knownByResource[rel.SourceResourceID] = make(map[string]struct{})
@@ -344,8 +344,8 @@ func validateForPublish(pkg *domain.PublishedPackage) error {
 	return validateRelationsForPublish(pkg)
 }
 
-// validateRelationsForPublish enforces the ADR-025 relation contract against
-// the package's staged resources and fields.
+// validateRelationsForPublish 针对包中暂存的资源与字段
+// 强制执行 ADR-025 的关系契约。
 func validateRelationsForPublish(pkg *domain.PublishedPackage) error {
 	resources := make(map[string]domain.Resource, len(pkg.Resources))
 	for _, r := range pkg.Resources {

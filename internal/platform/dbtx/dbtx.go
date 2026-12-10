@@ -1,6 +1,5 @@
-// Package dbtx provides a context-carried database transaction abstraction so
-// repositories can participate in an ambient transaction started by a service
-// without changing their method signatures.
+// Package dbtx 提供基于 context 传递的数据库事务抽象，使仓储
+// 无需修改方法签名即可参与由服务启动的环境事务。
 package dbtx
 
 import (
@@ -11,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Querier is the subset of pgxpool.Pool and pgx.Tx used by repositories.
+// Querier 是仓储使用的 pgxpool.Pool 与 pgx.Tx 的子集。
 type Querier interface {
 	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -20,12 +19,12 @@ type Querier interface {
 
 type txKey struct{}
 
-// WithTx returns a context carrying tx.
+// WithTx 返回携带 tx 的 context。
 func WithTx(ctx context.Context, tx pgx.Tx) context.Context {
 	return context.WithValue(ctx, txKey{}, tx)
 }
 
-// From returns the ambient transaction when present, otherwise pool.
+// From 在存在环境事务时返回该事务，否则返回 pool。
 func From(ctx context.Context, pool *pgxpool.Pool) Querier {
 	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok && tx != nil {
 		return tx
@@ -33,19 +32,19 @@ func From(ctx context.Context, pool *pgxpool.Pool) Querier {
 	return pool
 }
 
-// InTx reports whether ctx already carries a transaction.
+// InTx 报告 ctx 是否已携带事务。
 func InTx(ctx context.Context) bool {
 	tx, ok := ctx.Value(txKey{}).(pgx.Tx)
 	return ok && tx != nil
 }
 
-// TxRunner is implemented by repositories that can open a transaction.
+// TxRunner 由能够开启事务的仓储实现。
 type TxRunner interface {
 	RunInTx(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
-// RunInTxOn runs fn inside a transaction owned by repo when repo supports it,
-// otherwise directly. Services use it so transaction handling stays optional.
+// RunInTxOn 在 repo 支持时于其拥有的事务中运行 fn，
+// 否则直接运行。服务借此让事务处理保持可选。
 func RunInTxOn(ctx context.Context, repo any, fn func(ctx context.Context) error) error {
 	if tx, ok := repo.(TxRunner); ok {
 		return tx.RunInTx(ctx, fn)
@@ -53,8 +52,8 @@ func RunInTxOn(ctx context.Context, repo any, fn func(ctx context.Context) error
 	return fn(ctx)
 }
 
-// RunInTx runs fn inside a transaction. When ctx already carries a transaction,
-// fn runs in that transaction without opening a nested one.
+// RunInTx 在事务中运行 fn。当 ctx 已携带事务时，
+// fn 在该事务中运行，不会开启嵌套事务。
 func RunInTx(ctx context.Context, pool *pgxpool.Pool, fn func(ctx context.Context) error) error {
 	if InTx(ctx) {
 		return fn(ctx)

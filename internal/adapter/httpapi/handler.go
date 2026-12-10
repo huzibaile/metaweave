@@ -1,4 +1,4 @@
-// Package httpapi assembles the HTTP mux, health checks and the v1 API routes.
+// Package httpapi 组装 HTTP 路由、健康检查以及 v1 API 路由。
 package httpapi
 
 import (
@@ -11,15 +11,15 @@ import (
 
 const defaultReadinessTimeout = 2 * time.Second
 
-// Pinger checks whether a required dependency is available.
+// Pinger 检查所需依赖是否可用。
 type Pinger interface {
 	Ping(context.Context) error
 }
 
-// Services holds the application services wired into HTTP handlers.
+// Services 持有注入 HTTP 处理器的应用服务。
 type Services = v1.Services
 
-// NewHandler returns the service HTTP handler with health, readiness and API routes.
+// NewHandler 返回包含健康检查、就绪检查和 API 路由的服务 HTTP 处理器。
 func NewHandler(database Pinger, services Services) http.Handler {
 	return newHandler(database, services, defaultReadinessTimeout)
 }

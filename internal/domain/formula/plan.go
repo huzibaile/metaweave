@@ -5,13 +5,13 @@ import (
 	"sort"
 )
 
-// Plan returns a deterministic evaluation order for formula fields so that a
-// formula is evaluated only after every formula field it references.
+// Plan 返回公式字段的确定性求值顺序，使每个公式仅在
+// 其所引用的所有公式字段求值之后才求值。
 //
-// formulas maps field logical IDs to formula expressions. Dependencies on
-// fields that are not formulas are ignored: those values are supplied directly
-// by the caller. A dependency cycle (including a field referencing itself) is
-// reported as an error.
+// formulas 将字段逻辑 ID 映射到公式表达式。
+// 对非公式字段的依赖会被忽略：
+// 这些值由调用方直接提供。
+// 依赖环（包括字段引用自身）会被报告为错误。
 func Plan(formulas map[string]string) ([]string, error) {
 	children := make(map[string][]string, len(formulas))
 	indegree := make(map[string]int, len(formulas))

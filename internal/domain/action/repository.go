@@ -6,33 +6,33 @@ import (
 	"time"
 )
 
-// ErrIdempotencyConflict indicates an execution with the same key already exists.
+// ErrIdempotencyConflict 表示相同键的执行已存在。
 var ErrIdempotencyConflict = errors.New("action execution idempotency conflict")
 
-// Repository persists actions, executions and outbox events.
+// Repository 持久化操作、执行与发件箱事件。
 //
-// All methods honor an ambient transaction carried by ctx (see platform/dbtx),
-// so business writes and outbox appends can commit atomically.
+// 所有方法都遵循 ctx 携带的环境事务（见 platform/dbtx），
+// 因而业务写入与发件箱追加可以原子提交。
 type Repository interface {
-	// CreateAction persists a new action definition.
+	// CreateAction 持久化新的操作定义。
 	CreateAction(ctx context.Context, a *Action) error
-	// GetActionByName returns the action with the given name, or nil when absent.
+	// GetActionByName 返回指定名称的操作，不存在时返回 nil。
 	GetActionByName(ctx context.Context, name string) (*Action, error)
 
-	// CreateExecution inserts a new execution. It returns ErrIdempotencyConflict
-	// when an execution with the same (action_id, idempotency_key) already exists.
+	// CreateExecution 插入新的执行。当相同 (action_id, idempotency_key) 的执行
+	// 已存在时，返回 ErrIdempotencyConflict。
 	CreateExecution(ctx context.Context, e *Execution) error
-	// GetExecutionByKey returns the execution for the key, or nil when absent.
+	// GetExecutionByKey 返回该键对应的执行，不存在时返回 nil。
 	GetExecutionByKey(ctx context.Context, actionID, idempotencyKey string) (*Execution, error)
-	// CompleteExecution updates the terminal status and result of an execution.
+	// CompleteExecution 更新执行的最终状态与结果。
 	CompleteExecution(ctx context.Context, e *Execution) error
 
-	// AppendEvent appends an outbox event within the ambient transaction.
+	// AppendEvent 在环境事务内追加一条发件箱事件。
 	AppendEvent(ctx context.Context, e *Event) error
-	// ListUnpublished returns up to limit events awaiting publication.
+	// ListUnpublished 返回最多 limit 条待发布事件。
 	ListUnpublished(ctx context.Context, limit int) ([]Event, error)
-	// MarkPublished marks an event as published.
+	// MarkPublished 将事件标记为已发布。
 	MarkPublished(ctx context.Context, id string, at time.Time) error
-	// MarkAttempt increments the attempt counter of an event.
+	// MarkAttempt 递增事件的尝试计数器。
 	MarkAttempt(ctx context.Context, id string) error
 }

@@ -2,13 +2,13 @@ package metadata
 
 import "context"
 
-// Repository provides persistence for metadata objects.
+// Repository 为元数据对象提供持久化。
 type Repository interface {
 	CreatePackage(ctx context.Context, p *Package) error
 	GetPackageByNamespace(ctx context.Context, namespace string) (*Package, error)
 	ListPackages(ctx context.Context) ([]Package, error)
-	// UpdatePackage writes mutable package attributes (name, description,
-	// version, disabled_at) for an existing package identified by ID.
+	// UpdatePackage 为按 ID 标识的现有包写入可变包属性
+	// （name、description、version、disabled_at 字段）。
 	UpdatePackage(ctx context.Context, p *Package) error
 
 	CreateResource(ctx context.Context, r *Resource) error

@@ -25,9 +25,9 @@ import (
 	postgresworkflow "metaweave/internal/adapter/postgres/workflow"
 )
 
-// TestRepairTicketSamplePackage installs the S4-005 sample and drives a repair
-// ticket end to end: equipment reference, report, dispatch, repair log, SLA
-// target defaults, state machine and audit — all from the package manifest.
+// TestRepairTicketSamplePackage 安装 S4-005 示例，
+// 端到端跑通报修工单：设备引用、报障、派单、维修日志、
+// SLA 目标默认值、状态机与审计 —— 全部来自包清单。
 func TestRepairTicketSamplePackage(t *testing.T) {
 	testURL := setupTestDatabase(t)
 	pool := openPool(t, testURL)
@@ -82,7 +82,7 @@ func TestRepairTicketSamplePackage(t *testing.T) {
 		t.Fatalf("get equipment table: %v", err)
 	}
 
-	// Seeded roles are assignable to principals.
+	// 种子角色可分配给主体。
 	reporter, err := permService.CreatePrincipal(ctx, domainperm.Principal{Kind: domainperm.PrincipalKindUser, Name: "dana", Active: true})
 	if err != nil {
 		t.Fatalf("create reporter principal: %v", err)
@@ -109,7 +109,7 @@ func TestRepairTicketSamplePackage(t *testing.T) {
 		}
 	}
 
-	// The equipment reference must point at a live record.
+	// 设备引用必须指向一条有效记录。
 	equipment, err := docService.Create(ctx, equipmentTable, domaindoc.CreateInput{
 		Data:  map[string]any{"asset_no": "EQ-100", "name": "Packaging line", "location": "Bay 2"},
 		Actor: dispatcher.ID,
@@ -129,8 +129,8 @@ func TestRepairTicketSamplePackage(t *testing.T) {
 		t.Fatalf("expected ErrReferenceMissing for dangling equipment, got %v (record=%v)", err, missing)
 	}
 
-	// Report: the equipment reference is live, priority and SLA target default
-	// from metadata, and the initial repair log is created with its owner.
+	// 报障：设备引用有效，优先级与 SLA 目标取自
+	// 元数据默认值，初始维修日志连同其归属一起创建。
 	rec, err := docService.Create(ctx, requestTable, domaindoc.CreateInput{
 		Data: map[string]any{
 			"title":      "Line stops unexpectedly",
@@ -156,7 +156,7 @@ func TestRepairTicketSamplePackage(t *testing.T) {
 		t.Fatalf("expected one attached repair log, got %#v", rec.Data["logs"])
 	}
 
-	// The seeded workflow is discoverable by resource.
+	// 种子工作流可按资源发现。
 	defs, err := workflowService.ListDefinitionsByResource(ctx, request.ID)
 	if err != nil {
 		t.Fatalf("list workflows: %v", err)
@@ -172,7 +172,7 @@ func TestRepairTicketSamplePackage(t *testing.T) {
 		t.Fatalf("initial state = %q", inst.CurrentState)
 	}
 
-	// A reporter cannot dispatch their own ticket.
+	// 报障人不能派发自己的工单。
 	if _, _, err := workflowService.Transition(ctx, inst.ID, "assign", reporter.ID, "self-assign"); !errors.Is(err, workflowsvc.ErrForbidden) {
 		t.Fatalf("expected ErrForbidden for reporter dispatch, got %v", err)
 	}
@@ -199,9 +199,9 @@ func TestRepairTicketSamplePackage(t *testing.T) {
 		t.Fatalf("expected repairing, got %q", repairing.CurrentState)
 	}
 
-	// The technician logs the repair and completes the ticket. Workflow
-	// transitions touch the document version, so read the current version
-	// before the write (the update still uses optimistic locking).
+	// 技师记录维修并完成工单。工作流
+	// 状态迁移会改动文档版本，因此写入前需
+	// 读取当前版本（更新仍使用乐观锁）。
 	current, err := docService.Get(ctx, requestTable, rec.ID)
 	if err != nil {
 		t.Fatalf("read current ticket: %v", err)
@@ -230,7 +230,7 @@ func TestRepairTicketSamplePackage(t *testing.T) {
 		t.Fatalf("expected completed, got %q", completed.CurrentState)
 	}
 
-	// Audit trail covers document creation and workflow decisions.
+	// 审计轨迹覆盖文档创建与工作流决策。
 	var audits int64
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mw_audit WHERE action IN ('document.create','document.update','workflow.transition') AND resource_id IN ($1,$2,$3)`, request.ID, equipmentResource.ID, rec.ID).Scan(&audits); err != nil {
 		t.Fatalf("query audit: %v", err)

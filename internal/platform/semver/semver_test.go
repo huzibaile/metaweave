@@ -84,7 +84,7 @@ func TestRangeMatch(t *testing.T) {
 		{"0.1.5", true},
 		{"0.2.0", false},
 		{"0.0.9", false},
-		{"0.1.0-rc.1", false}, // prerelease excluded from stable range
+		{"0.1.0-rc.1", false}, // 预发布版本被排除在稳定范围之外
 	} {
 		if got := r.Match(MustParse(tc.version)); got != tc.want {
 			t.Fatalf("range %s match %s = %v, want %v", r, tc.version, got, tc.want)
@@ -111,7 +111,7 @@ func TestRangeMatchConjunction(t *testing.T) {
 	}
 }
 
-// TestCompareIsTotalOrder spot-checks transitivity over a version grid.
+// TestCompareIsTotalOrder 在版本网格上抽查传递性。
 func TestCompareIsTotalOrder(t *testing.T) {
 	versions := []Version{}
 	for _, s := range []string{"0.1.0", "0.1.1", "0.2.0", "1.0.0", "1.0.0-a", "1.0.0-a.1", "1.0.0-b"} {

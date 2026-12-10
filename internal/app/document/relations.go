@@ -11,7 +11,7 @@ import (
 	"metaweave/internal/platform/id"
 )
 
-// Relation and reference errors.
+// 关系与引用相关错误。
 var (
 	ErrReferenceMissing = errors.New("referenced document does not exist")
 	ErrReferenced       = errors.New("document is referenced by another document")
@@ -20,35 +20,35 @@ var (
 	ErrInvalidReference = errors.New("invalid reference value")
 )
 
-// prepareOptions carries per-call context for prepareData.
+// prepareOptions 携带 prepareData 的每次调用上下文。
 type prepareOptions struct {
-	// collections supplies master_detail rows to aggregate formulas.
+	// collections 为聚合公式提供 master_detail 行。
 	collections map[string][]map[string]any
-	// skipRefs names reference fields whose target existence is validated
-	// elsewhere (the owner field of a child row points at the master being
-	// created in the same transaction).
+	// skipRefs 指定目标存在性在其他地方校验的引用字段
+	// （子行的 owner 字段指向同一事务中正在创建的
+	// 主表）。
 	skipRefs map[string]struct{}
 }
 
-// documentContext is the formula context for one document: scalar field
-// values plus master_detail collections for aggregate functions.
+// documentContext 是单个文档的公式上下文：标量字段
+// 值加上供聚合函数使用的 master_detail 集合。
 type documentContext struct {
 	values      formula.MapContext
 	collections map[string][]map[string]any
 }
 
-// Get returns a scalar field value.
+// Get 返回标量字段值。
 func (c documentContext) Get(name string) (any, bool) {
 	return c.values.Get(name)
 }
 
-// GetCollection returns the rows of a master_detail collection.
+// GetCollection 返回某个 master_detail 集合的行。
 func (c documentContext) GetCollection(name string) ([]map[string]any, bool) {
 	rows, ok := c.collections[name]
 	return rows, ok
 }
 
-// relationsByKey indexes a table's master_detail relations by collection name.
+// relationsByKey 按集合名索引某张表的 master_detail 关系。
 func relationsByKey(table *domain.ResourceTable) map[string]domain.TableRelation {
 	index := make(map[string]domain.TableRelation, len(table.Relations))
 	for _, rel := range table.Relations {
@@ -57,8 +57,8 @@ func relationsByKey(table *domain.ResourceTable) map[string]domain.TableRelation
 	return index
 }
 
-// splitRelations separates master_detail arrays from scalar field values. The
-// relation keys are reserved: a scalar field may not share their name.
+// splitRelations 将 master_detail 数组与标量字段值分开。
+// 关系键是保留的：标量字段不得与其同名。
 func splitRelations(table *domain.ResourceTable, data map[string]any) (map[string]any, map[string][]map[string]any, error) {
 	relations := relationsByKey(table)
 	scalars := make(map[string]any, len(data))
@@ -100,7 +100,7 @@ func childRows(relation string, value any) ([]map[string]any, error) {
 	}
 }
 
-// childTable resolves the detail resource's physical table from the schema.
+// childTable 从 schema 中解析明细资源的物理表。
 func (s *Service) childTable(ctx context.Context, rel domain.TableRelation) (*domain.ResourceTable, error) {
 	table, err := s.schema.GetTable(ctx, rel.TargetResourceID, "")
 	if err != nil {
@@ -112,8 +112,8 @@ func (s *Service) childTable(ctx context.Context, rel domain.TableRelation) (*do
 	return table, nil
 }
 
-// prepareChildren validates and prepares child rows for insertion. The owner
-// field is forced to the master ID and may not be overridden by the payload.
+// prepareChildren 校验并准备待插入的子行。owner 字段
+// 强制设为主表 ID，且不允许被请求负载覆盖。
 func (s *Service) prepareChildren(ctx context.Context, table *domain.ResourceTable, rel domain.TableRelation, masterID, actor string, now time.Time, rows []map[string]any) ([]*domain.Record, error) {
 	childTable, err := s.childTable(ctx, rel)
 	if err != nil {
@@ -152,9 +152,9 @@ func (s *Service) prepareChildren(ctx context.Context, table *domain.ResourceTab
 	return records, nil
 }
 
-// childCollections builds aggregate inputs for master formulas. Every
-// declared relation is present so aggregate formulas keep working when a
-// collection is empty or omitted.
+// childCollections 为主表公式构建聚合输入。每个
+// 已声明的关系都会存在，因此当某个集合为空或
+// 被省略时聚合公式仍能正常工作。
 func childCollections(table *domain.ResourceTable, children map[string][]*domain.Record) map[string][]map[string]any {
 	if len(table.Relations) == 0 {
 		return nil
@@ -170,9 +170,9 @@ func childCollections(table *domain.ResourceTable, children map[string][]*domain
 	return collections
 }
 
-// validateReferences checks every reference field value against its target
-// resource's current table. Values naming a missing or deleted target return
-// ErrReferenceMissing; the write is rejected.
+// validateReferences 用目标资源的当前表校验每个引用字段值。
+// 指向不存在或已删除目标的值会返回
+// ErrReferenceMissing；该写入会被拒绝。
 func (s *Service) validateReferences(ctx context.Context, table *domain.ResourceTable, data map[string]any, skipRefs map[string]struct{}) error {
 	for _, col := range table.Columns {
 		if col.ReferenceResourceID == "" {
@@ -207,8 +207,8 @@ func (s *Service) validateReferences(ctx context.Context, table *domain.Resource
 	return nil
 }
 
-// attachChildren loads live child rows and exposes them as arrays under each
-// relation name in the record data (in memory only).
+// attachChildren 加载存活的子行，并在记录数据中以各关系名
+// 暴露为数组（仅限内存）。
 func (s *Service) attachChildren(ctx context.Context, table *domain.ResourceTable, rec *domain.Record) error {
 	if len(table.Relations) == 0 {
 		return nil
@@ -237,9 +237,9 @@ func (s *Service) attachChildren(ctx context.Context, table *domain.ResourceTabl
 	return nil
 }
 
-// childSync describes the changes needed to replace one relation's children:
-// rows carrying an id update in place, rows without an id are created, and
-// live rows missing from the payload are soft-deleted.
+// childSync 描述替换某个关系子行所需的变更：
+// 带 id 的行原地更新，不带 id 的行新建，
+// 请求负载中缺失的存活行被软删除。
 type childSync struct {
 	table   *domain.ResourceTable
 	created []*domain.Record
@@ -247,8 +247,8 @@ type childSync struct {
 	deleted []string
 }
 
-// prepareChildSync prepares the replacement semantics for one relation and
-// returns the post-write rows for aggregate evaluation.
+// prepareChildSync 为某个关系准备替换语义，
+// 并返回写入后的行用于聚合求值。
 func (s *Service) prepareChildSync(ctx context.Context, table *domain.ResourceTable, rel domain.TableRelation, masterID, actor string, now time.Time, rows []map[string]any, existing []domain.Record) (*childSync, []map[string]any, error) {
 	childTable, err := s.childTable(ctx, rel)
 	if err != nil {
@@ -331,7 +331,7 @@ func (s *Service) prepareChildSync(ctx context.Context, table *domain.ResourceTa
 	return sync, collections, nil
 }
 
-// applyChildSync writes one relation's changes inside the caller's transaction.
+// applyChildSync 在调用方事务内写入某个关系的变更。
 func (s *Service) applyChildSync(ctx context.Context, sync *childSync, actor string, now time.Time) error {
 	for _, rec := range sync.created {
 		if err := s.records.Create(ctx, sync.table.TableName, rec); err != nil {
@@ -351,7 +351,7 @@ func (s *Service) applyChildSync(ctx context.Context, sync *childSync, actor str
 	return nil
 }
 
-// existingRowsData flattens existing child records into aggregate rows.
+// existingRowsData 将现有子记录展平为聚合行。
 func existingRowsData(records []domain.Record) []map[string]any {
 	rows := make([]map[string]any, 0, len(records))
 	for _, rec := range records {
