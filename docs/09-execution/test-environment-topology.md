@@ -153,22 +153,6 @@ go test -tags=integration -v ./internal/adapter/postgres/
 - 开启前必须知悉：当前 API 尚未接入正式身份认证（IAM 见 DEF-001），公网暴露意味着任何能访问该端口的人都可以调用接口。
 - 仅限短期测试演示。对外长期开放前，MUST 至少增加：反向代理 + TLS、IP 允许清单或认证网关、请求限流与日志审计。
 
-### 7.2.1 N100 经 frp 暴露公网
-
-N100 本身没有公网 IP，公网入口在阿里云跳板机 `8.137.145.92`，通过 frp 反向代理到 N100。
-N100 上的 frpc 配置在 `~/production/frp/frpc.toml`（`frpc.service` 以 `daluo` 用户运行），
-测试环境新增了两条代理（远端端口落在阿里云允许的 `10000-19999` 区间）：
-
-| 名称 | 本地端口 | 远端端口 | 公网访问 |
-| --- | --- | --- | --- |
-| `metaweave-https` | 443 | 10443 | `https://8.137.145.92:10443/` |
-| `metaweave-http` | 80 | 10080 | `http://8.137.145.92:10080/`（301 到 HTTPS） |
-
-- 修改后无需 sudo：`~/production/frp/frpc reload -c ~/production/frp/frpc.toml`。
-- 公网只暴露代理的 10443/10080；应用端 8080 保持 `127.0.0.1`，外网不可达。
-- 请用 HTTPS 入口访问，Basic Auth 用户名 `metaweave`，密码在服务器 `~/metaweave/secrets/proxy.password`。
-- HTTP 入口的 301 只适用于标准 443 场景；经 frp 访问时请直接使用 `https://8.137.145.92:10443`。
-
 ### 7.3 HTTPS + Basic Auth 反向代理
 
 推荐保持后端仅监听 `127.0.0.1:8080`，由 `deploy/test-env/deploy-proxy.sh` 启动 Nginx 容器对外提供 443：
