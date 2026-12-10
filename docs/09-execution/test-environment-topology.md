@@ -235,6 +235,17 @@ curl -s http://127.0.0.1:8080/metrics | head
 
 访问日志为 JSON 之外的 slog 文本，包含 `request_id`；调用方传入合法的 `X-Request-ID` 时会原样回显，便于与网关日志对齐。
 
+### 7.6 备份与恢复演练
+
+数据库逻辑备份与恢复演练见 [S5-002](S5-002-backup-restore-drill.md)：
+
+```bash
+bash ~/metaweave/app/deploy/test-env/backup.sh           # 备份到 ~/metaweave/backups/
+bash ~/metaweave/app/deploy/test-env/restore.sh <dump>   # 恢复到临时库并校验后清理
+```
+
+备份文件与密钥同在 `~/metaweave/` 下，不进入 Git；恢复演练拒绝覆盖业务库。
+
 ## 9. 验收与限制
 
 本环境完成后可以声明：
@@ -253,4 +264,4 @@ curl -s http://127.0.0.1:8080/metrics | head
 - 二进制校验和与部署时间（发布流水线建立后自动记录）。
 - 资源上限（容器 `--memory`/`--cpus`）与日志轮转策略。
 - 具备 sudo 后切换到 systemd 单元并停用容器，或正式采用容器化部署并补 compose。
-- 备份恢复演练（当前测试库无备份价值）。
+- 备份恢复演练（已完成一次：见 [S5-002](S5-002-backup-restore-drill.md)；定时调度、异地与加密待补）。
