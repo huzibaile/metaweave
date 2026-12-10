@@ -23,6 +23,7 @@ import (
 	postgresmeta "metaweave/internal/adapter/postgres/metadata"
 	postgresperm "metaweave/internal/adapter/postgres/permission"
 	postgresworkflow "metaweave/internal/adapter/postgres/workflow"
+	"metaweave/internal/adapter/seeding"
 	actionsvc "metaweave/internal/app/action"
 	auditsvc "metaweave/internal/app/audit"
 	docsvc "metaweave/internal/app/document"
@@ -89,7 +90,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 
 	auditService := auditsvc.NewService(auditRepo)
 	schemaApplier := docsvc.NewSchemaApplier(database, docSchemaRepo)
-	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
+	seedSink := seeding.New(permRepo, workflowRepo)
+	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier, appsvc.WithSeedSink(seedSink))
 	permService := permsvc.NewService(permRepo, permsvc.WithAudit(auditService))
 	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
 	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService, actionsvc.WithTimeout(cfg.ActionTimeout))

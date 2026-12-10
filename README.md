@@ -75,6 +75,7 @@
 - [S3-003 文档生命周期与批量](docs/09-execution/S3-003-document-lifecycle-and-batch.md)
 - [S4-001 包清单与安装机制](docs/09-execution/S4-001-package-manifest-and-installation.md)
 - [S4-002 主子文档、引用完整性与聚合公式](docs/09-execution/S4-002-master-detail-and-reference-integrity.md)
+- [S4-003 包内权限与工作流种子分发](docs/09-execution/S4-003-package-seeds.md)
 - [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
 - [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
 - [ADR-019 S1 元数据与权限内核](docs/02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)

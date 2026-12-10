@@ -43,6 +43,20 @@ func (f *fakeRepo) GetDefinition(ctx context.Context, id string) (*domain.Defini
 	return f.defs[id], nil
 }
 
+func (f *fakeRepo) GetDefinitionByResourceLogical(ctx context.Context, resourceID, logicalID string) (*domain.Definition, error) {
+	for _, existing := range f.defs {
+		if existing.ResourceID == resourceID && existing.LogicalID == logicalID {
+			return existing, nil
+		}
+	}
+	return nil, nil
+}
+
+func (f *fakeRepo) UpdateDefinition(ctx context.Context, d *domain.Definition) error {
+	f.defs[d.ID] = d
+	return nil
+}
+
 func (f *fakeRepo) CreateInstance(ctx context.Context, i *domain.Instance) error {
 	for _, existing := range f.instances {
 		if existing.WorkflowID == i.WorkflowID && existing.DocumentID == i.DocumentID {

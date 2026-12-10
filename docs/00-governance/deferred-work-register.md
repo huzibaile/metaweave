@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **38 项**（DEF-020 已关闭，余 37 项）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留。未关闭项优先级为 P0 3 项、P1 19 项、P2 15 项。
+当前基线共 **38 项**（DEF-020、DEF-037 已关闭，余 36 项）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留。未关闭项优先级为 P0 3 项、P1 19 项、P2 14 项。
 
 ## 2. 统一管理规则
 
@@ -95,7 +95,7 @@
 | DEF-034 | 前端运行时与可视化设计器边界 | 产品/前端 | P2 | 待决策 |
 | DEF-035 | 包签名、SBOM 与包仓库 | 发布工程/安全 | P1 | 待决策 |
 | DEF-036 | 包 Contract 结构删除机制 | 数据模型 | P1 | 待决策 |
-| DEF-037 | 包内权限与工作流种子分发 | 包管理 | P2 | 待决策 |
+| DEF-037 | 包内权限与工作流种子分发 | 包管理 | P2 | 已关闭（S4-003） |
 | DEF-038 | 多文件目录制品安装 | 包管理 | P2 | 待排期 |
 
 ## 4. 事项明细
@@ -454,11 +454,11 @@
 
 - **责任角色**：架构负责人、开发负责人。
 - **来源**：[ADR-024](../02-architecture/adr/ADR-024-s4-package-manifest-and-installation.md) 与 [S4-001](../09-execution/S4-001-package-manifest-and-installation.md) 范围说明。
-- **现状与暂缓原因**：S4-001 清单仅分发元数据 contract（资源/字段/关系）；包附带的角色、授权规则和工作流定义种子不在清单模型内，行业包无法随安装获得完整运行时配置。需要先冻结种子数据与权限/工作流模型的对齐方式。
-- **代码证据**：`internal/domain/metadata/manifest.go`。
-- **复查时机**：第一个需要随包分发权限或工作流的行业样板立项时。
+- **现状与暂缓原因（已交付）**：S4-003 按 ADR-026 在清单增加 `seeds` 段（roles/grants/workflows），种子随安装事务落库，升级幂等刷新、停用保留、回滚按快照恢复；角色名为全局身份、升级只增不删等边界见 ADR。
+- **代码证据**：`internal/domain/metadata/manifest_seeds.go`、`internal/app/metadata/seeds.go`、`internal/adapter/seeding/sink.go`。
+- **复查时机**：需要包级私有角色身份、按包删除种子或跨包角色共享时复审。
 - **完成判据**：清单模型扩展权限/工作流种子段并通过 ADR；安装事务内落种子且可回滚；升级/停用/回滚语义一致；集成测试覆盖；追踪矩阵同步。
-- **关闭证据**：待补。
+- **关闭证据**：S4-003 交付记录（[执行文档](../09-execution/S4-003-package-seeds.md)）；单元用例 `TestManifestValidateSeeds`、`TestInstallPackageSeedsInstalled`、`TestInstallPackageSeedsRequireSink`、`TestRollbackReappliesSeeds`；集成用例 `TestPackageSeedInstallation`；`go vet`、全量单元、`-race` 与真库集成通过。
 
 #### DEF-038：多文件目录制品安装
 
@@ -495,4 +495,5 @@
 | 2026-12-10 | 建立登记册；将截图四项拆为 DEF-001～DEF-007；补登 DEF-008～DEF-029；建立新增、实施、验证、完成、取消和复查规则。 | 原四项只存在于重构沟通记录；统一收敛 S0–S3 仍有效的明确遗留，并记录代码与审计契约冲突。 |
 | 2026-12-10 | 补登 DEF-030～DEF-034（字段级权限、组织级批量权限、元数据校验范围、module 路径复审、前端/设计器边界）；更新 DEF-023 测试环境细节；修复目录重构后的失效文档链接。 | 独立文档审计子代理发现遗漏候选；docs 目录已重构为 04-quality/05-operations/06-security。 |
 | 2026-12-10 | 补登 DEF-035～DEF-038（包签名/SBOM/仓库、Contract 结构删除、包内权限与工作流种子、多文件目录制品）；基线更新为 38 项。 | [ADR-024](../02-architecture/adr/ADR-024-s4-package-manifest-and-installation.md) 与 [S4-001](../09-execution/S4-001-package-manifest-and-installation.md) 非目标落地登记。 |
-| 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）；剩余 35 项。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |
+| 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |
+| 2026-12-10 | 关闭 DEF-037（包内权限与工作流种子分发）；剩余 36 项。 | [S4-003](../09-execution/S4-003-package-seeds.md) 与 [ADR-026](../02-architecture/adr/ADR-026-s4-package-seeds.md) 交付。 |

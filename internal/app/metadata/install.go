@@ -250,6 +250,9 @@ func (s *Service) RollbackPackage(ctx context.Context, namespace, revisionID, ac
 		if err := s.repo.UpdatePackage(ctx, pkg); err != nil {
 			return err
 		}
+		if err := s.syncSnapshotSeeds(ctx, rev, actor); err != nil {
+			return err
+		}
 		return s.repo.CreateInstallRecord(ctx, &rec)
 	})
 	if err != nil {
@@ -432,7 +435,7 @@ func (s *Service) applyManifest(ctx context.Context, m *domain.Manifest, existin
 			ID:             id.New(),
 			PackageID:      pkg.ID,
 			Version:        m.Version,
-			Snapshot:       buildSnapshot(loaded),
+			Snapshot:       buildSnapshot(loaded, m.Seeds),
 			ManifestDigest: digest,
 			CreatedAt:      now,
 			CreatedBy:      actor,
@@ -458,14 +461,22 @@ func (s *Service) applyManifest(ctx context.Context, m *domain.Manifest, existin
 				}
 			}
 		}
+		if err := s.syncSeeds(ctx, m.Seeds, resourceIDs, actor); err != nil {
+			return err
+		}
 		rec.RevisionID = rev.ID
 		return s.repo.CreateInstallRecord(ctx, &rec)
 	})
 	if err != nil {
 		return nil, err
 	}
+	roles, grants, workflows := seedCounts(m.Seeds)
 	s.writeAudit(ctx, actor, "package."+string(op), audit.ResourceKindPackage, pkg.ID, audit.EffectAllow,
-		nil, map[string]any{"version": m.Version, "revisionId": rec.RevisionID}, "")
+		nil, map[string]any{
+			"version":    m.Version,
+			"revisionId": rec.RevisionID,
+			"seedRoles":  roles, "seedGrants": grants, "seedWorkflows": workflows,
+		}, "")
 	return &rec, nil
 }
 
