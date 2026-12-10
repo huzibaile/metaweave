@@ -38,7 +38,7 @@
 | API-001 | 方案基线 | [API 与事件规范](../03-engineering/api-and-event-standards.md)、[数据设计](../02-architecture/data-and-postgresql-design.md) | UI/API Schema、参数化查询、错误契约、版本、权限和限流 | API 版本、兼容/弃用记录和发布契约测试 | 待实现 |
 | INT-001 | 方案基线 | [API 与事件规范](../03-engineering/api-and-event-standards.md)、[数据设计](../02-architecture/data-and-postgresql-design.md) | Outbox 原子性、至少一次、乱序、重放、死信、Webhook 和 SSRF | 事件版本、中继/消费者监控、死信处置和恢复记录 | 待实现 |
 | AUD-001 | 方案基线 | [安全基线](../06-security/security-and-compliance-baseline.md)、[可观测性与恢复](../05-operations/observability-backup-and-dr.md) | 配置、权限、关键数据、公式、任务和 AI 审计完整性与脱敏 | 审计访问、保留、归档、异常告警和恢复证据 | 待实现 |
-| OPS-001 | 方案基线 | [部署发布与运维](../05-operations/deployment-release-and-operations.md)、[可观测性与恢复](../05-operations/observability-backup-and-dr.md) | 不可变离线制品、迁移锁、升级、优雅停机、监控、备份和真实恢复 | 发布检查单、运行手册、巡检、恢复和事件记录 | 部分实现（S5-001 监控指标/访问日志、S5-002 备份恢复演练通过；告警、RPO/RTO、异地保留待补） |
+| OPS-001 | 方案基线 | [部署发布与运维](../05-operations/deployment-release-and-operations.md)、[可观测性与恢复](../05-operations/observability-backup-and-dr.md) | 不可变离线制品、迁移锁、升级、优雅停机、监控、备份和真实恢复 | 发布检查单、运行手册、巡检、恢复和事件记录 | 部分实现（S5-001 监控指标/访问日志、S5-002 备份恢复演练、S5-003 每日备份调度与优雅停机；告警、RPO/RTO、异地加密保留待补） |
 | EXT-001 | 方案基线 | [总体架构](../02-architecture/overall-architecture.md)、[应用包规范](../02-architecture/application-package-and-industry-extension.md) | Go SDK 版本、权限、事务边界、故障隔离和包升级 | 扩展清单、权限审批、制品和兼容声明 | 待实现 |
 
 ## 3. 非功能需求追踪

@@ -246,6 +246,13 @@ bash ~/metaweave/app/deploy/test-env/restore.sh <dump>   # 恢复到临时库并
 
 备份文件与密钥同在 `~/metaweave/` 下，不进入 Git；恢复演练拒绝覆盖业务库。
 
+每日备份调度与优雅停机验证见 [S5-003](S5-003-graceful-stop-and-backup-schedule.md)：
+
+```bash
+bash ~/metaweave/app/deploy/test-env/install-backup-cron.sh   # 每日 03:17 备份
+bash ~/metaweave/app/deploy/test-env/verify-graceful-shutdown.sh
+```
+
 ## 9. 验收与限制
 
 本环境完成后可以声明：
@@ -264,4 +271,4 @@ bash ~/metaweave/app/deploy/test-env/restore.sh <dump>   # 恢复到临时库并
 - 二进制校验和与部署时间（发布流水线建立后自动记录）。
 - 资源上限（容器 `--memory`/`--cpus`）与日志轮转策略。
 - 具备 sudo 后切换到 systemd 单元并停用容器，或正式采用容器化部署并补 compose。
-- 备份恢复演练（已完成一次：见 [S5-002](S5-002-backup-restore-drill.md)；定时调度、异地与加密待补）。
+- 备份恢复演练（已完成：见 [S5-002](S5-002-backup-restore-drill.md)）；每日调度与优雅停机已验证（[S5-003](S5-003-graceful-stop-and-backup-schedule.md)）；异地与加密待补。
