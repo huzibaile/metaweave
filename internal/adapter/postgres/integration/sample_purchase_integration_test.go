@@ -29,8 +29,8 @@ import (
 	"metaweave/internal/platform/decimal"
 )
 
-// repoFile reads a file relative to the repository root so the sample package
-// manifests stay the single source of truth for demos and tests.
+// repoFile 读取相对于仓库根目录的文件，使示例包
+// 清单始终是演示与测试的唯一事实来源。
 func repoFile(t *testing.T, rel string) []byte {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)
@@ -81,11 +81,11 @@ func assertMoney(t *testing.T, value any, want string) {
 	}
 }
 
-// TestPurchaseRequestSamplePackage installs the repository sample package as-is
-// and drives a full purchase-request flow through public platform services:
-// install, seeded roles/grants, master-detail writing, tax formulas, approval
-// workflow, optimistic locking and audit. It is the executable proof of the S4
-// generality gate for the purchase-request样板.
+// TestPurchaseRequestSamplePackage 原样安装仓库中的示例包，
+// 并通过公共平台服务跑通完整的采购申请流程：
+// 安装、种子角色/授权、主从写入、税额公式、审批
+// 工作流、乐观锁与审计。它是采购申请样板通过
+// S4 通用性门槛的可执行证明。
 func TestPurchaseRequestSamplePackage(t *testing.T) {
 	testURL := setupTestDatabase(t)
 	pool := openPool(t, testURL)
@@ -132,7 +132,7 @@ func TestPurchaseRequestSamplePackage(t *testing.T) {
 		t.Fatalf("get request table: %v", err)
 	}
 
-	// Seeded roles are assignable to principals.
+	// 种子角色可分配给主体。
 	requester, err := permService.CreatePrincipal(ctx, domainperm.Principal{Kind: domainperm.PrincipalKindUser, Name: "alice", Active: true})
 	if err != nil {
 		t.Fatalf("create requester principal: %v", err)
@@ -156,8 +156,8 @@ func TestPurchaseRequestSamplePackage(t *testing.T) {
 		t.Fatalf("assign manager role: %v", err)
 	}
 
-	// One request with two lines: 2×10 + 3×5 = 35 net, 13% tax = 4.55,
-	// grand total 39.55. Line amounts are computed before the master sums them.
+	// 一次申请含两行明细：2×10 + 3×5 = 35 净额，13% 税额 = 4.55，
+	// 总计 39.55。行金额先计算，再由主表汇总。
 	rec, err := docService.Create(ctx, table, domaindoc.CreateInput{
 		Data: map[string]any{
 			"title":      "Office chairs",
@@ -186,7 +186,7 @@ func TestPurchaseRequestSamplePackage(t *testing.T) {
 		}
 	}
 
-	// Optimistic locking: one update wins, the stale one conflicts.
+	// 乐观锁：一次更新成功，过期的更新发生冲突。
 	if _, err := docService.Update(ctx, table, domaindoc.UpdateInput{
 		ID: rec.ID, Version: rec.Version, Actor: requester.ID,
 		Data: map[string]any{"title": "Office chairs (rev 2)"},
@@ -200,8 +200,8 @@ func TestPurchaseRequestSamplePackage(t *testing.T) {
 		t.Fatalf("expected ErrVersionConflict, got %v", err)
 	}
 
-	// The seeded workflow is discoverable by resource and runs through the
-	// public workflow service: requester submits, manager approves.
+	// 种子工作流可按资源发现，并通过
+	// 公共工作流服务运行：申请人提交，经理审批。
 	defs, err := workflowService.ListDefinitionsByResource(ctx, request.ID)
 	if err != nil {
 		t.Fatalf("list workflows: %v", err)
@@ -216,7 +216,7 @@ func TestPurchaseRequestSamplePackage(t *testing.T) {
 	if _, _, err := workflowService.Transition(ctx, inst.ID, "submit", requester.ID, "submit-once"); err != nil {
 		t.Fatalf("requester submit: %v", err)
 	}
-	// The requester must not be able to approve.
+	// 申请人不得自行审批。
 	if _, _, err := workflowService.Transition(ctx, inst.ID, "approve", requester.ID, "requester-approve"); !errors.Is(err, workflowsvc.ErrForbidden) {
 		t.Fatalf("expected ErrForbidden for requester approval, got %v", err)
 	}
@@ -228,7 +228,7 @@ func TestPurchaseRequestSamplePackage(t *testing.T) {
 		t.Fatalf("expected approved state, got %q", approved.CurrentState)
 	}
 
-	// Audit trail: request creation and the workflow decisions are recorded.
+	// 审计轨迹：申请创建与工作流决策均被记录。
 	var audits int64
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mw_audit WHERE action IN ('document.create','workflow.transition') AND resource_id IN ($1,$2)`, request.ID, rec.ID).Scan(&audits); err != nil {
 		t.Fatalf("query audit: %v", err)

@@ -1,4 +1,4 @@
-// Package action implements the action repository with PostgreSQL.
+// Package action 使用 PostgreSQL 实现动作仓储。
 package action
 
 import (
@@ -16,25 +16,25 @@ import (
 	"metaweave/internal/platform/pgerr"
 )
 
-// uniqueViolation is the PostgreSQL SQLSTATE for unique constraint violations.
+// uniqueViolation 是 PostgreSQL 中唯一约束冲突的 SQLSTATE。
 const (
-	// executionKeyConstraint names the idempotency index on mw_action_execution.
+	// executionKeyConstraint 指定 mw_action_execution 上的幂等索引名。
 	executionKeyConstraint = "uq_mw_action_execution_key"
-	// actionNameConstraint names the unique action name constraint.
+	// actionNameConstraint 指定动作名称唯一约束名。
 	actionNameConstraint = "mw_action_name_key"
 )
 
-// Repository implements domain.Repository with PostgreSQL.
+// Repository 使用 PostgreSQL 实现 domain.Repository。
 type Repository struct {
 	pool *pgxpool.Pool
 }
 
-// NewRepository returns a new action repository.
+// NewRepository 返回一个新的动作仓储。
 func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool}
 }
 
-// CreateAction persists a new action definition.
+// CreateAction 持久化新的动作定义。
 func (r *Repository) CreateAction(ctx context.Context, a *domain.Action) error {
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		`INSERT INTO mw_action (id, name, kind, resource_id, permission, description, enabled, created_at, updated_at)
@@ -50,7 +50,7 @@ func (r *Repository) CreateAction(ctx context.Context, a *domain.Action) error {
 	return nil
 }
 
-// GetActionByName returns the action with the given name, or nil when absent.
+// GetActionByName 返回指定名称的动作，不存在时返回 nil。
 func (r *Repository) GetActionByName(ctx context.Context, name string) (*domain.Action, error) {
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx,
 		`SELECT id, name, kind, resource_id, permission, description, enabled, created_at, updated_at FROM mw_action WHERE name=$1`,
@@ -67,7 +67,7 @@ func (r *Repository) GetActionByName(ctx context.Context, name string) (*domain.
 	return &a, nil
 }
 
-// CreateExecution inserts a new execution.
+// CreateExecution 插入一条新的执行记录。
 func (r *Repository) CreateExecution(ctx context.Context, e *domain.Execution) error {
 	inputJSON, err := marshalObject(e.Input)
 	if err != nil {
@@ -91,7 +91,7 @@ func (r *Repository) CreateExecution(ctx context.Context, e *domain.Execution) e
 	return nil
 }
 
-// GetExecutionByKey returns the execution for the key, or nil when absent.
+// GetExecutionByKey 返回该键对应的执行记录，不存在时返回 nil。
 func (r *Repository) GetExecutionByKey(ctx context.Context, actionID, idempotencyKey string) (*domain.Execution, error) {
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx,
 		`SELECT id, action_id, idempotency_key, principal_id, input, status, result, error, created_at
@@ -108,7 +108,7 @@ func (r *Repository) GetExecutionByKey(ctx context.Context, actionID, idempotenc
 	return e, nil
 }
 
-// CompleteExecution updates the terminal status and result of an execution.
+// CompleteExecution 更新执行记录的终态状态和结果。
 func (r *Repository) CompleteExecution(ctx context.Context, e *domain.Execution) error {
 	resultJSON, err := marshalObject(e.Result)
 	if err != nil {
@@ -124,7 +124,7 @@ func (r *Repository) CompleteExecution(ctx context.Context, e *domain.Execution)
 	return nil
 }
 
-// AppendEvent appends an outbox event within the ambient transaction.
+// AppendEvent 在当前环境事务中追加一条 outbox 事件。
 func (r *Repository) AppendEvent(ctx context.Context, e *domain.Event) error {
 	payloadJSON, err := marshalObject(e.Payload)
 	if err != nil {
@@ -141,7 +141,7 @@ func (r *Repository) AppendEvent(ctx context.Context, e *domain.Event) error {
 	return nil
 }
 
-// ListUnpublished returns up to limit events awaiting publication.
+// ListUnpublished 返回最多 limit 条待发布的事件。
 func (r *Repository) ListUnpublished(ctx context.Context, limit int) ([]domain.Event, error) {
 	if limit <= 0 {
 		limit = 100
@@ -176,7 +176,7 @@ func (r *Repository) ListUnpublished(ctx context.Context, limit int) ([]domain.E
 	return events, nil
 }
 
-// MarkPublished marks an event as published.
+// MarkPublished 将事件标记为已发布。
 func (r *Repository) MarkPublished(ctx context.Context, id string, at time.Time) error {
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		`UPDATE mw_outbox SET published_at=$1 WHERE id=$2::uuid`,
@@ -188,7 +188,7 @@ func (r *Repository) MarkPublished(ctx context.Context, id string, at time.Time)
 	return nil
 }
 
-// MarkAttempt increments the attempt counter of an event.
+// MarkAttempt 递增事件的尝试计数。
 func (r *Repository) MarkAttempt(ctx context.Context, id string) error {
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		`UPDATE mw_outbox SET attempts=attempts+1 WHERE id=$1::uuid`,
@@ -219,8 +219,8 @@ func scanExecution(row pgx.Row) (*domain.Execution, error) {
 	return &e, nil
 }
 
-// marshalObject marshals a map to JSON, defaulting nil maps to an empty object
-// so NOT NULL jsonb columns never receive a JSON null.
+// marshalObject 将 map 序列化为 JSON，nil map 默认转为空对象，
+// 以免 NOT NULL 的 jsonb 列收到 JSON null。
 func marshalObject(m map[string]any) ([]byte, error) {
 	if m == nil {
 		return []byte("{}"), nil

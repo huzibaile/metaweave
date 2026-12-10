@@ -9,14 +9,14 @@ import (
 	"metaweave/internal/platform/decimal"
 )
 
-// Evaluator evaluates AST nodes against a context.
+// Evaluator 在上下文中对 AST 节点求值。
 type Evaluator struct {
 	MaxNodes int
 	MaxSteps int
 	MaxDur   time.Duration
 }
 
-// NewEvaluator creates an evaluator with default limits.
+// NewEvaluator 创建一个带默认限制的求值器。
 func NewEvaluator() *Evaluator {
 	return &Evaluator{
 		MaxNodes: 256,
@@ -25,30 +25,30 @@ func NewEvaluator() *Evaluator {
 	}
 }
 
-// Context provides values for field references.
+// Context 为字段引用提供值。
 type Context interface {
 	Get(name string) (any, bool)
 }
 
-// CollectionContext is an optional extension of Context that supplies
-// collection rows for the aggregate functions (count/sum/min/max/avg).
+// CollectionContext 是 Context 的可选扩展，为聚合函数
+// (count/sum/min/max/avg) 提供集合行。
 type CollectionContext interface {
 	Context
-	// GetCollection returns the rows of a collection field (a master_detail
-	// relation), keyed by the collection name used in the formula.
+	// GetCollection 返回集合字段（master_detail 关系）的行，
+	// 以公式中使用的集合名作为键。
 	GetCollection(name string) ([]map[string]any, bool)
 }
 
-// MapContext is a simple context backed by a map.
+// MapContext 是一个由 map 支撑的简单上下文。
 type MapContext map[string]any
 
-// Get returns a value from the map.
+// Get 从 map 中返回值。
 func (m MapContext) Get(name string) (any, bool) {
 	v, ok := m[name]
 	return v, ok
 }
 
-// Eval evaluates a node against a context.
+// Eval 在上下文中对节点求值。
 func (e *Evaluator) Eval(node Node, ctx Context) (any, error) {
 	if err := e.checkNodeCount(node); err != nil {
 		return nil, err
@@ -153,7 +153,7 @@ func (s *evalState) evalBinary(n BinaryOp) (any, error) {
 		return nil, err
 	}
 
-	// Short-circuit boolean operators
+	// 短路布尔运算符
 	if n.Op == "&&" {
 		if !isTruthy(left) {
 			return BoolValue(false), nil
@@ -237,10 +237,10 @@ func (s *evalState) evalCall(n Call) (any, error) {
 	}
 }
 
-// evalAggregate implements the collection aggregate functions. The first
-// argument is the collection reference (a master_detail relation name) and the
-// remaining argument, required by every aggregate except count, names the
-// row field to aggregate. The caller supplies rows through CollectionContext.
+// evalAggregate 实现集合聚合函数。第一个参数是集合引用
+// （master_detail 关系名），其余参数（除 count 外每个聚合函数都
+// 必需）指定要聚合的行字段。调用方通过 CollectionContext
+// 提供行数据。
 func (s *evalState) evalAggregate(n Call) (any, error) {
 	if len(n.Args) < 1 || len(n.Args) > 2 {
 		return nil, fmt.Errorf("%s requires 1 or 2 arguments, got %d", n.Name, len(n.Args))
@@ -318,8 +318,8 @@ func (s *evalState) evalAggregate(n Call) (any, error) {
 	return nil, fmt.Errorf("unknown aggregate %q", n.Name)
 }
 
-// fieldName resolves the second aggregate argument: a literal string or a
-// bare identifier naming the row field.
+// fieldName 解析第二个聚合参数：字面量字符串或
+// 命名行字段的裸标识符。
 func (s *evalState) fieldName(node Node) (string, error) {
 	switch n := node.(type) {
 	case Literal:
@@ -341,8 +341,8 @@ func (s *evalState) fieldName(node Node) (string, error) {
 	return "", fmt.Errorf("aggregate field must be a literal string or identifier")
 }
 
-// decimalFromFloat converts a float through its shortest decimal
-// representation so money values are not distorted by binary fractions.
+// decimalFromFloat 通过最短十进制表示转换浮点数，
+// 以免金额值被二进制小数扭曲。
 func decimalFromFloat(f float64) (decimal.Decimal, bool) {
 	d, err := decimal.FromString(strconv.FormatFloat(f, 'f', -1, 64))
 	return d, err == nil
@@ -393,9 +393,9 @@ func toDecimal(v any) (decimal.Decimal, bool) {
 			return d, true
 		}
 	case StringValue:
-		// Decimal fields arrive from JSON payloads as strings (and map
-		// contexts wrap them as StringValue) to preserve arbitrary precision;
-		// numeric operators accept them like numbers.
+		// 十进制字段从 JSON 载荷中以字符串形式到达（map 上下文
+		// 会将其包装为 StringValue）以保留任意精度；
+		// 数值运算符会将它们当作数字接受。
 		if d, err := decimal.FromString(string(x)); err == nil {
 			return d, true
 		}
@@ -411,9 +411,9 @@ func toDecimal(v any) (decimal.Decimal, bool) {
 }
 
 func add(left, right any) (any, error) {
-	// String concatenation wins when both operands are strings so numeric
-	// looking strings keep the language's string semantics; arithmetic with a
-	// numeric operand still treats decimal strings as numbers.
+	// 两个操作数均为字符串时优先进行字符串拼接，使看起来像数字的
+	// 字符串保持语言的字符串语义；与数值操作数进行算术运算时
+	// 仍将十进制字符串视为数字。
 	if l, ok := left.(StringValue); ok {
 		if r, ok := right.(StringValue); ok {
 			return l + r, nil
@@ -537,10 +537,10 @@ func compare(left, right any, op string) (any, error) {
 	return BoolValue(result), nil
 }
 
-// CollectFieldRefs returns the field identifiers referenced by a formula.
+// CollectFieldRefs 返回公式所引用的字段标识符。
 func CollectFieldRefs(node Node) []string {
-	// The parser produces value nodes, but dereference pointer variants so the
-	// collector also works for hand-built ASTs and older call sites.
+	// 解析器产生值节点，但这里会解引用指针变体，使收集器
+	// 同样适用于手工构建的 AST 和旧调用点。
 	switch p := node.(type) {
 	case *FieldRef:
 		node = *p

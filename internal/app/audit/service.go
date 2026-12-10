@@ -1,4 +1,4 @@
-// Package audit provides the audit application service.
+// Package audit 提供审计应用服务。
 package audit
 
 import (
@@ -10,13 +10,13 @@ import (
 	"metaweave/internal/platform/id"
 )
 
-// Service orchestrates audit record creation.
+// Service 编排审计记录的创建。
 type Service struct {
 	repo domain.Repository
 	now  func() time.Time
 }
 
-// NewService creates an audit service.
+// NewService 创建一个审计服务。
 func NewService(repo domain.Repository) *Service {
 	return &Service{
 		repo: repo,
@@ -24,7 +24,7 @@ func NewService(repo domain.Repository) *Service {
 	}
 }
 
-// Write records an audit event. Failures are logged but do not block the caller.
+// Write 记录一条审计事件。失败仅记录日志，不阻塞调用方。
 func (s *Service) Write(ctx context.Context, record domain.Record) error {
 	if record.ID == "" {
 		record.ID = id.New()

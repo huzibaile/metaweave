@@ -1,6 +1,6 @@
 //go:build integration
 
-// Package integration contains integration tests against a real PostgreSQL instance.
+// Package integration 包含针对真实 PostgreSQL 实例的集成测试。
 package integration
 
 import (
@@ -41,8 +41,8 @@ import (
 )
 
 func replaceDatabaseName(databaseURL, newName string) string {
-	// PostgreSQL URLs look like: scheme://user:pass@host:port/dbname?query
-	// Find the path segment between the host/port and the query string.
+	// PostgreSQL URL 形如：scheme://user:pass@host:port/dbname?query
+	// 取 host/port 与查询串之间的路径段。
 	idx := strings.LastIndex(databaseURL, "/")
 	if idx < 0 {
 		return databaseURL
@@ -95,8 +95,8 @@ func setupTestDatabase(t *testing.T) string {
 		}
 	})
 
-	// Replace the database name in the admin URL with the test database name.
-	// The admin URL must have a path component that is the existing database name.
+	// 将管理库 URL 中的数据库名替换为测试数据库名。
+	// 管理库 URL 必须包含一个表示现有数据库名的路径部分。
 	testURL := replaceDatabaseName(adminURL, testDBName)
 	if testURL == adminURL {
 		t.Fatalf("could not determine database name in URL %q", adminURL)
@@ -183,7 +183,7 @@ func TestMetadataPublishAndReadSchema(t *testing.T) {
 		t.Fatalf("unexpected fields: %+v", schema.Fields)
 	}
 
-	// Draft fields should not appear in the published schema.
+	// 草稿字段不应出现在已发布的 schema 中。
 	if _, err := metaService.RegisterField(ctx, domainmeta.Field{
 		ResourceID: res.ID,
 		LogicalID:  "draft_field",
@@ -210,7 +210,7 @@ func TestPermissionDecision(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Register a resource so the grant can reference a real resource UUID.
+	// 注册一个资源，使授权能够引用真实的资源 UUID。
 	metaRepo := postgresmeta.NewRepository(pool)
 	auditRepo := postgresaudit.NewRepository(pool)
 	metaService := appsvc.NewService(metaRepo, auditsvc.NewService(auditRepo), nil)
@@ -403,8 +403,8 @@ func TestDocumentCRUD(t *testing.T) {
 	}
 }
 
-// publishArticle sets up a published resource with a physical table and returns
-// the metadata service, resource and document service wired to the pool.
+// publishArticle 建立一个带物理表的已发布资源，并返回
+// 接好连接池的元数据服务、资源与文档服务。
 func publishArticle(t *testing.T, pool *pgxpool.Pool) (*appsvc.Service, *domainmeta.Resource, *docsvc.Service, *permsvc.Service) {
 	t.Helper()
 	metaRepo := postgresmeta.NewRepository(pool)
@@ -457,7 +457,7 @@ func TestActionExecuteIdempotentAndOutbox(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Grant the principal permission to create on the resource.
+	// 授予该主体在该资源上的创建权限。
 	principal, err := permService.CreatePrincipal(ctx, domainperm.Principal{Kind: domainperm.PrincipalKindUser, Name: "alice", Active: true})
 	if err != nil {
 		t.Fatalf("create principal: %v", err)
@@ -480,7 +480,7 @@ func TestActionExecuteIdempotentAndOutbox(t *testing.T) {
 		t.Fatalf("register action: %v", err)
 	}
 
-	// First execution succeeds.
+	// 首次执行成功。
 	first, err := actionService.Execute(ctx, "article.create", "key-1", principal.ID, map[string]any{"data": map[string]any{"title": "Hello"}})
 	if err != nil {
 		t.Fatalf("first execute: %v", err)
@@ -489,7 +489,7 @@ func TestActionExecuteIdempotentAndOutbox(t *testing.T) {
 		t.Fatalf("expected succeeded, got %s", first.Status)
 	}
 
-	// Replay with the same idempotency key returns the same execution.
+	// 使用相同幂等键重放会返回同一个执行。
 	second, err := actionService.Execute(ctx, "article.create", "key-1", principal.ID, map[string]any{"data": map[string]any{"title": "Hello"}})
 	if err != nil {
 		t.Fatalf("second execute: %v", err)
@@ -498,7 +498,7 @@ func TestActionExecuteIdempotentAndOutbox(t *testing.T) {
 		t.Fatalf("expected idempotent replay, got %s and %s", first.ID, second.ID)
 	}
 
-	// Exactly one business record exists.
+	// 业务记录恰好存在一条。
 	table, err := docSchemaRepo.GetTable(ctx, res.ID, "")
 	if err != nil {
 		t.Fatalf("get table: %v", err)
@@ -511,7 +511,7 @@ func TestActionExecuteIdempotentAndOutbox(t *testing.T) {
 		t.Fatalf("expected 1 record, got %d", recordCount)
 	}
 
-	// Exactly one outbox event exists.
+	// outbox 事件恰好存在一条。
 	var eventCount int
 	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM mw_outbox").Scan(&eventCount); err != nil {
 		t.Fatalf("count outbox: %v", err)
@@ -520,7 +520,7 @@ func TestActionExecuteIdempotentAndOutbox(t *testing.T) {
 		t.Fatalf("expected 1 outbox event, got %d", eventCount)
 	}
 
-	// Relay publishes the event.
+	// 中继发布该事件。
 	relay := actionsvc.NewRelay(actionRepo, nil)
 	published, err := relay.PollOnce(ctx)
 	if err != nil {
@@ -537,7 +537,7 @@ func TestActionExecuteIdempotentAndOutbox(t *testing.T) {
 		t.Fatalf("expected 0 unpublished events, got %d", unpublished)
 	}
 
-	// Audit records exist for the execution.
+	// 该执行存在审计记录。
 	var auditCount int
 	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM mw_audit WHERE action='action.execute'").Scan(&auditCount); err != nil {
 		t.Fatalf("count audit: %v", err)
@@ -561,7 +561,7 @@ func TestActionExecuteForbidden(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Principal exists but has no grant.
+	// 主体存在，但没有授权。
 	principal, err := permService.CreatePrincipal(ctx, domainperm.Principal{Kind: domainperm.PrincipalKindUser, Name: "bob", Active: true})
 	if err != nil {
 		t.Fatalf("create principal: %v", err)
@@ -578,7 +578,7 @@ func TestActionExecuteForbidden(t *testing.T) {
 		t.Fatal("expected forbidden error")
 	}
 
-	// No business record and no outbox event were produced.
+	// 未产生业务记录，也未产生 outbox 事件。
 	var eventCount int
 	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM mw_outbox").Scan(&eventCount); err != nil {
 		t.Fatalf("count outbox: %v", err)
@@ -671,8 +671,8 @@ func TestDocumentFormulaLifecycle(t *testing.T) {
 	assertDecimal(t, updated.Data["total"], 30)
 	assertDecimal(t, updated.Data["double_total"], 60)
 
-	// Publishing a second revision of the same resource must reuse the physical
-	// table without tripping the old UNIQUE (table_name) constraint.
+	// 发布同一资源的第二个修订版本必须复用该物理
+	// 表，且不能触发旧的 UNIQUE (table_name) 约束。
 	if _, err := metaService.PublishPackage(ctx, pkg.ID, "1.0.1", "admin"); err != nil {
 		t.Fatalf("publish second revision: %v", err)
 	}
@@ -739,13 +739,13 @@ func TestWorkflowLifecycle(t *testing.T) {
 	if instance.CurrentState != "draft" || instance.Version != 1 {
 		t.Fatalf("unexpected instance: %+v", instance)
 	}
-	// Starting the same document twice returns the same instance.
+	// 对同一文档启动两次返回同一个实例。
 	again, err := workflowService.Start(ctx, def.ID, docID, "admin")
 	if err != nil || again.ID != instance.ID {
 		t.Fatalf("idempotent start: %v %+v", err, again)
 	}
 
-	// Replay of the same idempotency key returns the recorded outcome.
+	// 相同幂等键的重放返回已记录的结果。
 	first, history, err := workflowService.Transition(ctx, instance.ID, "submit", principal.ID, "submit-key-1")
 	if err != nil {
 		t.Fatalf("submit: %v", err)
@@ -761,7 +761,7 @@ func TestWorkflowLifecycle(t *testing.T) {
 		t.Fatalf("replay changed outcome: %+v %+v", replayInstance, replayHistory)
 	}
 
-	// Final state is closed to further transitions.
+	// 最终状态为已关闭，不能再迁移。
 	approved, _, err := workflowService.Transition(ctx, instance.ID, "approve", principal.ID, "approve-key-1")
 	if err != nil {
 		t.Fatalf("approve: %v", err)
@@ -781,7 +781,7 @@ func TestWorkflowLifecycle(t *testing.T) {
 		t.Fatalf("unexpected history order: %+v", items)
 	}
 
-	// A principal without grants cannot submit.
+	// 没有授权的主体无法提交。
 	outsider, err := permService.CreatePrincipal(ctx, domainperm.Principal{Kind: domainperm.PrincipalKindUser, Name: "outsider", Active: true})
 	if err != nil {
 		t.Fatalf("create outsider: %v", err)
@@ -907,7 +907,7 @@ func TestDocumentLifecycle(t *testing.T) {
 		t.Fatalf("unexpected persisted lifecycle: status=%d archived=%v deleted=%v", docStatus, archivedAt, deletedAt)
 	}
 
-	// Batch: per-item results, version conflict reported without aborting others.
+	// 批量：逐项返回结果，版本冲突被报告但不中断其他项。
 	first, err := docService.Create(ctx, table, domaindoc.CreateInput{Data: map[string]any{"title": "Batch A"}, Actor: "admin"})
 	if err != nil {
 		t.Fatalf("create batch doc: %v", err)
@@ -1035,7 +1035,7 @@ func TestMasterDetailAndReferenceIntegrity(t *testing.T) {
 		t.Fatalf("expected 2 children, got %d (%v)", len(children), err)
 	}
 
-	// Replace: update the first row, add one row, delete the second.
+	// Replace：更新第一行、追加一行、删除第二行。
 	keptID := children[0].ID
 	updated, err := docService.Update(ctx, table, domaindoc.UpdateInput{
 		ID: rec.ID, Version: rec.Version, Actor: "admin",
@@ -1161,7 +1161,7 @@ func TestPackageSeedInstallation(t *testing.T) {
 		t.Fatalf("seeded workflow wrong: %+v", def)
 	}
 
-	// Upgrade refreshes seeds.
+	// 升级会刷新种子数据。
 	manifest.Version = "1.1.0"
 	manifest.Seeds.Roles[0].Description = "second"
 	manifest.Seeds.Workflows[0].States = append(manifest.Seeds.Workflows[0].States,
@@ -1181,7 +1181,7 @@ func TestPackageSeedInstallation(t *testing.T) {
 		t.Fatalf("upgrade did not refresh workflow: %v %#v", err, def)
 	}
 
-	// Rollback restores the seeds recorded in the first revision.
+	// 回滚恢复首个修订版本中记录的种子数据。
 	if _, err := metaService.RollbackPackage(ctx, "seedtest", first.RevisionID, "admin"); err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
@@ -1194,7 +1194,7 @@ func TestPackageSeedInstallation(t *testing.T) {
 		t.Fatalf("rollback did not restore workflow: %v %#v", err, def)
 	}
 
-	// Deactivation keeps seeds so assigned operators lose nothing.
+	// 停用会保留种子数据，已指派的操作者不会丢失任何内容。
 	if _, err := metaService.DeactivatePackage(ctx, "seedtest", "admin"); err != nil {
 		t.Fatalf("deactivate: %v", err)
 	}

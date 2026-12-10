@@ -13,17 +13,17 @@ import (
 	"metaweave/internal/platform/dbtx"
 )
 
-// SchemaRepository implements domain.SchemaRepository with PostgreSQL.
+// SchemaRepository 使用 PostgreSQL 实现 domain.SchemaRepository。
 type SchemaRepository struct {
 	pool *pgxpool.Pool
 }
 
-// NewSchemaRepository returns a new schema repository.
+// NewSchemaRepository 返回一个新的 schema 仓储。
 func NewSchemaRepository(pool *pgxpool.Pool) *SchemaRepository {
 	return &SchemaRepository{pool: pool}
 }
 
-// GetTable returns the resource table for a given resource and revision.
+// GetTable 返回给定资源与修订版本对应的资源表。
 func (r *SchemaRepository) GetTable(ctx context.Context, resourceID, revisionID string) (*domain.ResourceTable, error) {
 	var (
 		row domainTableRow
@@ -90,7 +90,7 @@ func (r *SchemaRepository) GetTable(ctx context.Context, resourceID, revisionID 
 	return &t, nil
 }
 
-// CreateTable persists a resource table mapping.
+// CreateTable 持久化资源表映射。
 func (r *SchemaRepository) CreateTable(ctx context.Context, table *domain.ResourceTable) error {
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		`INSERT INTO mw_resource_table (id, resource_id, table_name, revision_id, created_at) VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5)`,
@@ -102,7 +102,7 @@ func (r *SchemaRepository) CreateTable(ctx context.Context, table *domain.Resour
 	return nil
 }
 
-// CreateColumn persists a table column mapping.
+// CreateColumn 持久化表列映射。
 func (r *SchemaRepository) CreateColumn(ctx context.Context, column *domain.TableColumn) error {
 	var refID *string
 	if column.ReferenceResourceID != "" {
@@ -118,7 +118,7 @@ func (r *SchemaRepository) CreateColumn(ctx context.Context, column *domain.Tabl
 	return nil
 }
 
-// ListColumns returns columns for a resource table.
+// ListColumns 返回资源表的列。
 func (r *SchemaRepository) ListColumns(ctx context.Context, resourceTableID string) ([]domain.TableColumn, error) {
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
 		`SELECT id, resource_table_id, field_id, field_logical_id, column_name, column_type, formula, required, default_value, reference_resource_id, created_at FROM mw_table_column WHERE resource_table_id=$1::uuid ORDER BY created_at`,
@@ -147,7 +147,7 @@ func (r *SchemaRepository) ListColumns(ctx context.Context, resourceTableID stri
 	return cols, nil
 }
 
-// domainTableRow is a helper for scanning mw_resource_table rows.
+// domainTableRow 是扫描 mw_resource_table 行的辅助结构。
 type domainTableRow struct {
 	ID         string
 	ResourceID string
@@ -156,7 +156,7 @@ type domainTableRow struct {
 	CreatedAt  time.Time
 }
 
-// CreateTableRelation records one materialized master_detail binding.
+// CreateTableRelation 记录一条物化的 master_detail 绑定。
 func (r *SchemaRepository) CreateTableRelation(ctx context.Context, relation *domain.TableRelation) error {
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		`INSERT INTO mw_resource_table_relation (id, resource_table_id, name, target_resource_id, child_table_name, owner_field, created_at) VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5,$6,$7)`,
@@ -168,8 +168,7 @@ func (r *SchemaRepository) CreateTableRelation(ctx context.Context, relation *do
 	return nil
 }
 
-// ListReferencesTo returns physical columns whose reference target is the
-// given resource.
+// ListReferencesTo 返回引用目标为给定资源的物理列。
 func (r *SchemaRepository) ListReferencesTo(ctx context.Context, targetResourceID string) ([]domain.ReferenceColumn, error) {
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
 		`SELECT t.table_name, c.field_logical_id FROM mw_table_column c JOIN mw_resource_table t ON t.id = c.resource_table_id WHERE c.reference_resource_id = $1::uuid`,

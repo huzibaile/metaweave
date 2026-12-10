@@ -1,4 +1,4 @@
-// Package postgres provides PostgreSQL-backed repositories and schema migrations.
+// Package postgres 提供基于 PostgreSQL 的仓储与 schema 迁移。
 package postgres
 
 import (
@@ -16,8 +16,8 @@ import (
 	"metaweave/migrations"
 )
 
-// migrationLockID is an application-specific PostgreSQL advisory lock key.
-// It serializes MetaWeave migrations without locking business transactions.
+// migrationLockID 是应用专用的 PostgreSQL advisory lock 键。
+// 它使 MetaWeave 迁移串行执行，同时不会锁定业务事务。
 const migrationLockID int64 = 0x4D45544156453031
 
 var (
@@ -25,14 +25,14 @@ var (
 	configureGooseErr  error
 )
 
-// Migrate applies pending migrations and returns the current applied version.
-// It is intentionally separate from service startup.
+// Migrate 应用待执行的迁移并返回当前已应用的版本。
+// 它有意与服务启动流程分离。
 func Migrate(ctx context.Context, databaseURL string) (version int64, returnErr error) {
 	if err := configureGoose(); err != nil {
 		return 0, err
 	}
 
-	// Parse explicitly so malformed URLs are not reflected in returned errors.
+	// 显式解析，避免格式错误的 URL 出现在返回的错误中。
 	if _, err := pgx.ParseConfig(databaseURL); err != nil {
 		return 0, errors.New("invalid PostgreSQL configuration")
 	}

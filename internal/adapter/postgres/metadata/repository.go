@@ -1,4 +1,4 @@
-// Package metadata provides the PostgreSQL implementation of the metadata repository.
+// Package metadata 提供元数据仓储的 PostgreSQL 实现。
 package metadata
 
 import (
@@ -22,19 +22,19 @@ const (
 	installColumns  = "id, package_id, operation, from_version, to_version, revision_id, outcome, message, created_at"
 )
 
-// Repository is a PostgreSQL-backed metadata repository.
+// Repository 是基于 PostgreSQL 的元数据仓储。
 type Repository struct {
 	pool *pgxpool.Pool
 }
 
-// NewRepository creates a metadata repository backed by a pgx pool.
+// NewRepository 创建由 pgx 连接池支撑的元数据仓储。
 func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool}
 }
 
 var _ domain.Repository = (*Repository)(nil)
 
-// CreatePackage inserts a package; a duplicate namespace returns domain.ErrAlreadyExists.
+// CreatePackage 插入一个包；命名空间重复时返回 domain.ErrAlreadyExists。
 func (r *Repository) CreatePackage(ctx context.Context, p *domain.Package) error {
 	query := `INSERT INTO mw_package (id, namespace, name, kind, description, version, created_at, updated_at)
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
@@ -48,7 +48,7 @@ func (r *Repository) CreatePackage(ctx context.Context, p *domain.Package) error
 	return nil
 }
 
-// GetPackageByNamespace loads a package by namespace, returning domain.ErrNotFound when absent.
+// GetPackageByNamespace 按命名空间加载包，不存在时返回 domain.ErrNotFound。
 func (r *Repository) GetPackageByNamespace(ctx context.Context, namespace string) (*domain.Package, error) {
 	query := `SELECT ` + packageColumns + ` FROM mw_package WHERE namespace = $1`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, namespace)
@@ -63,7 +63,7 @@ func (r *Repository) GetPackageByNamespace(ctx context.Context, namespace string
 	return p, nil
 }
 
-// ListPackages returns every package ordered by namespace.
+// ListPackages 按命名空间顺序返回所有包。
 func (r *Repository) ListPackages(ctx context.Context) ([]domain.Package, error) {
 	query := `SELECT ` + packageColumns + ` FROM mw_package ORDER BY namespace`
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query)
@@ -74,7 +74,7 @@ func (r *Repository) ListPackages(ctx context.Context) ([]domain.Package, error)
 	return scanPackages(rows)
 }
 
-// CreateResource inserts a resource; a duplicate logical ID in the package returns domain.ErrAlreadyExists.
+// CreateResource 插入一个资源；包内逻辑 ID 重复时返回 domain.ErrAlreadyExists。
 func (r *Repository) CreateResource(ctx context.Context, res *domain.Resource) error {
 	query := `INSERT INTO mw_resource (id, package_id, logical_id, name, kind, description, label, plural_label, created_at, updated_at)
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
@@ -88,7 +88,7 @@ func (r *Repository) CreateResource(ctx context.Context, res *domain.Resource) e
 	return nil
 }
 
-// GetResourceByLogicalID loads a resource by package and logical ID.
+// GetResourceByLogicalID 按包和逻辑 ID 加载资源。
 func (r *Repository) GetResourceByLogicalID(ctx context.Context, packageID, logicalID string) (*domain.Resource, error) {
 	query := `SELECT ` + resourceColumns + `
 			  FROM mw_resource WHERE package_id = $1 AND logical_id = $2`
@@ -104,7 +104,7 @@ func (r *Repository) GetResourceByLogicalID(ctx context.Context, packageID, logi
 	return res, nil
 }
 
-// ListResourcesByPackage returns a package's resources ordered by name.
+// ListResourcesByPackage 按名称顺序返回某个包的资源。
 func (r *Repository) ListResourcesByPackage(ctx context.Context, packageID string) ([]domain.Resource, error) {
 	query := `SELECT ` + resourceColumns + `
 			  FROM mw_resource WHERE package_id = $1 ORDER BY name`
@@ -116,7 +116,7 @@ func (r *Repository) ListResourcesByPackage(ctx context.Context, packageID strin
 	return scanResources(rows)
 }
 
-// CreateField inserts a field; a duplicate logical ID in the resource returns domain.ErrAlreadyExists.
+// CreateField 插入一个字段；资源内逻辑 ID 重复时返回 domain.ErrAlreadyExists。
 func (r *Repository) CreateField(ctx context.Context, f *domain.Field) error {
 	query := `INSERT INTO mw_field (id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, sort_order, created_at, updated_at)
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`
@@ -133,7 +133,7 @@ func (r *Repository) CreateField(ctx context.Context, f *domain.Field) error {
 	return nil
 }
 
-// ListFieldsByResource returns a resource's fields in display order.
+// ListFieldsByResource 按展示顺序返回某个资源的字段。
 func (r *Repository) ListFieldsByResource(ctx context.Context, resourceID string) ([]domain.Field, error) {
 	query := `SELECT ` + fieldColumns + `
 			  FROM mw_field WHERE resource_id = $1 ORDER BY sort_order, name`
@@ -145,7 +145,7 @@ func (r *Repository) ListFieldsByResource(ctx context.Context, resourceID string
 	return scanFields(rows)
 }
 
-// CreateRelation inserts a relation between two resources.
+// CreateRelation 插入两个资源之间的关系。
 func (r *Repository) CreateRelation(ctx context.Context, rel *domain.Relation) error {
 	query := `INSERT INTO mw_relation (id, package_id, name, source_resource_id, target_resource_id, kind, owner_field, created_at, updated_at)
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
@@ -156,7 +156,7 @@ func (r *Repository) CreateRelation(ctx context.Context, rel *domain.Relation) e
 	return nil
 }
 
-// CreateRevision inserts an immutable revision; a duplicate package version returns domain.ErrAlreadyExists.
+// CreateRevision 插入一个不可变修订版本；包版本重复时返回 domain.ErrAlreadyExists。
 func (r *Repository) CreateRevision(ctx context.Context, rev *domain.Revision) error {
 	query := `INSERT INTO mw_metadata_revision (id, package_id, version, snapshot, manifest_digest, created_at, created_by)
 			  VALUES ($1, $2, $3, $4, $5, $6, $7)`
@@ -170,7 +170,7 @@ func (r *Repository) CreateRevision(ctx context.Context, rev *domain.Revision) e
 	return nil
 }
 
-// GetRevision loads a revision by ID.
+// GetRevision 按 ID 加载修订版本。
 func (r *Repository) GetRevision(ctx context.Context, revisionID string) (*domain.Revision, error) {
 	query := `SELECT id, package_id, version, snapshot, manifest_digest, created_at, created_by FROM mw_metadata_revision WHERE id = $1`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, revisionID)
@@ -185,7 +185,7 @@ func (r *Repository) GetRevision(ctx context.Context, revisionID string) (*domai
 	return rev, nil
 }
 
-// CreatePublishRecord stores the published revision pointer for a package.
+// CreatePublishRecord 存储某个包当前已发布的修订版本指针。
 func (r *Repository) CreatePublishRecord(ctx context.Context, pr *domain.PublishRecord) error {
 	query := `INSERT INTO mw_metadata_publish (id, package_id, revision_id, version, published_at, published_by)
 			  VALUES ($1, $2, $3, $4, $5, $6)
@@ -201,7 +201,7 @@ func (r *Repository) CreatePublishRecord(ctx context.Context, pr *domain.Publish
 	return nil
 }
 
-// GetPublishedRevision returns the package's current publish record.
+// GetPublishedRevision 返回某个包当前的发布记录。
 func (r *Repository) GetPublishedRevision(ctx context.Context, packageID string) (*domain.PublishRecord, error) {
 	query := `SELECT id, package_id, revision_id, version, published_at, published_by FROM mw_metadata_publish WHERE package_id = $1`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, packageID)
@@ -216,7 +216,7 @@ func (r *Repository) GetPublishedRevision(ctx context.Context, packageID string)
 	return pr, nil
 }
 
-// LoadPublishedPackage assembles the package, resources, fields and relations from its published revision.
+// LoadPublishedPackage 从其已发布的修订版本组装包、资源、字段和关系。
 func (r *Repository) LoadPublishedPackage(ctx context.Context, packageID string) (*domain.PublishedPackage, error) {
 	pkg, err := r.loadPackage(ctx, packageID)
 	if err != nil {
@@ -319,7 +319,7 @@ func nullString(s string) any {
 	return s
 }
 
-// UpdatePackage writes the mutable attributes of an existing package.
+// UpdatePackage 写入现有包的可变属性。
 func (r *Repository) UpdatePackage(ctx context.Context, p *domain.Package) error {
 	query := `UPDATE mw_package SET name = $2, description = $3, kind = $4, version = $5, disabled_at = $6, updated_at = $7
 			  WHERE id = $1`
@@ -333,7 +333,7 @@ func (r *Repository) UpdatePackage(ctx context.Context, p *domain.Package) error
 	return nil
 }
 
-// UpdateResource writes the mutable attributes of an existing resource.
+// UpdateResource 写入现有资源的可变属性。
 func (r *Repository) UpdateResource(ctx context.Context, res *domain.Resource) error {
 	query := `UPDATE mw_resource SET name = $2, kind = $3, description = $4, label = $5, plural_label = $6, updated_at = $7
 			  WHERE id = $1`
@@ -347,7 +347,7 @@ func (r *Repository) UpdateResource(ctx context.Context, res *domain.Resource) e
 	return nil
 }
 
-// DeleteResource removes a resource and, via cascade, its fields.
+// DeleteResource 删除资源，并通过级联删除其字段。
 func (r *Repository) DeleteResource(ctx context.Context, resourceID string) error {
 	query := `DELETE FROM mw_resource WHERE id = $1`
 	if _, err := dbtx.From(ctx, r.pool).Exec(ctx, query, resourceID); err != nil {
@@ -356,7 +356,7 @@ func (r *Repository) DeleteResource(ctx context.Context, resourceID string) erro
 	return nil
 }
 
-// UpdateField writes the mutable attributes of an existing field.
+// UpdateField 写入现有字段的可变属性。
 func (r *Repository) UpdateField(ctx context.Context, f *domain.Field) error {
 	query := `UPDATE mw_field SET name = $2, label = $3, field_type = $4, required = $5, unique_constraint = $6,
 			      indexed = $7, default_value = $8, formula = $9, reference_resource_id = $10, sort_order = $11, updated_at = $12
@@ -373,7 +373,7 @@ func (r *Repository) UpdateField(ctx context.Context, f *domain.Field) error {
 	return nil
 }
 
-// DeleteField removes a field by ID.
+// DeleteField 按 ID 删除字段。
 func (r *Repository) DeleteField(ctx context.Context, fieldID string) error {
 	query := `DELETE FROM mw_field WHERE id = $1`
 	if _, err := dbtx.From(ctx, r.pool).Exec(ctx, query, fieldID); err != nil {
@@ -382,7 +382,7 @@ func (r *Repository) DeleteField(ctx context.Context, fieldID string) error {
 	return nil
 }
 
-// ListRelationsByPackage returns a package's relations ordered by name.
+// ListRelationsByPackage 按名称顺序返回某个包的关系。
 func (r *Repository) ListRelationsByPackage(ctx context.Context, packageID string) ([]domain.Relation, error) {
 	query := `SELECT ` + relationColumns + ` FROM mw_relation WHERE package_id = $1 ORDER BY name`
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query, packageID)
@@ -404,7 +404,7 @@ func (r *Repository) ListRelationsByPackage(ctx context.Context, packageID strin
 	return relations, nil
 }
 
-// DeleteRelation removes a relation by ID.
+// DeleteRelation 按 ID 删除关系。
 func (r *Repository) DeleteRelation(ctx context.Context, relationID string) error {
 	query := `DELETE FROM mw_relation WHERE id = $1`
 	if _, err := dbtx.From(ctx, r.pool).Exec(ctx, query, relationID); err != nil {
@@ -413,7 +413,7 @@ func (r *Repository) DeleteRelation(ctx context.Context, relationID string) erro
 	return nil
 }
 
-// CreateInstallRecord appends one entry to the package install journal.
+// CreateInstallRecord 向包安装日志追加一条记录。
 func (r *Repository) CreateInstallRecord(ctx context.Context, rec *domain.InstallRecord) error {
 	query := `INSERT INTO mw_package_install (id, package_id, operation, from_version, to_version, revision_id, outcome, message, created_at)
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
@@ -426,7 +426,7 @@ func (r *Repository) CreateInstallRecord(ctx context.Context, rec *domain.Instal
 	return nil
 }
 
-// ListInstallRecords returns a package's install journal newest first.
+// ListInstallRecords 按最新优先返回某个包的安装日志。
 func (r *Repository) ListInstallRecords(ctx context.Context, packageID string) ([]domain.InstallRecord, error) {
 	query := `SELECT ` + installColumns + ` FROM mw_package_install WHERE package_id = $1 ORDER BY created_at DESC`
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query, packageID)
@@ -452,8 +452,8 @@ func (r *Repository) ListInstallRecords(ctx context.Context, packageID string) (
 	return records, nil
 }
 
-// RunInTx runs fn inside a transaction whose context carries the transaction,
-// so every repository call made with that context joins it.
+// RunInTx 在一个事务中运行 fn，该事务由传入的 context 携带，
+// 因此使用该 context 发起的每次仓储调用都会加入该事务。
 func (r *Repository) RunInTx(ctx context.Context, fn func(context.Context) error) error {
 	return dbtx.RunInTx(ctx, r.pool, fn)
 }

@@ -9,7 +9,7 @@ import (
 	domainwf "metaweave/internal/domain/workflow"
 )
 
-// WorkflowService is the application service for workflow operations.
+// WorkflowService 是工作流操作的应用服务。
 type WorkflowService interface {
 	RegisterDefinition(ctx context.Context, def domainwf.Definition, actor string) (*domainwf.Definition, error)
 	ListDefinitionsByResource(ctx context.Context, resourceID string) ([]domainwf.Definition, error)

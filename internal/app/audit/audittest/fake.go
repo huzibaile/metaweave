@@ -1,4 +1,4 @@
-// Package audittest provides an in-memory fake audit repository for unit tests.
+// Package audittest 提供用于单元测试的内存版假审计仓储。
 package audittest
 
 import (
@@ -7,23 +7,23 @@ import (
 	domain "metaweave/internal/domain/audit"
 )
 
-// Repository is a fake audit repository.
+// Repository 是假的审计仓储。
 type Repository struct {
 	Records []domain.Record
 }
 
-// NewRepository returns a new fake repository.
+// NewRepository 返回一个新的假仓储。
 func NewRepository() *Repository {
 	return &Repository{}
 }
 
-// Create appends a record.
+// Create 追加一条记录。
 func (r *Repository) Create(ctx context.Context, record *domain.Record) error {
 	r.Records = append(r.Records, *record)
 	return nil
 }
 
-// Write appends a record using the audit service interface.
+// Write 使用审计服务接口追加一条记录。
 func (r *Repository) Write(ctx context.Context, record domain.Record) error {
 	r.Records = append(r.Records, record)
 	return nil

@@ -8,21 +8,21 @@ import (
 	domain "metaweave/internal/domain/action"
 )
 
-// EventHandler processes one outbox event. Implementations must be idempotent
-// because the relay delivers at least once.
+// EventHandler 处理单个 outbox 事件。实现必须幂等，
+// 因为中继至少投递一次。
 type EventHandler interface {
 	Handle(ctx context.Context, event domain.Event) error
 }
 
-// EventHandlerFunc adapts a function to EventHandler.
+// EventHandlerFunc 将函数适配为 EventHandler。
 type EventHandlerFunc func(ctx context.Context, event domain.Event) error
 
-// Handle implements EventHandler.
+// Handle 实现 EventHandler。
 func (f EventHandlerFunc) Handle(ctx context.Context, event domain.Event) error {
 	return f(ctx, event)
 }
 
-// Relay polls the transactional outbox and dispatches events at least once.
+// Relay 轮询事务性 outbox，并至少投递一次事件。
 type Relay struct {
 	repo        domain.Repository
 	handler     EventHandler
@@ -32,7 +32,7 @@ type Relay struct {
 	now         func() time.Time
 }
 
-// NewRelay creates an outbox relay with sane defaults.
+// NewRelay 使用合理的默认值创建一个 outbox 中继。
 func NewRelay(repo domain.Repository, handler EventHandler) *Relay {
 	if handler == nil {
 		handler = EventHandlerFunc(func(ctx context.Context, event domain.Event) error {
@@ -50,7 +50,7 @@ func NewRelay(repo domain.Repository, handler EventHandler) *Relay {
 	}
 }
 
-// Run polls until ctx is cancelled.
+// Run 轮询直到 ctx 被取消。
 func (r *Relay) Run(ctx context.Context) error {
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
@@ -66,8 +66,8 @@ func (r *Relay) Run(ctx context.Context) error {
 	}
 }
 
-// PollOnce dispatches one batch of unpublished events. It returns the number of
-// events successfully published.
+// PollOnce 投递一批未发布的事件。它返回成功
+// 投递的事件数量。
 func (r *Relay) PollOnce(ctx context.Context) (int, error) {
 	events, err := r.repo.ListUnpublished(ctx, r.batch)
 	if err != nil {

@@ -1,4 +1,4 @@
-// Package document provides application services for business documents.
+// Package document 提供业务文档的应用服务。
 package document
 
 import (
@@ -16,18 +16,18 @@ import (
 	"metaweave/internal/platform/id"
 )
 
-// SchemaApplier creates physical tables from published metadata.
+// SchemaApplier 根据已发布的元数据创建物理表。
 type SchemaApplier struct {
 	pool   *pgxpool.Pool
 	schema domain.SchemaRepository
 }
 
-// NewSchemaApplier returns a new schema applier.
+// NewSchemaApplier 返回一个新的 schema 应用器。
 func NewSchemaApplier(pool *pgxpool.Pool, schema domain.SchemaRepository) *SchemaApplier {
 	return &SchemaApplier{pool: pool, schema: schema}
 }
 
-// Apply creates or updates the physical schema for a published resource revision.
+// Apply 为已发布的资源版本创建或更新物理 schema。
 func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res metadata.Resource, rev metadata.Revision) error {
 	if res.Kind != metadata.ResourceKindEntity && res.Kind != metadata.ResourceKindDocument {
 		return nil
@@ -38,7 +38,7 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 		return fmt.Errorf("check existing table: %w", err)
 	}
 	if existing != nil {
-		// Already applied for this revision.
+		// 该版本已经应用过。
 		return nil
 	}
 
@@ -47,8 +47,8 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 		return fmt.Errorf("extract fields: %w", err)
 	}
 
-	// Identifiers are validated when metadata is registered, but a snapshot may
-	// predate that rule, so validate again before splicing names into DDL.
+	// 标识符在注册元数据时已校验，但快照可能早于
+	// 该规则，因此在把名称拼入 DDL 前再次校验。
 	if err := metadata.ValidateIdentifier("namespace", pkg.Namespace); err != nil {
 		return fmt.Errorf("invalid namespace for table %s: %w", res.LogicalID, err)
 	}
@@ -78,7 +78,7 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 		CreatedAt:  time.Now().UTC(),
 	}
 
-	// First record the table row so child column records can reference it.
+	// 先记录表行，以便子列记录可以引用它。
 	if err := a.schema.CreateTable(ctx, table); err != nil {
 		return fmt.Errorf("record resource table: %w", err)
 	}
@@ -87,9 +87,9 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 		if !f.FieldType.Valid() {
 			return fmt.Errorf("field %s: unsupported field type %q", f.LogicalID, f.FieldType)
 		}
-		// Every field gets a mapping row, including formula fields. Formula
-		// values live in the data JSONB and have no dedicated physical column,
-		// but the mapping is what tells the document service to recompute them.
+		// 每个字段都会得到一条映射行，包括公式字段。公式
+		// 值存放在 data JSONB 中，没有专门的物理列，
+		// 但正是这条映射告诉文档服务需要重算它们。
 		if err := a.schema.CreateColumn(ctx, &domain.TableColumn{
 			ID:                  id.New(),
 			ResourceTableID:     tableID,
@@ -130,15 +130,15 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 	return nil
 }
 
-// physicalTableName derives the deterministic physical table name for a
-// published resource.
+// physicalTableName 为已发布资源推导确定性的
+// 物理表名。
 func physicalTableName(namespace, resourceLogicalID string) string {
 	return fmt.Sprintf("mw_doc_%s_%s", namespace, resourceLogicalID)
 }
 
-// extractMasterDetailRelations returns the master_detail bindings whose
-// source is the given resource, with the deterministic child table name and
-// the owner field taken from the snapshot.
+// extractMasterDetailRelations 返回源为指定资源的
+// master_detail 绑定，并附带确定性的子表名和
+// 取自快照的 owner 字段。
 func extractMasterDetailRelations(snapshot map[string]any, namespace, sourceResourceID string) ([]domain.TableRelation, error) {
 	relList := mapSlice(snapshot["relations"])
 	if relList == nil {

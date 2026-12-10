@@ -7,19 +7,19 @@ import (
 	"metaweave/internal/platform/decimal"
 )
 
-// Parser parses formula source into an AST.
+// Parser 将公式源码解析为 AST。
 type Parser struct {
 	lex    *Lexer
 	tok    Token
 	hasTok bool
 }
 
-// NewParser creates a parser for the source.
+// NewParser 为源码创建一个解析器。
 func NewParser(src string) *Parser {
 	return &Parser{lex: NewLexer(src)}
 }
 
-// Parse parses the source and returns the AST root.
+// Parse 解析源码并返回 AST 根节点。
 func (p *Parser) Parse() (Node, error) {
 	if err := p.advance(); err != nil {
 		return nil, err
@@ -264,7 +264,7 @@ func (p *Parser) parseIdentOrCall() (Node, error) {
 		return nil, err
 	}
 
-	// Field reference: doc.field or just field
+	// 字段引用：doc.field 或仅 field
 	if p.tok.Type == TokenDot {
 		if err := p.advance(); err != nil {
 			return nil, err
@@ -279,7 +279,7 @@ func (p *Parser) parseIdentOrCall() (Node, error) {
 		return FieldRef{Name: field}, nil
 	}
 
-	// Function call
+	// 函数调用
 	if p.tok.Type == TokenLParen {
 		if err := p.advance(); err != nil {
 			return nil, err
@@ -306,6 +306,6 @@ func (p *Parser) parseIdentOrCall() (Node, error) {
 		return Call{Name: name, Args: args}, nil
 	}
 
-	// Bare identifier as field reference
+	// 裸标识符作为字段引用
 	return FieldRef{Name: name}, nil
 }
