@@ -23,23 +23,23 @@ const (
 
 // Principal 是一个安全主体（用户或服务账户）。
 type Principal struct {
-	ID        string
-	Kind      PrincipalKind
-	Name      string
-	Email     string
-	Active    bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID        string        `json:"id"`
+	Kind      PrincipalKind `json:"kind"`
+	Name      string        `json:"name"`
+	Email     string        `json:"email"`
+	Active    bool          `json:"active"`
+	CreatedAt time.Time     `json:"createdAt"`
+	UpdatedAt time.Time     `json:"updatedAt"`
 }
 
 // Role 是命名的权限集合。
 type Role struct {
-	ID          string
-	Name        string
-	Description string
-	System      bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	System      bool      `json:"system"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 // RoleAssignment 将主体关联到角色。
@@ -53,13 +53,13 @@ type RoleAssignment struct {
 
 // Grant 授予或拒绝在资源上执行某操作的权限。
 type Grant struct {
-	ID         string
-	RoleID     string
-	ResourceID string
-	Action     string
-	Effect     Effect
-	CreatedAt  time.Time
-	CreatedBy  string
+	ID         string    `json:"id"`
+	RoleID     string    `json:"roleId"`
+	ResourceID string    `json:"resourceId"`
+	Action     string    `json:"action"`
+	Effect     Effect    `json:"effect"`
+	CreatedAt  time.Time `json:"createdAt"`
+	CreatedBy  string    `json:"createdBy"`
 }
 
 // DataScopePolicy 定义可附加到授权的命名数据范围。
@@ -74,10 +74,10 @@ type DataScopePolicy struct {
 
 // Decision 是授权检查的结果。
 type Decision struct {
-	Allowed           bool
-	Effect            Effect
-	ResourceID        string
-	Action            string
-	DataScopePolicyID string
-	Reason            string
+	Allowed           bool   `json:"allowed"`
+	Effect            Effect `json:"effect"`
+	ResourceID        string `json:"resourceId"`
+	Action            string `json:"action"`
+	DataScopePolicyID string `json:"dataScopePolicyId"`
+	Reason            string `json:"reason"`
 }
