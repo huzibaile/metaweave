@@ -41,7 +41,8 @@
 ```
 
 - PostgreSQL **不**监听 `0.0.0.0`，不开放公网端口。
-- 服务同样默认只监听回环；需要外部演示时通过 SSH 隧道，而不是改监听地址。
+- 服务默认只监听回环；公网访问通过 `BIND_ADDR=0.0.0.0` 显式开启（见 7.2），默认不开启。
+- 公网入口目前**没有认证、没有 TLS**，仅供短期测试演示；长期方案须加反向代理、TLS 与身份认证。
 - 本地运行集成测试时使用 SSH 本地端口转发（见第 6 节），仍连接真实 PostgreSQL。
 - 选择容器而不是 systemd 的原因：服务器 `<user>` 无免密 sudo，无法安装系统单元；Docker 27 组权限已具备。这是测试环境的临时手段，**不是**生产部署方案。
 
@@ -104,8 +105,10 @@ go test -tags=integration -v ./internal/adapter/postgres/
 | 脚本 | 作用 |
 |---|---|
 | `provision-postgres.sh` | 幂等创建卷、`metaweave-postgres` 容器、两个数据库、两个角色和 0600 秘密文件 |
-| `deploy-service.sh` | 用 `Dockerfile`（`FROM scratch`）构建镜像，重建 `metaweave` 容器并等待 `/readyz` |
-| `Dockerfile` | 只拷贝静态 Linux 二进制，无 shell、无 libc |
+| `update-from-git.sh` | **推荐入口**：从 GitHub 拉取 `main`，构建镜像、执行迁移并重建服务容器 |
+| `deploy-service.sh` | 用当前目录 `Dockerfile` 构建镜像，重建 `metaweave` 容器并等待 `/readyz` |
+| `Dockerfile`（仓库根目录） | 多阶段构建：`golang` 镜像内编译，运行阶段为 scratch，无 shell、无 libc |
+| `deploy/test-env/Dockerfile` | 只拷贝预编译二进制的运行镜像，供无 Go 工具链的离线构建使用 |
 | `metaweave.service` | systemd 单元，**当前未使用**，待具备 sudo 后启用 |
 
 - 运行用户：容器内无额外用户；宿主侧操作由 `<user>` 完成，不使用 root 登录。
@@ -113,6 +116,31 @@ go test -tags=integration -v ./internal/adapter/postgres/
 - 迁移：`docker run --rm --network host --env-file ~/metaweave/secrets/migrate.env metaweave:test migrate`，服务启动不会自动迁移。
 - 进程管理：`--restart unless-stopped`；日志通过 `docker logs metaweave` 查看。
 - 局限：`--network host` 与容器内 root 仅用于测试环境；没有资源限制、没有日志轮转、没有 systemd 级别的开机顺序保证。
+
+### 7.1 代码管理与发布流程（Git 拉取）
+
+服务器不保存手工拷贝的二进制，而是从 GitHub 拉取源码后在服务器上构建：
+
+```text
+本机：编辑 → 测试 → 推送到 GitHub（main）
+                              │
+服务器：bash deploy/test-env/update-from-git.sh
+        ├── 首次 git clone 到 ~/metaweave/app，之后 fetch + reset --hard origin/main
+        ├── docker build（仓库根 Dockerfile，多阶段构建）
+        ├── docker run --rm ... migrate（迁移账号）
+        └── deploy-service.sh 重建容器并等待 /readyz
+```
+
+- 更新只需一条命令：`BIND_ADDR=0.0.0.0 bash deploy/test-env/update-from-git.sh`（仓库已在 `~/metaweave/app` 时）。
+- 服务器工作区视为只读镜像：不要在服务器上直接改代码，所有变更走本机 → GitHub → 服务器拉取。
+- 密钥仍放在 `~/metaweave/secrets`（`0600`），**不进仓库**；`update-from-git.sh` 通过 `SECRET_DIR` 读取。
+- 首次部署或换机时才需要 `provision-postgres.sh`；日常发布走 `update-from-git.sh` 即可。
+
+### 7.2 公网访问
+
+- 默认 `127.0.0.1:8080`；设置 `BIND_ADDR=0.0.0.0` 后服务监听所有网卡，需同时在云安全组/防火墙放行 `8080`。
+- 开启前必须知悉：当前 API 尚未接入正式身份认证（IAM 见 DEF-001），公网暴露意味着任何能访问该端口的人都可以调用接口。
+- 仅限短期测试演示。对外长期开放前，MUST 至少增加：反向代理 + TLS、IP 允许清单或认证网关、请求限流与日志审计。
 
 ## 8. 数据库账号分离
 
