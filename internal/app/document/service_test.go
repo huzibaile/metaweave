@@ -40,6 +40,14 @@ func (r *fakeSchemaRepository) ListColumns(ctx context.Context, resourceTableID 
 	return nil, nil
 }
 
+func (r *fakeSchemaRepository) CreateTableRelation(ctx context.Context, relation *domain.TableRelation) error {
+	return nil
+}
+
+func (r *fakeSchemaRepository) ListReferencesTo(ctx context.Context, targetResourceID string) ([]domain.ReferenceColumn, error) {
+	return nil, nil
+}
+
 type fakeRecordRepository struct {
 	records map[string]*domain.Record
 }
@@ -91,6 +99,43 @@ func (r *fakeRecordRepository) SoftDelete(ctx context.Context, tableName, id, ac
 	rec.UpdatedAt = at
 	rec.UpdatedBy = actor
 	return nil
+}
+
+func (r *fakeRecordRepository) Directory() map[string]*domain.Record {
+	return r.records
+}
+
+func (r *fakeRecordRepository) Count() int {
+	return len(r.records)
+}
+
+func (r *fakeRecordRepository) Get(id string) *domain.Record {
+	return r.records[id]
+}
+
+func (r *fakeRecordRepository) ListByOwner(ctx context.Context, tableName, ownerField, ownerID string) ([]domain.Record, error) {
+	var rows []domain.Record
+	for _, rec := range r.records {
+		if rec.IsDeleted() {
+			continue
+		}
+		if owner, ok := rec.Data[ownerField].(string); ok && owner == ownerID {
+			rows = append(rows, *rec)
+		}
+	}
+	return rows, nil
+}
+
+func (r *fakeRecordRepository) ExistsReference(ctx context.Context, tableName, field, value string) (bool, error) {
+	for _, rec := range r.records {
+		if rec.IsDeleted() {
+			continue
+		}
+		if v, ok := rec.Data[field].(string); ok && v == value {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (r *fakeRecordRepository) SetDocStatus(ctx context.Context, tableName, id string, from, to int, version int64, actor string, at time.Time) error {
@@ -549,5 +594,213 @@ func TestAuditFailureDoesNotAbortLifecycle(t *testing.T) {
 	}
 	if got, err := svc.Get(ctx, table, rec.ID); err != nil || got.DocStatus != domain.DocStatusSubmitted {
 		t.Fatalf("expected document submitted, got %+v err=%v", got, err)
+	}
+}
+
+// relationFixture builds a master table with an items relation and the child
+// table it points at.
+func relationFixture() (*domain.ResourceTable, *domain.ResourceTable) {
+	child := &domain.ResourceTable{
+		ResourceID: "child-res",
+		TableName:  "child_t",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "vendor", ColumnName: "vendor", FieldType: "string"},
+			{FieldLogicalID: "amount", ColumnName: "amount", FieldType: "decimal"},
+			{FieldLogicalID: "qty", ColumnName: "qty", FieldType: "integer"},
+			{FieldLogicalID: "line_total", ColumnName: "line_total", FieldType: "formula", Formula: "amount * qty"},
+			{FieldLogicalID: "parent_id", ColumnName: "parent_id", FieldType: "reference", Required: true, ReferenceResourceID: "master-res"},
+		},
+	}
+	master := &domain.ResourceTable{
+		ResourceID: "master-res",
+		TableName:  "master_t",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "title", ColumnName: "title", FieldType: "string"},
+			{FieldLogicalID: "total", ColumnName: "total", FieldType: "formula", Formula: `sum(items, "line_total")`},
+			{FieldLogicalID: "lines", ColumnName: "lines", FieldType: "formula", Formula: `count(items)`},
+		},
+		Relations: []domain.TableRelation{
+			{ID: "rel-1", Name: "items", TargetResourceID: "child-res", ChildTableName: "child_t", OwnerField: "parent_id"},
+		},
+	}
+	return master, child
+}
+
+func relationService(t *testing.T) (*Service, *fakeSchemaRepository, *fakeRecordRepository) {
+	t.Helper()
+	master, child := relationFixture()
+	schemaRepo := &fakeSchemaRepository{tables: []*domain.ResourceTable{master, child}}
+	recordRepo := newFakeRecordRepository()
+	return NewService(schemaRepo, recordRepo), schemaRepo, recordRepo
+}
+
+func TestCreateWithChildrenAggregatesFinalRows(t *testing.T) {
+	svc, _, records := relationService(t)
+	master, _ := relationFixture()
+
+	rec, err := svc.Create(context.Background(), master, domain.CreateInput{
+		Actor: "alice",
+		Data: map[string]any{
+			"title": "PO-1",
+			"items": []any{
+				map[string]any{"vendor": "acme", "amount": int64(10), "qty": int64(2)},
+				map[string]any{"vendor": "globex", "amount": int64(5), "qty": int64(3)},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create master-with-children: %v", err)
+	}
+	if total, ok := rec.Data["total"].(formula.DecimalValue); !ok || total.Cmp(decimal.New(35, 0)) != 0 {
+		t.Fatalf("expected total 35 (line totals 20+15), got %#v", rec.Data["total"])
+	}
+	if count, ok := rec.Data["lines"].(formula.IntValue); !ok || int64(count) != 2 {
+		t.Fatalf("expected 2 lines, got %#v", rec.Data["lines"])
+	}
+	children, err := records.ListByOwner(context.Background(), "child_t", "parent_id", rec.ID)
+	if err != nil {
+		t.Fatalf("list children: %v", err)
+	}
+	if len(children) != 2 {
+		t.Fatalf("expected 2 child rows, got %d", len(children))
+	}
+	for _, child := range children {
+		if got := child.Data["parent_id"]; got != rec.ID {
+			t.Fatalf("expected child owner %q, got %v", rec.ID, got)
+		}
+	}
+}
+
+func TestCreateWithChildrenRollsBackOnInvalidRow(t *testing.T) {
+	svc, _, records := relationService(t)
+	master, _ := relationFixture()
+
+	_, err := svc.Create(context.Background(), master, domain.CreateInput{
+		Actor: "alice",
+		Data: map[string]any{
+			"title": "PO-2",
+			"items": []any{
+				map[string]any{"vendor": "acme", "amount": int64(10), "qty": int64(2)},
+				map[string]any{"vendor": "broken", "amount": "not-a-number", "qty": int64(1)},
+			},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected invalid child row to fail the create")
+	}
+	if n := records.Count(); n != 0 {
+		t.Fatalf("expected rollback to leave no records, got %d", n)
+	}
+}
+
+func TestUpdateReplacesChildren(t *testing.T) {
+	svc, _, records := relationService(t)
+	master, _ := relationFixture()
+
+	created, err := svc.Create(context.Background(), master, domain.CreateInput{
+		Actor: "alice",
+		Data: map[string]any{
+			"title": "PO-3",
+			"items": []any{
+				map[string]any{"vendor": "acme", "amount": int64(10), "qty": int64(1)},
+				map[string]any{"vendor": "globex", "amount": int64(20), "qty": int64(1)},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	rows, _ := records.ListByOwner(context.Background(), "child_t", "parent_id", created.ID)
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 child rows, got %d", len(rows))
+	}
+	kept := rows[0].ID
+
+	updated, err := svc.Update(context.Background(), master, domain.UpdateInput{
+		ID: created.ID, Version: created.Version, Actor: "alice",
+		Data: map[string]any{
+			"items": []any{
+				map[string]any{"id": kept, "vendor": "acme", "amount": int64(7), "qty": int64(1)},
+				map[string]any{"vendor": "initech", "amount": int64(3), "qty": int64(1)},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	live, _ := records.ListByOwner(context.Background(), "child_t", "parent_id", created.ID)
+	if len(live) != 2 {
+		t.Fatalf("expected 2 live child rows after replace, got %d", len(live))
+	}
+	if total, ok := updated.Data["total"].(formula.DecimalValue); !ok || total.Cmp(decimal.New(10, 0)) != 0 {
+		t.Fatalf("expected total 10 after replace, got %#v", updated.Data["total"])
+	}
+	// The original second row was replaced and must be soft-deleted.
+	deleted := records.Get(rows[1].ID)
+	if deleted != nil && deleted.DeletedAt == nil {
+		t.Fatal("expected the replaced child to be soft-deleted")
+	}
+}
+
+func TestDeleteMasterWithChildrenRejected(t *testing.T) {
+	svc, _, records := relationService(t)
+	master, _ := relationFixture()
+
+	created, err := svc.Create(context.Background(), master, domain.CreateInput{
+		Actor: "alice",
+		Data: map[string]any{
+			"title": "PO-4",
+			"items": []any{map[string]any{"vendor": "acme", "amount": int64(1), "qty": int64(1)}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := svc.Delete(context.Background(), master, created.ID, "alice"); !errors.Is(err, ErrHasChildren) {
+		t.Fatalf("expected ErrHasChildren, got %v", err)
+	}
+
+	if _, err := svc.Update(context.Background(), master, domain.UpdateInput{
+		ID: created.ID, Version: created.Version, Actor: "alice",
+		Data: map[string]any{"items": []any{}},
+	}); err != nil {
+		t.Fatalf("clear children: %v", err)
+	}
+	if err := svc.Delete(context.Background(), master, created.ID, "alice"); err != nil {
+		t.Fatalf("delete after clearing children: %v", err)
+	}
+	_ = records
+}
+
+func TestReferenceFieldRejectsMissingTarget(t *testing.T) {
+	master, _ := relationFixture()
+	customer := &domain.ResourceTable{
+		ResourceID: "customer-res", TableName: "customer_t",
+		Columns: []domain.ColumnMapping{{FieldLogicalID: "name", ColumnName: "name", FieldType: "string"}},
+	}
+	master.Columns = append(master.Columns,
+		domain.ColumnMapping{FieldLogicalID: "customer", ColumnName: "customer", FieldType: "reference", ReferenceResourceID: "customer-res"})
+	schemaRepo := &fakeSchemaRepository{tables: []*domain.ResourceTable{master, customer}}
+	records := newFakeRecordRepository()
+	svc := NewService(schemaRepo, records)
+
+	_, err := svc.Create(context.Background(), master, domain.CreateInput{
+		Actor: "alice",
+		Data:  map[string]any{"title": "PO-5", "customer": "missing-id"},
+	})
+	if !errors.Is(err, ErrReferenceMissing) {
+		t.Fatalf("expected ErrReferenceMissing, got %v", err)
+	}
+
+	cust := &domain.Record{ID: "cust-1", ResourceID: "customer-res", Version: 1,
+		Data: map[string]any{"name": "Acme"}, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := records.Create(context.Background(), "customer_t", cust); err != nil {
+		t.Fatalf("seed customer: %v", err)
+	}
+	if _, err := svc.Create(context.Background(), master, domain.CreateInput{
+		Actor: "alice",
+		Data:  map[string]any{"title": "PO-6", "customer": "cust-1"},
+	}); err != nil {
+		t.Fatalf("create with live reference: %v", err)
 	}
 }

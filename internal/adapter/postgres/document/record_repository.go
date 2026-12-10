@@ -220,3 +220,46 @@ func (r *RecordRepository) classifyArchiveConflict(ctx context.Context, tableNam
 	}
 	return domain.ErrInvalidState
 }
+
+// ListByOwner returns live records whose owner reference column matches
+// ownerID, oldest first.
+func (r *RecordRepository) ListByOwner(ctx context.Context, tableName, ownerField, ownerID string) ([]domain.Record, error) {
+	query := fmt.Sprintf(`SELECT %s FROM %s WHERE data->>$1 = $2 AND deleted_at IS NULL ORDER BY created_at, id`,
+		recordColumns, pgx.Identifier{tableName}.Sanitize())
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query, ownerField, ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("list by owner: %w", err)
+	}
+	defer rows.Close()
+	var records []domain.Record
+	for rows.Next() {
+		var rec domain.Record
+		var dataJSON []byte
+		if err := rows.Scan(&rec.ID, &rec.ResourceID, &dataJSON, &rec.Version, &rec.DocStatus, &rec.ArchivedAt, &rec.DeletedAt,
+			&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy); err != nil {
+			return nil, fmt.Errorf("scan owner record: %w", err)
+		}
+		data, err := unmarshalData(dataJSON)
+		if err != nil {
+			return nil, fmt.Errorf("unmarshal owner data: %w", err)
+		}
+		rec.Data = data
+		records = append(records, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate owner records: %w", err)
+	}
+	return records, nil
+}
+
+// ExistsReference reports whether any live record has value in the given
+// JSONB field.
+func (r *RecordRepository) ExistsReference(ctx context.Context, tableName, field, value string) (bool, error) {
+	query := fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE data->>$1 = $2 AND deleted_at IS NULL)`,
+		pgx.Identifier{tableName}.Sanitize())
+	var exists bool
+	if err := dbtx.From(ctx, r.pool).QueryRow(ctx, query, field, value).Scan(&exists); err != nil {
+		return false, fmt.Errorf("exists reference: %w", err)
+	}
+	return exists, nil
+}

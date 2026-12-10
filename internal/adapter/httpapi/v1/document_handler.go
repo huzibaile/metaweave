@@ -220,9 +220,16 @@ func mapDocumentError(w http.ResponseWriter, err error) {
 	case errors.Is(err, appsdoc.ErrBatchTooLarge),
 		errors.Is(err, appsdoc.ErrInvalidBatchAction):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
+	case errors.Is(err, appsdoc.ErrHasChildren):
+		writeError(w, http.StatusConflict, "has_children", "document has live child documents")
+	case errors.Is(err, appsdoc.ErrReferenced):
+		writeError(w, http.StatusConflict, "referenced", "document is referenced by another document")
 	case errors.Is(err, appsdoc.ErrUnknownField),
 		errors.Is(err, appsdoc.ErrRequiredField),
-		errors.Is(err, appsdoc.ErrInvalidFormula):
+		errors.Is(err, appsdoc.ErrInvalidFormula),
+		errors.Is(err, appsdoc.ErrReferenceMissing),
+		errors.Is(err, appsdoc.ErrInvalidChildren),
+		errors.Is(err, appsdoc.ErrInvalidReference):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")

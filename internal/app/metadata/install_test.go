@@ -73,8 +73,14 @@ func TestInstallPackageFresh(t *testing.T) {
 	if len(fields) != 2 {
 		t.Fatalf("fields not synced: %+v", fields)
 	}
-	if fields[1].ReferenceResourceID != resources[0].ID {
-		t.Fatalf("same-package reference not resolved: %+v", fields[1])
+	var owner *domain.Field
+	for i := range fields {
+		if fields[i].LogicalID == "owner_id" {
+			owner = &fields[i]
+		}
+	}
+	if owner == nil || owner.ReferenceResourceID != resources[0].ID {
+		t.Fatalf("same-package reference not resolved: %+v", fields)
 	}
 	pub, _ := repo.GetPublishedRevision(context.Background(), pkg.ID)
 	if pub == nil || pub.Version != "0.1.0" || pub.RevisionID != rec.RevisionID {

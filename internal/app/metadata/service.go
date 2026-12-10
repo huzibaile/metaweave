@@ -298,6 +298,15 @@ func validateForPublish(pkg *domain.PublishedPackage) error {
 		}
 	}
 
+	// Relation names are valid aggregate inputs for formulas on the source
+	// resource (ADR-025).
+	for _, rel := range pkg.Relations {
+		if knownByResource[rel.SourceResourceID] == nil {
+			knownByResource[rel.SourceResourceID] = make(map[string]struct{})
+		}
+		knownByResource[rel.SourceResourceID][rel.Name] = struct{}{}
+	}
+
 	for resourceID, formulas := range byResource {
 		known := knownByResource[resourceID]
 		if known == nil {
@@ -318,6 +327,75 @@ func validateForPublish(pkg *domain.PublishedPackage) error {
 			return fmt.Errorf("%w: %v", ErrValidation, err)
 		}
 	}
+	return validateRelationsForPublish(pkg)
+}
+
+// validateRelationsForPublish enforces the ADR-025 relation contract against
+// the package's staged resources and fields.
+func validateRelationsForPublish(pkg *domain.PublishedPackage) error {
+	resources := make(map[string]domain.Resource, len(pkg.Resources))
+	for _, r := range pkg.Resources {
+		resources[r.ID] = r
+	}
+	fields := make(map[string]map[string]domain.Field, len(pkg.Resources))
+	for _, f := range pkg.Fields {
+		if fields[f.ResourceID] == nil {
+			fields[f.ResourceID] = make(map[string]domain.Field)
+		}
+		fields[f.ResourceID][f.LogicalID] = f
+		if f.FieldType == domain.FieldTypeReference && f.ReferenceResourceID != "" {
+			if _, ok := resources[f.ReferenceResourceID]; !ok {
+				return fmt.Errorf("%w: field %q references a resource outside this package", ErrValidation, f.LogicalID)
+			}
+		}
+	}
+
+	names := make(map[string]struct{}, len(pkg.Relations))
+	owners := make(map[string]string, len(pkg.Relations))
+	for _, rel := range pkg.Relations {
+		if _, dup := names[rel.Name]; dup {
+			return fmt.Errorf("%w: duplicate relation %q", ErrValidation, rel.Name)
+		}
+		names[rel.Name] = struct{}{}
+		if !rel.Kind.Valid() {
+			return fmt.Errorf("%w: relation %q has unsupported kind %q", ErrValidation, rel.Name, rel.Kind)
+		}
+		source, ok := resources[rel.SourceResourceID]
+		if !ok {
+			return fmt.Errorf("%w: relation %q source is not a resource of this package", ErrValidation, rel.Name)
+		}
+		target, ok := resources[rel.TargetResourceID]
+		if !ok {
+			return fmt.Errorf("%w: relation %q target is not a resource of this package", ErrValidation, rel.Name)
+		}
+		if source.ID == target.ID && rel.Kind != domain.RelationKindSelf {
+			return fmt.Errorf("%w: relation %q source and target must differ", ErrValidation, rel.Name)
+		}
+		if rel.Kind != domain.RelationKindMasterDetail {
+			if rel.OwnerField != "" {
+				return fmt.Errorf("%w: relation %q may not define an owner field", ErrValidation, rel.Name)
+			}
+			continue
+		}
+		owner, ok := fields[target.ID][rel.OwnerField]
+		if !ok {
+			return fmt.Errorf("%w: relation %q owner field %q is not a field of resource %q", ErrValidation, rel.Name, rel.OwnerField, target.LogicalID)
+		}
+		if owner.FieldType != domain.FieldTypeReference {
+			return fmt.Errorf("%w: relation %q owner field %q must be a reference", ErrValidation, rel.Name, rel.OwnerField)
+		}
+		if !owner.Required {
+			return fmt.Errorf("%w: relation %q owner field %q must be required", ErrValidation, rel.Name, rel.OwnerField)
+		}
+		if owner.ReferenceResourceID != source.ID {
+			return fmt.Errorf("%w: relation %q owner field %q must reference resource %q", ErrValidation, rel.Name, rel.OwnerField, source.LogicalID)
+		}
+		key := source.ID + "/" + rel.OwnerField
+		if prev, dup := owners[key]; dup {
+			return fmt.Errorf("%w: owner field %q already bound by relation %q", ErrValidation, rel.OwnerField, prev)
+		}
+		owners[key] = rel.Name
+	}
 	return nil
 }
 
@@ -336,6 +414,12 @@ func buildSnapshot(pkg *domain.PublishedPackage) map[string]any {
 		fields = append(fields, fieldToMap(f))
 	}
 	snapshot["fields"] = fields
+
+	relations := make([]map[string]any, 0, len(pkg.Relations))
+	for _, r := range pkg.Relations {
+		relations = append(relations, relationToMap(r))
+	}
+	snapshot["relations"] = relations
 	return snapshot
 }
 
@@ -434,18 +518,31 @@ func resourceToMap(r domain.Resource) map[string]any {
 
 func fieldToMap(f domain.Field) map[string]any {
 	return map[string]any{
-		"id":           f.ID,
-		"resourceId":   f.ResourceID,
-		"logicalId":    f.LogicalID,
-		"name":         f.Name,
-		"label":        f.Label,
-		"fieldType":    f.FieldType,
-		"required":     f.Required,
-		"unique":       f.Unique,
-		"indexed":      f.Indexed,
-		"sortOrder":    f.SortOrder,
-		"defaultValue": f.DefaultValue,
-		"formula":      f.Formula,
+		"id":                  f.ID,
+		"resourceId":          f.ResourceID,
+		"logicalId":           f.LogicalID,
+		"name":                f.Name,
+		"label":               f.Label,
+		"fieldType":           f.FieldType,
+		"required":            f.Required,
+		"unique":              f.Unique,
+		"indexed":             f.Indexed,
+		"sortOrder":           f.SortOrder,
+		"defaultValue":        f.DefaultValue,
+		"formula":             f.Formula,
+		"referenceResourceId": f.ReferenceResourceID,
+	}
+}
+
+func relationToMap(r domain.Relation) map[string]any {
+	return map[string]any{
+		"id":               r.ID,
+		"packageId":        r.PackageID,
+		"name":             r.Name,
+		"sourceResourceId": r.SourceResourceID,
+		"targetResourceId": r.TargetResourceID,
+		"kind":             r.Kind,
+		"ownerField":       r.OwnerField,
 	}
 }
 

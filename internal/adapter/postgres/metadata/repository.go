@@ -18,7 +18,7 @@ const (
 	packageColumns  = "id, namespace, name, kind, description, version, disabled_at, created_at, updated_at"
 	resourceColumns = "id, package_id, logical_id, name, kind, description, label, plural_label, created_at, updated_at"
 	fieldColumns    = "id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, sort_order, created_at, updated_at"
-	relationColumns = "id, package_id, name, source_resource_id, target_resource_id, kind, created_at, updated_at"
+	relationColumns = "id, package_id, name, source_resource_id, target_resource_id, kind, owner_field, created_at, updated_at"
 	installColumns  = "id, package_id, operation, from_version, to_version, revision_id, outcome, message, created_at"
 )
 
@@ -147,9 +147,9 @@ func (r *Repository) ListFieldsByResource(ctx context.Context, resourceID string
 
 // CreateRelation inserts a relation between two resources.
 func (r *Repository) CreateRelation(ctx context.Context, rel *domain.Relation) error {
-	query := `INSERT INTO mw_relation (id, package_id, name, source_resource_id, target_resource_id, kind, created_at, updated_at)
-			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
-	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query, rel.ID, rel.PackageID, rel.Name, rel.SourceResourceID, rel.TargetResourceID, rel.Kind, rel.CreatedAt, rel.UpdatedAt)
+	query := `INSERT INTO mw_relation (id, package_id, name, source_resource_id, target_resource_id, kind, owner_field, created_at, updated_at)
+			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query, rel.ID, rel.PackageID, rel.Name, rel.SourceResourceID, rel.TargetResourceID, rel.Kind, rel.OwnerField, rel.CreatedAt, rel.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("create relation: %w", err)
 	}
@@ -237,10 +237,15 @@ func (r *Repository) LoadPublishedPackage(ctx context.Context, packageID string)
 		}
 		fields = append(fields, resFields...)
 	}
+	relations, err := r.ListRelationsByPackage(ctx, packageID)
+	if err != nil {
+		return nil, err
+	}
 	return &domain.PublishedPackage{
 		Package:   *pkg,
 		Resources: resources,
 		Fields:    fields,
+		Relations: relations,
 	}, nil
 }
 
@@ -388,7 +393,7 @@ func (r *Repository) ListRelationsByPackage(ctx context.Context, packageID strin
 	var relations []domain.Relation
 	for rows.Next() {
 		rel := domain.Relation{}
-		if err := rows.Scan(&rel.ID, &rel.PackageID, &rel.Name, &rel.SourceResourceID, &rel.TargetResourceID, &rel.Kind, &rel.CreatedAt, &rel.UpdatedAt); err != nil {
+		if err := rows.Scan(&rel.ID, &rel.PackageID, &rel.Name, &rel.SourceResourceID, &rel.TargetResourceID, &rel.Kind, &rel.OwnerField, &rel.CreatedAt, &rel.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan relation: %w", err)
 		}
 		relations = append(relations, rel)

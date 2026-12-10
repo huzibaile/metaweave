@@ -80,6 +80,28 @@ func (t FieldType) Valid() bool {
 	return false
 }
 
+// RelationKind is the semantic kind of a relation.
+type RelationKind string
+
+// Relation kinds. master_detail binds a detail resource to its master through
+// a required reference field (owner field) on the detail resource.
+const (
+	RelationKindReference    RelationKind = "reference"
+	RelationKindMasterDetail RelationKind = "master_detail"
+	// RelationKindSelf is a legacy self-relation (source equals target). It has
+	// no runtime semantics; it is preserved so existing manifests stay valid.
+	RelationKindSelf RelationKind = "self"
+)
+
+// Valid reports whether k is a registered relation kind.
+func (k RelationKind) Valid() bool {
+	switch k {
+	case RelationKindReference, RelationKindMasterDetail, RelationKindSelf:
+		return true
+	}
+	return false
+}
+
 // Package is an installable unit of metadata and extensions.
 type Package struct {
 	ID          string
@@ -129,14 +151,17 @@ type Field struct {
 	UpdatedAt           time.Time
 }
 
-// Relation defines an association between two resources.
+// Relation defines an association between two resources. OwnerField is set
+// only for master_detail relations and names the required reference field on
+// the target resource.
 type Relation struct {
 	ID               string
 	PackageID        string
 	Name             string
 	SourceResourceID string
 	TargetResourceID string
-	Kind             string
+	Kind             RelationKind
+	OwnerField       string
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 }
@@ -205,6 +230,7 @@ type PublishedPackage struct {
 	Revision  Revision
 	Resources []Resource
 	Fields    []Field
+	Relations []Relation
 }
 
 // identifierPattern matches SQL-safe identifiers: a lowercase letter followed

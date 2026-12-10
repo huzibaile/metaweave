@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **38 项**：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留。优先级为 P0 3 项、P1 20 项、P2 15 项。
+当前基线共 **38 项**（DEF-020 已关闭，余 37 项）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留。未关闭项优先级为 P0 3 项、P1 19 项、P2 15 项。
 
 ## 2. 统一管理规则
 
@@ -78,7 +78,7 @@
 | DEF-017 | 流程任务分配、审批路由与超时升级 | 工作流 | P2 | 待决策 |
 | DEF-018 | 文档删除后的流程实例处置 | 工作流/生命周期 | P1 | 待决策 |
 | DEF-019 | 文档列表、查询、排序、分页与聚合 | 查询能力 | P1 | 待排期 |
-| DEF-020 | 关系、主子文档与引用完整性 | 数据模型 | P1 | 待排期 |
+| DEF-020 | 关系、主子文档与引用完整性 | 数据模型 | P1 | 已关闭（S4-002） |
 | DEF-021 | 完整公式函数与双端 golden cases | 公式 | P2 | 待排期 |
 | DEF-022 | 通用脚本动作与长任务 Job | 动作/任务 | P2 | 待决策 |
 | DEF-023 | 测试环境托管、资源隔离与进程管理 | 测试环境 | P2 | 待排期 |
@@ -110,7 +110,7 @@
 - **代码证据**：`internal/app/metadata/service.go`、`internal/app/document/schema_applier.go`、`internal/app/document/service.go`。
 - **复查时机**：启用默认值能力或修改 CRUD/UI Schema 契约前。
 - **完成判据**：明确创建、更新、显式 `null`、零值、必填与公式的语义；UI Schema、快照和运行时行为一致；单元及 PostgreSQL 集成测试覆盖省略值和显式值；相关文档与追踪矩阵同步。
-- **关闭证据**：待补。
+- **关闭证据**：S4-002 交付记录（[执行文档](../09-execution/S4-002-master-detail-and-reference-integrity.md)）；单元/集成用例 `TestMasterDetailAndReferenceIntegrity`、`TestCreateWithChildren*`、`TestUpdateReplacesChildren`、`TestDeleteMasterWithChildrenRejected`、`TestReferenceFieldRejectsMissingTarget`；`go vet`、全量单元、`-race` 与真库集成通过。
 
 #### DEF-002：Outbox 毒事件隔离与死信处理
 
@@ -329,7 +329,7 @@
 
 - **责任角色**：产品负责人、架构负责人、开发负责人。
 - **来源**：[ADR-020](../02-architecture/adr/ADR-020-s2-crud-and-formula-engine.md) 与 [S2-001](../09-execution/S2-001-crud-and-formula-engine.md) 的非目标。
-- **现状与暂缓原因**：当前通用表映射为系统列加 JSONB，元数据中的关系尚未形成通用关系列、外键、级联和主子文档事务能力。
+- **现状与暂缓原因**：S4-002 已按 ADR-025 交付受控完整性：`master_detail` 关系随快照物化、主子单事务写入与整体替换、聚合公式、reference 写入存在性校验和删除保护；物理外键、级联删除与跨包引用仍按 ADR-025 非目标暂缓。
 - **复查时机**：启用 reference、主细表或跨文档一致性需求前；与 DEF-003 的物理模型共同评审。
 - **完成判据**：关系类型、目标完整性、级联、权限和事务语义经 ADR 冻结；物理约束与运行时一致；集成测试覆盖孤儿引用、删除、批量和回滚。
 - **关闭证据**：待补。
@@ -495,3 +495,4 @@
 | 2026-12-10 | 建立登记册；将截图四项拆为 DEF-001～DEF-007；补登 DEF-008～DEF-029；建立新增、实施、验证、完成、取消和复查规则。 | 原四项只存在于重构沟通记录；统一收敛 S0–S3 仍有效的明确遗留，并记录代码与审计契约冲突。 |
 | 2026-12-10 | 补登 DEF-030～DEF-034（字段级权限、组织级批量权限、元数据校验范围、module 路径复审、前端/设计器边界）；更新 DEF-023 测试环境细节；修复目录重构后的失效文档链接。 | 独立文档审计子代理发现遗漏候选；docs 目录已重构为 04-quality/05-operations/06-security。 |
 | 2026-12-10 | 补登 DEF-035～DEF-038（包签名/SBOM/仓库、Contract 结构删除、包内权限与工作流种子、多文件目录制品）；基线更新为 38 项。 | [ADR-024](../02-architecture/adr/ADR-024-s4-package-manifest-and-installation.md) 与 [S4-001](../09-execution/S4-001-package-manifest-and-installation.md) 非目标落地登记。 |
+| 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）；剩余 35 项。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |
