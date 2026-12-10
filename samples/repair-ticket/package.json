@@ -1,0 +1,118 @@
+{
+  "apiVersion": "metaweave/v1alpha1",
+  "kind": "PackageManifest",
+  "namespace": "repair",
+  "name": "Repair Ticket",
+  "packageKind": "industry",
+  "version": "1.0.0",
+  "description": "设备维修工单样板包：报修、派工、维修记录、状态机、优先级与 SLA 目标、角色授权。只依赖平台公开能力，安装不需要修改内核源码。",
+  "compatibility": {
+    "metadataSchema": "v1",
+    "formulaLanguage": "v1"
+  },
+  "resources": [
+    {
+      "logicalId": "equipment",
+      "name": "equipment",
+      "kind": "entity",
+      "label": "设备",
+      "pluralLabel": "设备",
+      "fields": [
+        { "logicalId": "asset_no", "name": "asset_no", "label": "资产编号", "type": "string", "required": true, "unique": true },
+        { "logicalId": "name", "name": "name", "label": "设备名称", "type": "string", "required": true },
+        { "logicalId": "model", "name": "model", "label": "型号", "type": "string" },
+        { "logicalId": "location", "name": "location", "label": "位置", "type": "string" },
+        { "logicalId": "active", "name": "active", "label": "在用", "type": "boolean", "defaultValue": "true" }
+      ]
+    },
+    {
+      "logicalId": "repair_request",
+      "name": "repair_request",
+      "kind": "entity",
+      "label": "维修工单",
+      "pluralLabel": "维修工单",
+      "fields": [
+        { "logicalId": "title", "name": "title", "label": "故障标题", "type": "string", "required": true },
+        { "logicalId": "equipment", "name": "equipment", "label": "故障设备", "type": "reference", "required": true, "reference": "equipment" },
+        { "logicalId": "fault_desc", "name": "fault_desc", "label": "故障描述", "type": "text", "required": true },
+        { "logicalId": "priority", "name": "priority", "label": "优先级", "type": "string", "required": true, "defaultValue": "normal" },
+        { "logicalId": "sla_minutes", "name": "sla_minutes", "label": "SLA 目标（分钟）", "type": "integer", "required": true, "defaultValue": "240" },
+        { "logicalId": "assignee_name", "name": "assignee_name", "label": "派工技师", "type": "string" },
+        { "logicalId": "repair_summary", "name": "repair_summary", "label": "维修结论", "type": "text" },
+        { "logicalId": "cost", "name": "cost", "label": "维修费用", "type": "decimal" }
+      ]
+    },
+    {
+      "logicalId": "repair_log",
+      "name": "repair_log",
+      "kind": "entity",
+      "label": "维修记录",
+      "pluralLabel": "维修记录",
+      "fields": [
+        { "logicalId": "request_id", "name": "request_id", "label": "所属工单", "type": "reference", "required": true, "reference": "repair_request" },
+        { "logicalId": "log_type", "name": "log_type", "label": "记录类型", "type": "string", "required": true, "defaultValue": "repair" },
+        { "logicalId": "detail", "name": "detail", "label": "处理说明", "type": "text", "required": true },
+        { "logicalId": "spare_part", "name": "spare_part", "label": "更换备件", "type": "string" },
+        { "logicalId": "hours", "name": "hours", "label": "工时（小时）", "type": "decimal" }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "name": "equipment_ref",
+      "source": "repair_request",
+      "target": "equipment",
+      "kind": "reference"
+    },
+    {
+      "name": "logs",
+      "source": "repair_request",
+      "target": "repair_log",
+      "kind": "master_detail",
+      "ownerField": "request_id"
+    }
+  ],
+  "seeds": {
+    "roles": [
+      { "key": "reporter", "name": "repair_reporter", "description": "报修人：创建工单、提交报修、取消工单" },
+      { "key": "dispatcher", "name": "repair_dispatcher", "description": "调度员：派工、驳回" },
+      { "key": "technician", "name": "repair_technician", "description": "维修技师：接单、开始维修、登记维修记录、完成工单" }
+    ],
+    "grants": [
+      { "role": "reporter", "resource": "repair_request", "action": "document.create", "effect": "allow" },
+      { "role": "reporter", "resource": "repair_request", "action": "document.update", "effect": "allow" },
+      { "role": "reporter", "resource": "repair_request", "action": "document.submit", "effect": "allow" },
+      { "role": "reporter", "resource": "repair_request", "action": "document.cancel", "effect": "allow" },
+      { "role": "reporter", "resource": "repair_request", "action": "repair.ticket.report", "effect": "allow" },
+      { "role": "dispatcher", "resource": "repair_request", "action": "document.update", "effect": "allow" },
+      { "role": "dispatcher", "resource": "repair_request", "action": "repair.ticket.assign", "effect": "allow" },
+      { "role": "technician", "resource": "repair_request", "action": "document.update", "effect": "allow" },
+      { "role": "technician", "resource": "repair_request", "action": "repair.ticket.repair", "effect": "allow" },
+      { "role": "technician", "resource": "repair_log", "action": "document.create", "effect": "allow" }
+    ],
+    "workflows": [
+      {
+        "logicalId": "repair_ticket_flow",
+        "name": "设备维修工单流转",
+        "resource": "repair_request",
+        "initialState": "reported",
+        "states": [
+          { "code": "reported", "name": "已报修" },
+          { "code": "assigned", "name": "已派工" },
+          { "code": "repairing", "name": "维修中" },
+          { "code": "completed", "name": "已完成", "final": true },
+          { "code": "rejected", "name": "已驳回", "final": true },
+          { "code": "cancelled", "name": "已取消", "final": true }
+        ],
+        "transitions": [
+          { "action": "assign", "from": "reported", "to": "assigned", "permission": "repair.ticket.assign" },
+          { "action": "reject", "from": "reported", "to": "rejected", "permission": "repair.ticket.assign" },
+          { "action": "cancel", "from": "reported", "to": "cancelled", "permission": "repair.ticket.report" },
+          { "action": "start", "from": "assigned", "to": "repairing", "permission": "repair.ticket.repair" },
+          { "action": "cancel", "from": "assigned", "to": "cancelled", "permission": "repair.ticket.report" },
+          { "action": "complete", "from": "repairing", "to": "completed", "permission": "repair.ticket.repair" }
+        ]
+      }
+    ]
+  }
+}
