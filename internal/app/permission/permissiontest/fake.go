@@ -28,6 +28,7 @@ func NewRepository() *Repository {
 	}
 }
 
+// CreatePrincipal stores p.
 func (r *Repository) CreatePrincipal(ctx context.Context, p *domain.Principal) error {
 	if _, exists := r.Principals[p.ID]; exists {
 		return fmt.Errorf("principal %q already exists", p.ID)
@@ -36,6 +37,7 @@ func (r *Repository) CreatePrincipal(ctx context.Context, p *domain.Principal) e
 	return nil
 }
 
+// GetPrincipal returns the principal with the ID.
 func (r *Repository) GetPrincipal(ctx context.Context, id string) (*domain.Principal, error) {
 	if p, ok := r.Principals[id]; ok {
 		return p, nil
@@ -43,6 +45,7 @@ func (r *Repository) GetPrincipal(ctx context.Context, id string) (*domain.Princ
 	return nil, nil
 }
 
+// CreateRole stores r.
 func (r *Repository) CreateRole(ctx context.Context, role *domain.Role) error {
 	if _, exists := r.Roles[role.ID]; exists {
 		return fmt.Errorf("role %q already exists", role.ID)
@@ -51,6 +54,7 @@ func (r *Repository) CreateRole(ctx context.Context, role *domain.Role) error {
 	return nil
 }
 
+// GetRole returns the role with the ID.
 func (r *Repository) GetRole(ctx context.Context, id string) (*domain.Role, error) {
 	if role, ok := r.Roles[id]; ok {
 		return role, nil
@@ -58,11 +62,13 @@ func (r *Repository) GetRole(ctx context.Context, id string) (*domain.Role, erro
 	return nil, nil
 }
 
+// AssignRole stores the assignment.
 func (r *Repository) AssignRole(ctx context.Context, a *domain.RoleAssignment) error {
 	r.Assignments[a.ID] = a
 	return nil
 }
 
+// ListRoleIDsByPrincipal returns the role IDs of the principal.
 func (r *Repository) ListRoleIDsByPrincipal(ctx context.Context, principalID string) ([]string, error) {
 	var ids []string
 	for _, a := range r.Assignments {
@@ -73,12 +79,14 @@ func (r *Repository) ListRoleIDsByPrincipal(ctx context.Context, principalID str
 	return ids, nil
 }
 
+// CreateGrant stores or replaces the grant.
 func (r *Repository) CreateGrant(ctx context.Context, g *domain.Grant) error {
 	key := g.RoleID + ":" + g.ResourceID + ":" + g.Action
 	r.Grants[key] = g
 	return nil
 }
 
+// ListGrantsByRolesAndResource returns grants for the roles and resource.
 func (r *Repository) ListGrantsByRolesAndResource(ctx context.Context, roleIDs []string, resourceID string) ([]domain.Grant, error) {
 	var grants []domain.Grant
 	for _, roleID := range roleIDs {
@@ -92,11 +100,13 @@ func (r *Repository) ListGrantsByRolesAndResource(ctx context.Context, roleIDs [
 	return grants, nil
 }
 
+// CreateDataScopePolicy stores the policy.
 func (r *Repository) CreateDataScopePolicy(ctx context.Context, p *domain.DataScopePolicy) error {
 	r.DataScopePolicies[p.ID] = p
 	return nil
 }
 
+// GetDataScopePolicy returns the policy with the ID.
 func (r *Repository) GetDataScopePolicy(ctx context.Context, id string) (*domain.DataScopePolicy, error) {
 	if p, ok := r.DataScopePolicies[id]; ok {
 		return p, nil

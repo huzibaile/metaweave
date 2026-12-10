@@ -3,6 +3,7 @@ package document
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	domain "metaweave/internal/domain/document"
 	"metaweave/internal/domain/metadata"
+	"metaweave/internal/platform/dbtx"
 	"metaweave/internal/platform/id"
 )
 
@@ -45,7 +47,24 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 		return fmt.Errorf("extract fields: %w", err)
 	}
 
-	tableName := fmt.Sprintf("mw_doc_%s_%s", sanitize(pkg.Namespace), sanitize(res.LogicalID))
+	// Identifiers are validated when metadata is registered, but a snapshot may
+	// predate that rule, so validate again before splicing names into DDL.
+	if err := metadata.ValidateIdentifier("namespace", pkg.Namespace); err != nil {
+		return fmt.Errorf("invalid namespace for table %s: %w", res.LogicalID, err)
+	}
+	if err := metadata.ValidateIdentifier("resource logicalId", res.LogicalID); err != nil {
+		return err
+	}
+	for _, f := range fields {
+		if err := metadata.ValidateIdentifier("field logicalId", f.LogicalID); err != nil {
+			return err
+		}
+	}
+
+	tableName := fmt.Sprintf("mw_doc_%s_%s", pkg.Namespace, res.LogicalID)
+	if len(tableName) > 63 {
+		return fmt.Errorf("physical table name %q exceeds 63 characters", tableName)
+	}
 	if err := a.createPhysicalTable(ctx, tableName, fields); err != nil {
 		return fmt.Errorf("create physical table: %w", err)
 	}
@@ -65,29 +84,19 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 	}
 
 	for _, f := range fields {
-		colName, colType, err := columnForField(f)
-		if err != nil {
-			return fmt.Errorf("column for field %s: %w", f.LogicalID, err)
+		if !f.FieldType.Valid() {
+			return fmt.Errorf("field %s: unsupported field type %q", f.LogicalID, f.FieldType)
 		}
-		if colName == "" {
-			// Formula fields have no dedicated physical column.
-			table.Columns = append(table.Columns, domain.ColumnMapping{
-				FieldLogicalID: f.LogicalID,
-				ColumnName:     "",
-				FieldType:      string(f.FieldType),
-				Formula:        f.Formula,
-				Required:       f.Required,
-			})
-			continue
-		}
-		colID := id.New()
+		// Every field gets a mapping row, including formula fields. Formula
+		// values live in the data JSONB and have no dedicated physical column,
+		// but the mapping is what tells the document service to recompute them.
 		if err := a.schema.CreateColumn(ctx, &domain.TableColumn{
-			ID:              colID,
+			ID:              id.New(),
 			ResourceTableID: tableID,
 			FieldID:         f.ID,
 			FieldLogicalID:  f.LogicalID,
-			ColumnName:      colName,
-			ColumnType:      colType,
+			ColumnName:      f.LogicalID,
+			ColumnType:      string(f.FieldType),
 			Formula:         f.Formula,
 			Required:        f.Required,
 			CreatedAt:       time.Now().UTC(),
@@ -96,7 +105,7 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 		}
 		table.Columns = append(table.Columns, domain.ColumnMapping{
 			FieldLogicalID: f.LogicalID,
-			ColumnName:     colName,
+			ColumnName:     f.LogicalID,
 			FieldType:      string(f.FieldType),
 			Formula:        f.Formula,
 			Required:       f.Required,
@@ -113,13 +122,16 @@ func (a *SchemaApplier) createPhysicalTable(ctx context.Context, tableName strin
 	sb.WriteString("resource_id UUID NOT NULL REFERENCES mw_resource(id) ON DELETE RESTRICT,")
 	sb.WriteString("data JSONB NOT NULL DEFAULT '{}'::jsonb,")
 	sb.WriteString("version BIGINT NOT NULL DEFAULT 1,")
+	sb.WriteString("docstatus SMALLINT NOT NULL DEFAULT 0 CHECK (docstatus IN (0,1,2)),")
+	sb.WriteString("archived_at TIMESTAMPTZ,")
+	sb.WriteString("deleted_at TIMESTAMPTZ,")
 	sb.WriteString("created_at TIMESTAMPTZ NOT NULL DEFAULT now(),")
 	sb.WriteString("updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),")
 	sb.WriteString("created_by TEXT NOT NULL DEFAULT '',")
 	sb.WriteString("updated_by TEXT NOT NULL DEFAULT ''")
 	sb.WriteString(")")
 
-	_, err := a.pool.Exec(ctx, sb.String())
+	_, err := dbtx.From(ctx, a.pool).Exec(ctx, sb.String())
 	return err
 }
 
@@ -177,12 +189,46 @@ func mapSlice(v any) []map[string]any {
 }
 
 func fieldFromMap(m map[string]any) (metadata.Field, error) {
-	f := metadata.Field{ID: stringValue(m["id"]), LogicalID: stringValue(m["logicalId"]), Name: stringValue(m["name"])}
-	f.FieldType = metadata.FieldType(stringValue(m["fieldType"]))
-	if req, ok := m["required"].(bool); ok {
-		f.Required = req
+	f := metadata.Field{
+		ID:                  stringValue(m["id"]),
+		ResourceID:          stringValue(m["resourceId"]),
+		LogicalID:           stringValue(m["logicalId"]),
+		Name:                stringValue(m["name"]),
+		Label:               stringValue(m["label"]),
+		FieldType:           metadata.FieldType(stringValue(m["fieldType"])),
+		Formula:             stringValue(m["formula"]),
+		ReferenceResourceID: stringValue(m["referenceResourceId"]),
+		DefaultValue:        stringValue(m["defaultValue"]),
+	}
+	if v, ok := m["required"].(bool); ok {
+		f.Required = v
+	}
+	if v, ok := m["unique"].(bool); ok {
+		f.Unique = v
+	}
+	if v, ok := m["indexed"].(bool); ok {
+		f.Indexed = v
+	}
+	if v, ok := numberValue(m["sortOrder"]); ok {
+		f.SortOrder = v
 	}
 	return f, nil
+}
+
+func numberValue(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	case json.Number:
+		i, err := n.Int64()
+		return int(i), err == nil
+	default:
+		return 0, false
+	}
 }
 
 func stringValue(v any) string {
@@ -193,27 +239,4 @@ func stringValue(v any) string {
 		return s
 	}
 	return fmt.Sprint(v)
-}
-
-func columnForField(f metadata.Field) (name, pgType string, err error) {
-	switch f.FieldType {
-	case metadata.FieldTypeString, metadata.FieldTypeText, metadata.FieldTypeReference:
-		return f.LogicalID, "TEXT", nil
-	case metadata.FieldTypeInteger:
-		return f.LogicalID, "BIGINT", nil
-	case metadata.FieldTypeDecimal:
-		return f.LogicalID, "NUMERIC", nil
-	case metadata.FieldTypeBoolean:
-		return f.LogicalID, "BOOLEAN", nil
-	case metadata.FieldTypeDate, metadata.FieldTypeDateTime:
-		return f.LogicalID, "TIMESTAMPTZ", nil
-	case metadata.FieldTypeFormula:
-		// Formula values are stored in data JSONB, no dedicated column.
-		return "", "", nil
-	}
-	return "", "", fmt.Errorf("unsupported field type %s", f.FieldType)
-}
-
-func sanitize(name string) string {
-	return strings.ToLower(strings.ReplaceAll(name, "-", "_"))
 }

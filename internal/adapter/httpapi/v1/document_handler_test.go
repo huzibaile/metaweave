@@ -1,0 +1,180 @@
+package v1
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	appsdoc "metaweave/internal/app/document"
+	appsvc "metaweave/internal/app/metadata"
+	domaindoc "metaweave/internal/domain/document"
+)
+
+type mockDocumentSchemaRepository struct{}
+
+func (mockDocumentSchemaRepository) GetTable(ctx context.Context, resourceID, revisionID string) (*domaindoc.ResourceTable, error) {
+	return &domaindoc.ResourceTable{ResourceID: "res-1", TableName: "mw_doc_test_article"}, nil
+}
+
+func (mockDocumentSchemaRepository) CreateTable(ctx context.Context, table *domaindoc.ResourceTable) error {
+	return nil
+}
+
+func (mockDocumentSchemaRepository) CreateColumn(ctx context.Context, column *domaindoc.TableColumn) error {
+	return nil
+}
+
+func (mockDocumentSchemaRepository) ListColumns(ctx context.Context, resourceTableID string) ([]domaindoc.TableColumn, error) {
+	return nil, nil
+}
+
+type mockDocumentService struct {
+	rec     *domaindoc.Record
+	results []domaindoc.BatchResult
+	err     error
+	action  string
+	actors  []string
+	items   []domaindoc.BatchItem
+}
+
+func (m *mockDocumentService) Create(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.CreateInput) (*domaindoc.Record, error) {
+	return m.rec, m.err
+}
+func (m *mockDocumentService) Get(ctx context.Context, table *domaindoc.ResourceTable, id string) (*domaindoc.Record, error) {
+	return m.rec, m.err
+}
+func (m *mockDocumentService) Update(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.UpdateInput) (*domaindoc.Record, error) {
+	return m.rec, m.err
+}
+func (m *mockDocumentService) Delete(ctx context.Context, table *domaindoc.ResourceTable, id, actor string) error {
+	m.actors = append(m.actors, actor)
+	return m.err
+}
+func (m *mockDocumentService) Submit(ctx context.Context, table *domaindoc.ResourceTable, id string, version int64, actor string) (*domaindoc.Record, error) {
+	m.action = "submit"
+	m.actors = append(m.actors, actor)
+	return m.rec, m.err
+}
+func (m *mockDocumentService) Cancel(ctx context.Context, table *domaindoc.ResourceTable, id string, version int64, actor string) (*domaindoc.Record, error) {
+	m.action = "cancel"
+	return m.rec, m.err
+}
+func (m *mockDocumentService) Archive(ctx context.Context, table *domaindoc.ResourceTable, id string, version int64, actor string) (*domaindoc.Record, error) {
+	return m.rec, m.err
+}
+func (m *mockDocumentService) Unarchive(ctx context.Context, table *domaindoc.ResourceTable, id string, version int64, actor string) (*domaindoc.Record, error) {
+	return m.rec, m.err
+}
+func (m *mockDocumentService) Batch(ctx context.Context, table *domaindoc.ResourceTable, action string, items []domaindoc.BatchItem, actor string) ([]domaindoc.BatchResult, error) {
+	m.action = action
+	m.items = items
+	return m.results, m.err
+}
+
+func newDocumentTestHandler(svc *mockDocumentService) http.Handler {
+	schema := &appsvc.UISchema{ResourceID: "res-1"}
+	meta := &mockMetadataService{schema: schema}
+	return NewHandler(Services{
+		Metadata:   meta,
+		Permission: &mockPermissionService{},
+		Documents:  DocumentServices{Schema: mockDocumentSchemaRepository{}, Service: svc},
+		Actions:    &mockActionService{},
+		Workflows:  &mockWorkflowService{},
+	})
+}
+
+func TestSubmitDocumentEndpoint(t *testing.T) {
+	svc := &mockDocumentService{rec: &domaindoc.Record{ID: "doc-1", DocStatus: domaindoc.DocStatusSubmitted}}
+	handler := newDocumentTestHandler(svc)
+
+	req := httptest.NewRequest(http.MethodPost, "/data/ns/article/doc-1/submit", strings.NewReader(`{"version":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Actor-ID", "alice")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if svc.action != "submit" || len(svc.actors) == 0 || svc.actors[0] != "alice" {
+		t.Fatalf("unexpected service call: action=%s actors=%v", svc.action, svc.actors)
+	}
+	var body domaindoc.Record
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.ID != "doc-1" {
+		t.Fatalf("unexpected record: %+v", body)
+	}
+}
+
+func TestSubmitDocumentConflictMapping(t *testing.T) {
+	cases := []struct {
+		err  error
+		code string
+	}{
+		{appsdoc.ErrInvalidState, "invalid_state"},
+		{appsdoc.ErrArchived, "archived"},
+		{appsdoc.ErrVersionConflict, "version_conflict"},
+	}
+	for _, tc := range cases {
+		svc := &mockDocumentService{err: tc.err}
+		handler := newDocumentTestHandler(svc)
+		req := httptest.NewRequest(http.MethodPost, "/data/ns/article/doc-1/submit", strings.NewReader(`{"version":1}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("%v: expected 409, got %d", tc.err, rec.Code)
+		}
+		var body errorResponse
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		if body.Code != tc.code {
+			t.Fatalf("%v: expected code %s, got %s", tc.err, tc.code, body.Code)
+		}
+	}
+}
+
+func TestBatchDocumentEndpoint(t *testing.T) {
+	svc := &mockDocumentService{results: []domaindoc.BatchResult{
+		{ID: "a", OK: true},
+		{ID: "b", Error: "version conflict"},
+	}}
+	handler := newDocumentTestHandler(svc)
+
+	req := httptest.NewRequest(http.MethodPost, "/data/ns/article/batch", strings.NewReader(`{"action":"submit","items":[{"id":"a","version":1},{"id":"b","version":1}]}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if svc.action != "submit" || len(svc.items) != 2 {
+		t.Fatalf("unexpected batch call: action=%s items=%v", svc.action, svc.items)
+	}
+	var body batchDocumentResponse
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if len(body.Results) != 2 || !body.Results[0].OK || body.Results[1].OK {
+		t.Fatalf("unexpected batch response: %+v", body)
+	}
+}
+
+func TestBatchDocumentTooLarge(t *testing.T) {
+	svc := &mockDocumentService{err: appsdoc.ErrBatchTooLarge}
+	handler := newDocumentTestHandler(svc)
+	req := httptest.NewRequest(http.MethodPost, "/data/ns/article/batch", strings.NewReader(`{"action":"submit","items":[]}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rec.Code)
+	}
+}

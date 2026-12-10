@@ -74,6 +74,7 @@ MetaWeave 当前只有规划和规范文档，尚无 Git 基线和 Go 工程。�
 - `METAWEAVE_DB_CONNECT_TIMEOUT`：可选，默认 `5s`。
 - `METAWEAVE_SHUTDOWN_TIMEOUT`：可选，默认 `10s`。
 - `METAWEAVE_MIGRATION_TIMEOUT`：可选，默认 `5m`。
+- `METAWEAVE_ACTION_TIMEOUT`：可选，默认 `10s`，同步 Action 单次执行的截止时间，允许 `1s`–`1m`。
 - `METAWEAVE_TEST_DATABASE_URL`：仅集成测试使用，数据库名必须以 `_test` 结尾。
 
 ### 命令输出

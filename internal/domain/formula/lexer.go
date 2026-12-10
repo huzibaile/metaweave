@@ -9,6 +9,7 @@ import (
 // TokenType is the kind of lexical token.
 type TokenType int
 
+// Token types produced by the lexer.
 const (
 	TokenEOF TokenType = iota
 	TokenNumber

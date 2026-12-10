@@ -28,6 +28,7 @@
 ### 治理与产品
 
 - [文档、需求与决策治理](docs/00-governance/documentation-and-decision-guide.md)
+- [暂缓工作登记册](docs/00-governance/deferred-work-register.md)：统一管理技术债、已知限制及其状态；新增、完成和变更均须同步登记
 - [产品愿景与范围](docs/01-product/product-vision-and-scope.md)
 - [需求规格说明书](docs/01-product/requirements-specification.md)
 - [术语表](docs/01-product/glossary.md)
@@ -70,11 +71,17 @@
 - [S1-001 元数据与权限内核](docs/09-execution/S1-001-metadata-and-permission-kernel.md)
 - [S2-001 业务数据 CRUD 与公式引擎](docs/09-execution/S2-001-crud-and-formula-engine.md)
 - [S3-001 受控业务动作与事务性 Outbox](docs/09-execution/S3-001-controlled-actions-and-outbox.md)
+- [S3-002 工作流与状态机](docs/09-execution/S3-002-workflow-and-state-machine.md)
+- [S3-003 文档生命周期与批量](docs/09-execution/S3-003-document-lifecycle-and-batch.md)
+- [S4-001 包清单与安装机制](docs/09-execution/S4-001-package-manifest-and-installation.md)
 - [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
 - [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
 - [ADR-019 S1 元数据与权限内核](docs/02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)
 - [ADR-020 S2 CRUD 与公式引擎](docs/02-architecture/adr/ADR-020-s2-crud-and-formula-engine.md)
 - [ADR-021 S3 受控动作与 Outbox](docs/02-architecture/adr/ADR-021-s3-controlled-actions-and-outbox.md)
+- [ADR-022 S3 工作流与状态机](docs/02-architecture/adr/ADR-022-s3-workflow-and-state-machine.md)
+- [ADR-023 S3 文档生命周期与批量](docs/02-architecture/adr/ADR-023-s3-document-lifecycle-and-batch.md)
+- [ADR-024 S4 包清单与安装机制](docs/02-architecture/adr/ADR-024-s4-package-manifest-and-installation.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 
