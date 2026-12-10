@@ -135,6 +135,17 @@ go test -tags=integration -v ./internal/adapter/postgres/
 - 服务器工作区视为只读镜像：不要在服务器上直接改代码，所有变更走本机 → GitHub → 服务器拉取。
 - 密钥仍放在 `~/metaweave/secrets`（`0600`），**不进仓库**；`update-from-git.sh` 通过 `SECRET_DIR` 读取。
 - 首次部署或换机时才需要 `provision-postgres.sh`；日常发布走 `update-from-git.sh` 即可。
+- 服务器无法访问 Docker Hub 时的准备（只需一次）：
+  ```bash
+  # 1) 安装 Go 工具链（国内从 goproxy.cn 取 toolchain 包）
+  curl -fL -o /tmp/go-tc.zip \
+    https://goproxy.cn/golang.org/toolchain/@v/v0.0.1-go1.27.4.linux-amd64.zip
+  unzip -q /tmp/go-tc.zip -d /tmp/gotc
+  mv /tmp/gotc/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64 ~/.local/go1.27
+  # 2) 之后用原生构建模式发布（跳过 golang 基础镜像）
+  METAWEAVE_BUILD_MODE=native METAWEAVE_GO_BIN=$HOME/.local/go1.27/bin/go \
+    BIND_ADDR=127.0.0.1 bash deploy/test-env/update-from-git.sh
+  ```
 
 ### 7.2 公网访问
 
