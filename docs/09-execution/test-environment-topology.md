@@ -161,6 +161,15 @@ curl -fL -o /tmp/alpine-rootfs.tgz \
 docker import /tmp/alpine-rootfs.tgz alpine:local
 docker build -t metaweave-nginx:local deploy/test-env/nginx
 METAWEAVE_NGINX_IMAGE=metaweave-nginx:local bash deploy/test-env/deploy-proxy.sh
+
+服务器 `ufw` 处于启用状态，云安全组也只放行了特定端口；启用代理前需要放行 80/443：
+
+```bash
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+```
+
+同时在阿里云安全组放行入方向 TCP 80/443。只放行这两个端口即可，8080 保持仅回环。
 ```
 
 - 80 端口 301 跳转到 443；443 启用 TLS 1.2/1.3、Basic Auth，并反代到 `127.0.0.1:8080`。
