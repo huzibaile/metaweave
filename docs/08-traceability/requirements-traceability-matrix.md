@@ -75,7 +75,7 @@
 | 样板 | 覆盖需求 | 核心场景 | 必须补充的证据 |
 |---|---|---|---|
 | 采购申请 | META、DOC、FRM、IAM、WF、AUD、DB、PKG | 主子表、计算、校验、组织权限、审批、并发、报表 | [S4-004 样板实施](../09-execution/S4-004-purchase-request-sample.md) 与 `TestPurchaseRequestSamplePackage` 提供清单安装、公式、并发、审批和审计证据；组织权限/列表/报表仍待补（DEF-010、DEF-019） |
-| 设备维修工单 | DOC、WF、INT、IAM、AUD、AI、PKG | 派工、状态机、SLA、附件、任务、分类/摘要和 AI 降级 | SLA 定义、文件安全、AI 评测、故障演练和用户验收 |
+| 设备维修工单 | DOC、WF、INT、IAM、AUD、AI、PKG | 派工、状态机、SLA、附件、任务、分类/摘要和 AI 降级 | [S4-005 样板实施](../09-execution/S4-005-repair-ticket-sample.md) 与 `TestRepairTicketSamplePackage` 提供设备引用、派工状态机、维修记录、默认 SLA 目标、权限和审计证据；SLA 倒计时/附件/通知任务/AI 仍待补（DEF-040、INT-001、DEF-022） |
 | 第二行业样板 | GEN-003/004、PKG、EXT | 不改内核建模、安装、升级和必要 Go 扩展 | 行业选择、独立需求和通用性评审 |
 
 ## 6. 每次变更的更新规则
