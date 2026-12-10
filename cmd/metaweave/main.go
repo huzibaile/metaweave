@@ -154,6 +154,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		return nil
 	case <-ctx.Done():
+		slog.Info("shutdown signal received", "timeout", cfg.ShutdownTimeout.String())
 		shutdownContext, shutdownCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer shutdownCancel()
 		if err := server.Shutdown(shutdownContext); err != nil {
@@ -163,7 +164,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if err := <-serveErrors; err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("serve HTTP during shutdown: %w", err)
 		}
-		slog.Info("server stopped")
+		slog.Info("shutdown complete", "timeout", cfg.ShutdownTimeout.String())
 		return nil
 	}
 }
