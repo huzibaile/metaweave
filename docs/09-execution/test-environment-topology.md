@@ -274,6 +274,12 @@ bash ~/metaweave/app/deploy/test-env/verify-dependency-failure.sh
 
 按 S5-005 验证数据库停机、连接中断与恢复；演练期间 API 短暂不可用。
 
+### 7.8 升级与回退
+
+回退/升级演练见 [S5-006](S5-006-upgrade-rollback-drill.md)。回退时手工 pin 提交并复用
+`update-from-git.sh` 的构建、迁移与启动步骤；升级回主线直接运行
+`update-from-git.sh`。S5-006 结论：旧版本可在当前 Schema 上运行，回退不需要向下迁移。
+
 ## 10. 待补充
 
 - 二进制校验和与部署时间（发布流水线建立后自动记录）。
