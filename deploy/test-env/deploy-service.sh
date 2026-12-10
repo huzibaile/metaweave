@@ -24,8 +24,12 @@ if [[ ! -s "$SECRET_DIR/app.env" ]]; then
   exit 1
 fi
 
-docker build --tag "$IMAGE" --file Dockerfile . >/dev/null
-echo "built image $IMAGE"
+# update-from-git.sh 已按原生/容器模式构建好镜像，重复构建会再次拉取
+# Docker Hub 基础镜像；调用方设置 SKIP_BUILD=1 可跳过。
+if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
+  docker build --tag "$IMAGE" --file Dockerfile . >/dev/null
+  echo "built image $IMAGE"
+fi
 
 if [[ -n "$(docker ps --all --quiet --filter "name=^${CONTAINER}$")" ]]; then
   docker rm --force "$CONTAINER" >/dev/null
