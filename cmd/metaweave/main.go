@@ -31,6 +31,7 @@ import (
 	permsvc "metaweave/internal/app/permission"
 	workflowsvc "metaweave/internal/app/workflow"
 	"metaweave/internal/platform/config"
+	"metaweave/internal/platform/metrics"
 )
 
 func main() {
@@ -119,8 +120,17 @@ func serve(ctx context.Context, cfg config.Config) error {
 	}
 
 	server := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewHandler(database, services),
+		Addr: cfg.HTTPAddr,
+		Handler: httpapi.NewHandler(database, services, httpapi.WithCollectors(func(reg *metrics.Registry) {
+			reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
+				map[string]string{"state": "acquired"}, func() float64 { return float64(database.Stat().AcquiredConns()) })
+			reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
+				map[string]string{"state": "idle"}, func() float64 { return float64(database.Stat().IdleConns()) })
+			reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
+				map[string]string{"state": "total"}, func() float64 { return float64(database.Stat().TotalConns()) })
+			reg.GaugeFunc("metaweave_db_pool_max_conns", "数据库连接池上限",
+				nil, func() float64 { return float64(database.Stat().MaxConns()) })
+		})),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
