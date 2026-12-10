@@ -3,11 +3,15 @@ package httpapi
 
 import (
 	"context"
+	_ "embed"
 	"net/http"
 	"time"
 
 	"metaweave/internal/adapter/httpapi/v1"
 )
+
+//go:embed console.html
+var consoleHTML []byte
 
 const defaultReadinessTimeout = 2 * time.Second
 
@@ -42,6 +46,16 @@ func newHandler(database Pinger, services Services, readinessTimeout time.Durati
 			return
 		}
 		writeJSON(w, http.StatusOK, statusResponse{Status: "ready"})
+	})
+
+	mux.HandleFunc("GET /console", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+		_, _ = w.Write(consoleHTML)
+	})
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/console", http.StatusFound)
 	})
 
 	api := v1.NewHandler(services)

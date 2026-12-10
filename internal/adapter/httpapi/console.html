@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MetaWeave 验收控制台</title>
+<style>
+  :root { color-scheme: light dark; --line:#d8dde6; --muted:#5b6472; --brand:#2563eb; --bg:#f6f8fb; --card:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --line:#2c3440; --muted:#9aa4b2; --bg:#11151b; --card:#171d26; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:inherit; }
+  main { max-width:1080px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  h2 { font-size:16px; margin:0 0 12px; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:18px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; }
+  label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+  input, select { padding:7px 9px; border:1px solid var(--line); border-radius:7px; font:inherit; background:transparent; color:inherit; min-width:120px; }
+  button { padding:8px 14px; border:1px solid var(--brand); background:var(--brand); color:#fff; border-radius:7px; font:inherit; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--brand); }
+  button:disabled { opacity:.5; cursor:default; }
+  .pill { display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; border:1px solid var(--line); }
+  .ok { color:#0a7d4f; border-color:#0a7d4f; }
+  .bad { color:#b4232c; border-color:#b4232c; }
+  .muted { color:var(--muted); }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); font-size:13px; }
+  th { color:var(--muted); font-weight:500; }
+  .kv { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px 18px; }
+  .kv div b { display:block; font-size:12px; color:var(--muted); font-weight:400; }
+  pre { background:rgba(120,130,150,.12); padding:12px; border-radius:8px; overflow:auto; font-size:12px; max-height:320px; }
+  .totals { display:flex; gap:22px; margin:14px 0 4px; }
+  .totals b { font-size:20px; font-weight:600; }
+  #log { white-space:pre-wrap; font-size:12px; color:var(--muted); min-height:18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>MetaWeave 验收控制台</h1>
+  <p class="sub">浏览器直接操作运行中的平台：安装效果、主从文档、公式、审批流都走公开 v1 API。
+    <span id="health" class="pill">检测中…</span>
+    <span class="muted">（主体：demo）</span>
+  </p>
+
+  <section class="card">
+    <h2>1. 包与工作流</h2>
+    <div class="row">
+      <label>命名空间 <input id="ns" value="purchase"></label>
+      <button id="btnLoadPkgs">加载包列表</button>
+      <button id="btnLoadSchema" class="ghost">加载 purchase_request 结构</button>
+    </div>
+    <div id="pkgList" class="muted" style="margin-top:12px">尚未加载</div>
+    <div id="schemaBox"></div>
+    <div id="wfBox" class="muted" style="margin-top:10px"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. 采购申请（主表 + 明细 + 公式）</h2>
+    <div class="row">
+      <label>申请标题 <input id="title" value="办公用品采购" size="22"></label>
+      <label>申请部门 <input id="department" value="IT" size="12"></label>
+      <label>申请人 <input id="requester" value="demo" size="10"></label>
+    </div>
+    <div style="margin-top:14px; overflow:auto">
+      <table id="lineTable">
+        <thead><tr><th>物品</th><th>数量</th><th>单价</th><th>税率</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="btnAddLine" class="ghost">+ 明细行</button>
+      <button id="btnCreate">创建申请</button>
+      <span class="muted">主表合计由 <code>sum(lines, ...)</code> 公式生成</span>
+    </div>
+
+    <div id="docPanel" style="display:none; margin-top:16px">
+      <div class="totals">
+        <span>不含税合计 <b id="tAmount">0</b></span>
+        <span>税额合计 <b id="tTax">0</b></span>
+        <span>价税合计 <b id="tTotal">0</b></span>
+        <span class="muted" id="docMeta"></span>
+      </div>
+      <div class="row">
+        <button id="btnSubmit">提交审批（文档动作）</button>
+        <button id="btnStartWf" class="ghost">启动审批流</button>
+        <button id="btnApprove" class="ghost" disabled>批准</button>
+        <button id="btnReject" class="ghost" disabled>驳回</button>
+        <button id="btnHistory" class="ghost" disabled>查看流转历史</button>
+      </div>
+      <div id="wfState" class="muted" style="margin-top:8px"></div>
+      <pre id="docJson"></pre>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. 已有申请</h2>
+    <div class="row">
+      <label>文档 ID <input id="docIdInput" size="40" placeholder="从上方创建后自动填入"></label>
+      <button id="btnOpen">加载</button>
+    </div>
+    <pre id="rawJson"></pre>
+  </section>
+
+  <div id="log"></div>
+</main>
+<script>
+const API = "/api/v1";
+const state = { docId: null, version: 0, resourceId: null, workflowId: null, instanceId: null, instanceState: "", instanceVersion: 0 };
+const $ = (id) => document.getElementById(id);
+const log = (msg) => { $("log").textContent = msg; };
+
+async function call(method, path, body, headers = {}) {
+  const init = { method, headers: { "X-Principal-ID": "demo", ...headers } };
+  if (body !== undefined) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(API + path, init);
+  const text = await res.text();
+  let data;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) {
+    const err = new Error((data && (data.message || data.error)) || `HTTP ${res.status}`);
+    err.status = res.status; err.payload = data;
+    throw err;
+  }
+  return data;
+}
+
+function esc(v) { return String(v ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c])); }
+function fmt(v) { return Number(v ?? 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 }); }
+
+async function checkHealth() {
+  try {
+    const res = await fetch("/readyz");
+    const data = await res.json();
+    const ok = data.status === "ready";
+    $("health").textContent = ok ? "服务就绪" : "未就绪";
+    $("health").className = "pill " + (ok ? "ok" : "bad");
+  } catch { $("health").textContent = "无法连接"; $("health").className = "pill bad"; }
+}
+
+async function loadPackages() {
+  const ns = $("ns").value.trim();
+  try {
+    const data = await call("GET", `/packages/${encodeURIComponent(ns)}/installations`);
+    const rows = data.records || [];
+    $("pkgList").innerHTML = rows.length ? rows.map(r => `
+      <div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0">
+        <span><b>${esc(r.packageId)}</b> <span class="muted">${esc(r.operation)} → ${esc(r.toVersion)}</span></span>
+        <span class="pill ${r.outcome === "success" ? "ok" : "bad"}">${esc(r.outcome)}</span>
+      </div>
+      <div class="muted" style="font-size:12px;padding-bottom:6px">${esc(r.message || "")}</div>`).join("")
+      : `<span class="muted">${esc(ns)} 下还没有安装记录</span>`;
+  } catch (e) { $("pkgList").textContent = "加载失败：" + e.message; }
+}
+
+async function loadSchema() {
+  try {
+    const schema = await call("GET", "/schema/purchase/purchase_request");
+    state.resourceId = schema.resourceId;
+    $("schemaBox").innerHTML = `<div class="kv" style="margin-top:12px">${schema.fields.map(f => `
+      <div><b>${esc(f.label || f.name)}</b>${esc(f.name)} <span class="muted">${esc(f.type)}${f.required ? " · 必填" : ""}</span></div>`).join("")}</div>`;
+    const wf = await call("GET", `/workflows?resourceId=${encodeURIComponent(schema.resourceId)}`);
+    const defs = wf.workflows || [];
+    state.workflowId = defs[0] ? defs[0].id : null;
+    $("wfBox").innerHTML = defs.length
+      ? `工作流：<b>${esc(defs[0].name)}</b>（${esc(defs[0].initialState)} → ${defs[0].states.filter(s => s.final).map(s => esc(s.code)).join(" / ") || "-"}），动作：${defs[0].transitions.map(t => esc(t.action)).join("、")}`
+      : "该资源尚未绑定工作流";
+  } catch (e) { $("schemaBox").textContent = "结构加载失败：" + e.message; }
+}
+
+function addLine(item = "A4 纸张", qty = 10, price = 25.5, tax = 0.13) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td><input data-k="item_name" value="${esc(item)}" size="14"></td>
+    <td><input data-k="qty" type="number" value="${qty}" style="width:80px"></td>
+    <td><input data-k="unit_price" type="number" step="0.01" value="${price}" style="width:100px"></td>
+    <td><input data-k="tax_rate" type="number" step="0.01" value="${tax}" style="width:80px"></td>
+    <td><button class="ghost" style="padding:2px 8px">删除</button></td>`;
+  tr.querySelector("button").onclick = () => tr.remove();
+  $("lineTable").querySelector("tbody").appendChild(tr);
+}
+
+function collectLines() {
+  return [...$("lineTable").querySelectorAll("tbody tr")].map(tr => {
+    const row = {};
+    tr.querySelectorAll("input").forEach(inp => {
+      const k = inp.dataset.k;
+      row[k] = (k === "item_name") ? inp.value : Number(inp.value);
+    });
+    return row;
+  });
+}
+
+function renderDoc(doc, raw = false) {
+  if (!doc || !doc.id) return;
+  state.docId = doc.id;
+  state.version = doc.version;
+  $("docIdInput").value = doc.id;
+  if (doc.data) {
+    $("tAmount").textContent = fmt(doc.data.total_amount);
+    $("tTax").textContent = fmt(doc.data.total_tax);
+    $("tTotal").textContent = fmt(doc.data.grand_total);
+  }
+  $("docMeta").textContent = `id=${doc.id.slice(0, 8)}… v${doc.version} 状态=${doc.docStatus}`;
+  $("docPanel").style.display = "block";
+  $("docJson").textContent = JSON.stringify(doc, null, 2);
+  if (raw) $("rawJson").textContent = JSON.stringify(doc, null, 2);
+}
+
+async function createDoc() {
+  const payload = {
+    title: $("title").value.trim(),
+    department: $("department").value.trim(),
+    requester: $("requester").value.trim(),
+    lines: collectLines(),
+  };
+  try {
+    const doc = await call("POST", "/data/purchase/purchase_request", { data: payload });
+    state.instanceId = null; state.instanceState = "";
+    $("wfState").textContent = "";
+    $("btnApprove").disabled = true; $("btnReject").disabled = true; $("btnHistory").disabled = true;
+    renderDoc(doc, true);
+    log("创建成功：" + doc.id);
+  } catch (e) { log("创建失败：" + e.message + (e.payload ? " " + JSON.stringify(e.payload) : "")); }
+}
+
+async function reloadDoc() {
+  if (!state.docId) return;
+  try {
+    const doc = await call("GET", `/data/purchase/purchase_request/${state.docId}`);
+    renderDoc(doc, true);
+  } catch (e) { log("加载失败：" + e.message); }
+}
+
+async function submitDoc() {
+  try {
+    const doc = await call("POST", `/data/purchase/purchase_request/${state.docId}/submit`, { version: state.version });
+    renderDoc(doc);
+    log("已提交审批。");
+  } catch (e) { log("提交失败：" + e.message + (e.status === 409 ? "（版本冲突，先重新加载）" : "")); }
+}
+
+async function startWorkflow() {
+  if (!state.workflowId) { log("请先加载结构与工作流定义。"); return; }
+  try {
+    const inst = await call("POST", `/workflows/${state.workflowId}/instances`, { documentId: state.docId });
+    state.instanceId = inst.id;
+    state.instanceState = inst.currentState;
+    state.instanceVersion = inst.version;
+    $("wfState").textContent = `审批实例：${inst.id}，当前状态：${inst.currentState}`;
+    $("btnApprove").disabled = inst.currentState !== "submitted";
+    $("btnReject").disabled = inst.currentState !== "submitted";
+    $("btnHistory").disabled = false;
+    log("审批流已启动。");
+  } catch (e) { log("启动审批流失败：" + e.message + (e.payload ? " " + JSON.stringify(e.payload) : "")); }
+}
+
+async function transition(action) {
+  if (!state.instanceId) { log("先启动审批流。"); return; }
+  try {
+    const res = await call("POST", `/workflows/instances/${state.instanceId}/transitions`, { action });
+    state.instanceState = res.instance.currentState;
+    state.instanceVersion = res.instance.version;
+    $("wfState").textContent = `审批实例：${state.instanceId}，当前状态：${res.instance.currentState}`;
+    $("btnApprove").disabled = state.instanceState !== "submitted";
+    $("btnReject").disabled = state.instanceState !== "submitted";
+    log(`已执行 ${action} → ${res.instance.currentState}`);
+  } catch (e) { log(`执行 ${action} 失败：` + e.message + (e.payload ? " " + JSON.stringify(e.payload) : "")); }
+}
+
+async function showHistory() {
+  try {
+    const data = await call("GET", `/workflows/instances/${state.instanceId}/history`);
+    const items = data.items || [];
+    log(items.length ? items.map(h => `${h.fromState} → ${h.toState}（${h.action}, ${h.actor}）`).join("\n") : "暂无流转记录");
+  } catch (e) { log("历史加载失败：" + e.message); }
+}
+
+async function openDoc() {
+  const id = $("docIdInput").value.trim();
+  if (!id) return;
+  try {
+    const doc = await call("GET", `/data/purchase/purchase_request/${id}`);
+    renderDoc(doc, true);
+    log("已加载 " + id);
+  } catch (e) { log("加载失败：" + e.message); }
+}
+
+$("btnLoadPkgs").onclick = loadPackages;
+$("btnLoadSchema").onclick = loadSchema;
+$("btnAddLine").onclick = () => addLine();
+$("btnCreate").onclick = createDoc;
+$("btnSubmit").onclick = submitDoc;
+$("btnStartWf").onclick = startWorkflow;
+$("btnApprove").onclick = () => transition("approve");
+$("btnReject").onclick = () => transition("reject");
+$("btnHistory").onclick = showHistory;
+$("btnOpen").onclick = openDoc;
+$("btnLoadPkgs").onclick = loadPackages;
+
+checkHealth();
+addLine();
+loadSchema();
+loadPackages();
+</script>
+</body>
+</html>

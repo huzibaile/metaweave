@@ -95,16 +95,17 @@ for database in "$DEV_DB" "$TEST_DB"; do
   fi
 done
 
-# Least privilege for the runtime role: no DDL, no ownership.
+# 运行时角色权限：包安装会创建文档物理表（DDL），物理表还会
+# 建到 mw_resource 的外键，所以应用角色需要 schema CREATE 与表 REFERENCES。
+# 这是测试环境的有意取舍，生产应改为专用安装账号执行（见拓扑文档）。
 for database in "$DEV_DB" "$TEST_DB"; do
   psql_super --dbname "$database" >/dev/null <<SQL
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
-REVOKE CREATE ON SCHEMA public FROM metaweave_app;
-GRANT USAGE ON SCHEMA public TO metaweave_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO metaweave_app;
+GRANT USAGE, CREATE ON SCHEMA public TO metaweave_app;
+GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES ON ALL TABLES IN SCHEMA public TO metaweave_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO metaweave_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE metaweave_migrate IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO metaweave_app;
+  GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES ON TABLES TO metaweave_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE metaweave_migrate IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO metaweave_app;
 SQL

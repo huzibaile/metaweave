@@ -82,6 +82,10 @@ docker run --rm --network host \
   --env-file "$SECRET_DIR/migrate.env" \
   "$IMAGE" migrate
 
+# 迁移只建平台表；运行时角色还需要读写、REFERENCES 与建业务表的权限，
+# 否则包安装会因权限不足失败。
+bash deploy/test-env/grant-app-role.sh
+
 BIND_ADDR="$BIND_ADDR" SECRET_DIR="$SECRET_DIR" IMAGE="$IMAGE" SKIP_BUILD=1 \
   bash deploy/test-env/deploy-service.sh
 
