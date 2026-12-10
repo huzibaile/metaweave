@@ -9,6 +9,8 @@ type Repository interface {
 
 	CreateRole(ctx context.Context, r *Role) error
 	GetRole(ctx context.Context, id string) (*Role, error)
+	GetRoleByName(ctx context.Context, name string) (*Role, error)
+	UpdateRole(ctx context.Context, r *Role) error
 
 	AssignRole(ctx context.Context, a *RoleAssignment) error
 	ListRoleIDsByPrincipal(ctx context.Context, principalID string) ([]string, error)

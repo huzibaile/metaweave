@@ -62,6 +62,25 @@ func (r *Repository) GetRole(ctx context.Context, id string) (*domain.Role, erro
 	return nil, nil
 }
 
+// GetRoleByName returns the role with the globally unique name.
+func (r *Repository) GetRoleByName(ctx context.Context, name string) (*domain.Role, error) {
+	for _, role := range r.Roles {
+		if role.Name == name {
+			return role, nil
+		}
+	}
+	return nil, nil
+}
+
+// UpdateRole replaces a stored role.
+func (r *Repository) UpdateRole(ctx context.Context, role *domain.Role) error {
+	if _, exists := r.Roles[role.ID]; !exists {
+		return fmt.Errorf("role %q does not exist", role.ID)
+	}
+	r.Roles[role.ID] = role
+	return nil
+}
+
 // AssignRole stores the assignment.
 func (r *Repository) AssignRole(ctx context.Context, a *domain.RoleAssignment) error {
 	r.Assignments[a.ID] = a

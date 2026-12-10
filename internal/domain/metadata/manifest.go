@@ -27,6 +27,7 @@ type Manifest struct {
 	Dependencies  []ManifestDependency  `json:"dependencies,omitempty"`
 	Resources     []ManifestResource    `json:"resources,omitempty"`
 	Relations     []ManifestRelation    `json:"relations,omitempty"`
+	Seeds         *ManifestSeeds        `json:"seeds,omitempty"`
 	Compatibility ManifestCompatibility `json:"compatibility,omitempty"`
 }
 
@@ -185,7 +186,7 @@ func (m *Manifest) Validate() error {
 			return fmt.Errorf("%s: only master_detail relations may define an ownerField", path)
 		}
 	}
-	return nil
+	return validateManifestSeeds(m.Seeds, resourceIDs)
 }
 
 // validateMasterDetailRelation checks that a master_detail relation names an

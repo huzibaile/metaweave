@@ -34,22 +34,36 @@ type SchemaApplier interface {
 	Apply(ctx context.Context, pkg domain.Package, res domain.Resource, rev domain.Revision) error
 }
 
+// Option configures optional Service collaborators.
+type Option func(*Service)
+
+// WithSeedSink installs runtime seeds (roles, grants, workflow definitions)
+// as part of package install and rollback (ADR-026).
+func WithSeedSink(sink SeedSink) Option {
+	return func(s *Service) { s.seedSink = sink }
+}
+
 // Service orchestrates metadata operations.
 type Service struct {
 	repo          domain.Repository
 	audit         AuditWriter
 	schemaApplier SchemaApplier
+	seedSink      SeedSink
 	now           func() time.Time
 }
 
 // NewService creates a metadata service.
-func NewService(repo domain.Repository, audit AuditWriter, schemaApplier SchemaApplier) *Service {
-	return &Service{
+func NewService(repo domain.Repository, audit AuditWriter, schemaApplier SchemaApplier, opts ...Option) *Service {
+	s := &Service{
 		repo:          repo,
 		audit:         audit,
 		schemaApplier: schemaApplier,
 		now:           time.Now,
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // RegisterPackage creates a new package.
@@ -117,7 +131,7 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 		return nil, err
 	}
 
-	snapshot := buildSnapshot(pkg)
+	snapshot := buildSnapshot(pkg, nil)
 
 	rev := domain.Revision{
 		ID:        id.New(),
@@ -399,7 +413,7 @@ func validateRelationsForPublish(pkg *domain.PublishedPackage) error {
 	return nil
 }
 
-func buildSnapshot(pkg *domain.PublishedPackage) map[string]any {
+func buildSnapshot(pkg *domain.PublishedPackage, seeds *domain.ManifestSeeds) map[string]any {
 	snapshot := map[string]any{
 		"package": packageToMap(pkg.Package),
 	}
@@ -420,6 +434,9 @@ func buildSnapshot(pkg *domain.PublishedPackage) map[string]any {
 		relations = append(relations, relationToMap(r))
 	}
 	snapshot["relations"] = relations
+	if seeds != nil {
+		snapshot["seeds"] = seeds
+	}
 	return snapshot
 }
 

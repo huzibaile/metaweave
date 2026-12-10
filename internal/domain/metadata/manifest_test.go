@@ -145,3 +145,71 @@ func TestManifestValidateRelations(t *testing.T) {
 		t.Fatalf("duplicate relation name accepted: %v", err)
 	}
 }
+
+func TestManifestValidateSeeds(t *testing.T) {
+	seeded := func() *Manifest {
+		m := validManifest()
+		m.Seeds = &ManifestSeeds{
+			Roles: []ManifestRole{{Key: "manager", Name: "CRM Manager"}},
+			Grants: []ManifestGrant{
+				{Role: "manager", Resource: "customer", Action: "document.update"},
+			},
+			Workflows: []ManifestWorkflow{
+				{
+					LogicalID:    "customer_lifecycle",
+					Name:         "Customer lifecycle",
+					Resource:     "customer",
+					InitialState: "new",
+					States: []ManifestWorkflowState{
+						{Code: "new"},
+						{Code: "done", Final: true},
+					},
+					Transitions: []ManifestWorkflowTransition{
+						{Action: "finish", From: "new", To: "done"},
+					},
+				},
+			},
+		}
+		return m
+	}
+	if err := seeded().Validate(); err != nil {
+		t.Fatalf("valid seeds rejected: %v", err)
+	}
+
+	m := seeded()
+	m.Seeds.Grants[0].Role = "missing"
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "not a role declared") {
+		t.Fatalf("expected unknown role error, got %v", err)
+	}
+
+	m = seeded()
+	m.Seeds.Grants[0].Resource = "invoice"
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "not a resource of this package") {
+		t.Fatalf("expected unknown grant resource error, got %v", err)
+	}
+
+	m = seeded()
+	m.Seeds.Grants[0].Effect = "maybe"
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "unsupported effect") {
+		t.Fatalf("expected effect error, got %v", err)
+	}
+
+	m = seeded()
+	m.Seeds.Workflows[0].Resource = "invoice"
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "not a resource of this package") {
+		t.Fatalf("expected unknown workflow resource error, got %v", err)
+	}
+
+	m = seeded()
+	m.Seeds.Workflows[0].Transitions = append(m.Seeds.Workflows[0].Transitions,
+		ManifestWorkflowTransition{Action: "finish", From: "done", To: "new"})
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "final state") {
+		t.Fatalf("expected final state error, got %v", err)
+	}
+
+	m = seeded()
+	m.Seeds.Roles = append(m.Seeds.Roles, ManifestRole{Key: "manager", Name: "Duplicate"})
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "duplicate role key") {
+		t.Fatalf("expected duplicate role error, got %v", err)
+	}
+}
