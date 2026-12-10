@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
-# Deploy the MetaWeave service container on the test server.
+# 在测试服务器上构建并部署 MetaWeave 服务容器。
 #
-# Expects, in the working directory: ./metaweave (linux binary) and ./Dockerfile.
-# Secrets are read from $SECRET_DIR/app.env (0600), created by provision-postgres.sh.
+# 在仓库根目录执行（使用根目录的 Dockerfile 从源码构建）：
+#   bash deploy/test-env/deploy-service.sh
+# 也可在含 ./metaweave 预编译二进制与运行镜像 Dockerfile 的目录执行。
+#
+# 环境变量：
+#   BIND_ADDR   监听地址，默认 127.0.0.1；公网访问时设为 0.0.0.0
+#   PORT        监听端口，默认 8080
+#   IMAGE       镜像名，默认 metaweave:test
+#   SECRET_DIR  密钥目录，默认 $HOME/metaweave/secrets
 set -euo pipefail
 
 CONTAINER="${CONTAINER:-metaweave}"
@@ -10,11 +17,8 @@ IMAGE="${IMAGE:-metaweave:test}"
 STATE_VOLUME="${STATE_VOLUME:-metaweave-state}"
 SECRET_DIR="${SECRET_DIR:-$HOME/metaweave/secrets}"
 PORT="${PORT:-8080}"
+BIND_ADDR="${BIND_ADDR:-127.0.0.1}"
 
-if [[ ! -x ./metaweave ]]; then
-  echo "missing ./metaweave binary in $(pwd)" >&2
-  exit 1
-fi
 if [[ ! -s "$SECRET_DIR/app.env" ]]; then
   echo "missing $SECRET_DIR/app.env; run provision-postgres.sh first" >&2
   exit 1
@@ -30,17 +34,17 @@ fi
 
 docker volume create "$STATE_VOLUME" >/dev/null 2>&1 || true
 
-# Host networking keeps the loopback-only database reachable without exposing ports.
+# 宿主网络让数据库保持仅回环可达；服务监听地址由 BIND_ADDR 控制。
 docker run --detach \
   --name "$CONTAINER" \
   --restart unless-stopped \
   --network host \
   --env-file "$SECRET_DIR/app.env" \
-  --env METAWEAVE_HTTP_ADDR="127.0.0.1:${PORT}" \
+  --env METAWEAVE_HTTP_ADDR="${BIND_ADDR}:${PORT}" \
   --volume "${STATE_VOLUME}:/var/lib/metaweave" \
   "$IMAGE" >/dev/null
 
-echo "waiting for /readyz on 127.0.0.1:${PORT}"
+echo "waiting for /readyz on ${BIND_ADDR}:${PORT}"
 for _ in $(seq 1 30); do
   if curl --silent --fail "http://127.0.0.1:${PORT}/readyz" >/dev/null; then
     echo "service ready"
