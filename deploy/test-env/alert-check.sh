@@ -63,7 +63,7 @@ alert() {
 }
 
 # 1. 就绪探测：/readyz 非 200 视为不可服务。
-ready_code=$(curl -s -o /dev/null -w '%{http_code}' -m 5 "$BASE_URL/readyz" || echo 000)
+ready_code=$(curl -s -o /dev/null -w '%{http_code}' -m 5 "$BASE_URL/readyz" 2>/dev/null || true)
 if [ "$ready_code" != "200" ]; then
   alert readyz "就绪检查失败：HTTP $ready_code"
 fi
