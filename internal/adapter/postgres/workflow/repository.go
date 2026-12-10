@@ -91,6 +91,39 @@ func (r *Repository) GetDefinitionByResourceLogical(ctx context.Context, resourc
 	return r.GetDefinition(ctx, id)
 }
 
+// ListDefinitionsByResource loads every definition bound to one resource,
+// ordered by logical id so callers get stable output.
+func (r *Repository) ListDefinitionsByResource(ctx context.Context, resourceID string) ([]domain.Definition, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx, `
+		SELECT id FROM mw_workflow WHERE resource_id=$1 ORDER BY logical_id`, resourceID)
+	if err != nil {
+		return nil, fmt.Errorf("list workflows by resource: %w", err)
+	}
+	defer rows.Close()
+	ids := make([]string, 0, 4)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan workflow id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate workflows: %w", err)
+	}
+	out := make([]domain.Definition, 0, len(ids))
+	for _, id := range ids {
+		def, err := r.GetDefinition(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if def != nil {
+			out = append(out, *def)
+		}
+	}
+	return out, nil
+}
+
 // UpdateDefinition replaces a definition's name, initial state, states and
 // transitions. Existing instances keep their current state code.
 func (r *Repository) UpdateDefinition(ctx context.Context, d *domain.Definition) error {

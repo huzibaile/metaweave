@@ -52,6 +52,16 @@ func (m *mockWorkflowService) History(ctx context.Context, instanceID string) ([
 	return m.items, m.err
 }
 
+func (m *mockWorkflowService) ListDefinitionsByResource(ctx context.Context, resourceID string) ([]domainwf.Definition, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	if m.def == nil {
+		return nil, nil
+	}
+	return []domainwf.Definition{*m.def}, nil
+}
+
 func newWorkflowTestHandler(svc *mockWorkflowService) http.Handler {
 	return NewHandler(Services{
 		Metadata:   &mockMetadataService{},

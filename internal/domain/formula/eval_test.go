@@ -161,3 +161,17 @@ func TestEvalAggregateRejectsUnknownCollectionAndType(t *testing.T) {
 		t.Fatal("expected aggregate without collection context to fail")
 	}
 }
+
+func TestEvalTreatsDecimalStringsAsNumbers(t *testing.T) {
+	ctx := MapContext{"qty": IntValue(2), "price": StringValue("10.5"), "rate": "0.13"}
+	if v := evalExpr(t, "qty * price", ctx); v.(decimal.Decimal).Cmp(decimal.New(21, 0)) != 0 {
+		t.Fatalf("expected 21, got %v", v)
+	}
+	if v := evalExpr(t, "qty * price * rate", ctx); v.(decimal.Decimal).Cmp(decimal.New(273, 2)) != 0 {
+		t.Fatalf("expected 2.73, got %v", v)
+	}
+	// String operands keep string concatenation semantics.
+	if v := evalExpr(t, `"1" + "2"`, MapContext{}); v != StringValue("12") {
+		t.Fatalf("expected string concat, got %T %v", v, v)
+	}
+}

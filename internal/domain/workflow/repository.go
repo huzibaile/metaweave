@@ -10,6 +10,7 @@ type Repository interface {
 	CreateDefinition(ctx context.Context, d *Definition) error
 	GetDefinition(ctx context.Context, id string) (*Definition, error)
 	GetDefinitionByResourceLogical(ctx context.Context, resourceID, logicalID string) (*Definition, error)
+	ListDefinitionsByResource(ctx context.Context, resourceID string) ([]Definition, error)
 	UpdateDefinition(ctx context.Context, d *Definition) error
 
 	CreateInstance(ctx context.Context, i *Instance) error

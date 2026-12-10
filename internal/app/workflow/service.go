@@ -81,6 +81,14 @@ func (s *Service) RegisterDefinition(ctx context.Context, def domain.Definition,
 	return &def, nil
 }
 
+// ListDefinitionsByResource returns the workflows bound to one resource.
+func (s *Service) ListDefinitionsByResource(ctx context.Context, resourceID string) ([]domain.Definition, error) {
+	if strings.TrimSpace(resourceID) == "" {
+		return nil, fmt.Errorf("%w: resourceId is required", ErrInvalidInput)
+	}
+	return s.repo.ListDefinitionsByResource(ctx, resourceID)
+}
+
 // Start creates an instance for a document. Starting twice returns the existing
 // instance so callers can retry safely.
 func (s *Service) Start(ctx context.Context, workflowID, documentID, actor string) (*domain.Instance, error) {

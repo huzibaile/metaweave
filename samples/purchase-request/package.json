@@ -1,0 +1,92 @@
+{
+  "apiVersion": "metaweave/v1alpha1",
+  "kind": "PackageManifest",
+  "namespace": "purchase",
+  "name": "Purchase Request",
+  "packageKind": "industry",
+  "version": "1.0.0",
+  "description": "采购申请样板包：申请主表、明细、金额/税额公式、提交审批工作流与角色授权。只依赖平台公开能力，安装不需要修改内核源码。",
+  "compatibility": {
+    "metadataSchema": "v1",
+    "formulaLanguage": "v1"
+  },
+  "resources": [
+    {
+      "logicalId": "purchase_request",
+      "name": "purchase_request",
+      "kind": "entity",
+      "label": "采购申请",
+      "pluralLabel": "采购申请",
+      "fields": [
+        { "logicalId": "title", "name": "title", "label": "申请标题", "type": "string", "required": true },
+        { "logicalId": "department", "name": "department", "label": "申请部门", "type": "string", "required": true },
+        { "logicalId": "requester", "name": "requester", "label": "申请人", "type": "string", "required": true },
+        { "logicalId": "total_amount", "name": "total_amount", "label": "不含税合计", "type": "formula", "formula": "sum(lines, \"line_amount\")" },
+        { "logicalId": "total_tax", "name": "total_tax", "label": "税额合计", "type": "formula", "formula": "sum(lines, \"line_tax\")" },
+        { "logicalId": "grand_total", "name": "grand_total", "label": "价税合计", "type": "formula", "formula": "total_amount + total_tax" }
+      ]
+    },
+    {
+      "logicalId": "purchase_request_line",
+      "name": "purchase_request_line",
+      "kind": "entity",
+      "label": "采购明细",
+      "pluralLabel": "采购明细",
+      "fields": [
+        { "logicalId": "item_name", "name": "item_name", "label": "物品名称", "type": "string", "required": true },
+        { "logicalId": "qty", "name": "qty", "label": "数量", "type": "integer", "required": true },
+        { "logicalId": "unit_price", "name": "unit_price", "label": "单价", "type": "decimal", "required": true },
+        { "logicalId": "tax_rate", "name": "tax_rate", "label": "税率", "type": "decimal", "required": true, "defaultValue": "0.13" },
+        { "logicalId": "line_amount", "name": "line_amount", "label": "行金额", "type": "formula", "formula": "qty * unit_price" },
+        { "logicalId": "line_tax", "name": "line_tax", "label": "行税额", "type": "formula", "formula": "line_amount * tax_rate" },
+        { "logicalId": "parent_id", "name": "parent_id", "label": "所属申请", "type": "reference", "required": true, "reference": "purchase_request" }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "name": "lines",
+      "source": "purchase_request",
+      "target": "purchase_request_line",
+      "kind": "master_detail",
+      "ownerField": "parent_id"
+    }
+  ],
+  "seeds": {
+    "roles": [
+      { "key": "requester", "name": "purchase_request_requester", "description": "采购申请人：创建/修改/提交申请" },
+      { "key": "manager", "name": "purchase_request_manager", "description": "采购审批人：审批/驳回申请" }
+    ],
+    "grants": [
+      { "role": "requester", "resource": "purchase_request", "action": "document.create", "effect": "allow" },
+      { "role": "requester", "resource": "purchase_request", "action": "document.update", "effect": "allow" },
+      { "role": "requester", "resource": "purchase_request", "action": "document.submit", "effect": "allow" },
+      { "role": "requester", "resource": "purchase_request", "action": "purchase.request.submit", "effect": "allow" },
+      { "role": "manager", "resource": "purchase_request", "action": "document.update", "effect": "allow" },
+      { "role": "manager", "resource": "purchase_request", "action": "document.cancel", "effect": "allow" },
+      { "role": "manager", "resource": "purchase_request", "action": "purchase.request.approve", "effect": "allow" }
+    ],
+    "workflows": [
+      {
+        "logicalId": "purchase_request_approval",
+        "name": "采购申请审批",
+        "resource": "purchase_request",
+        "initialState": "draft",
+        "states": [
+          { "code": "draft", "label": "草稿" },
+          { "code": "submitted", "label": "已提交" },
+          { "code": "approved", "label": "已批准", "final": true },
+          { "code": "rejected", "label": "已驳回", "final": true },
+          { "code": "cancelled", "label": "已取消", "final": true }
+        ],
+        "transitions": [
+          { "action": "submit", "label": "提交", "from": "draft", "to": "submitted", "permission": "purchase.request.submit" },
+          { "action": "approve", "label": "批准", "from": "submitted", "to": "approved", "permission": "purchase.request.approve" },
+          { "action": "reject", "label": "驳回", "from": "submitted", "to": "rejected", "permission": "purchase.request.approve" },
+          { "action": "cancel", "label": "取消", "from": "draft", "to": "cancelled", "permission": "purchase.request.submit" },
+          { "action": "cancel", "label": "取消", "from": "submitted", "to": "cancelled", "permission": "purchase.request.submit" }
+        ]
+      }
+    ]
+  }
+}
