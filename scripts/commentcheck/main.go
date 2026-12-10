@@ -3,7 +3,7 @@
 // 规则：注释行（`//` 行注释与 `/* */` 块注释的说明文字）默认必须包含中文。
 // 以下情况放行：
 //   - 指令与生成标记：//go:build、//go:embed、//go:generate、//nolint、
-//     //line、// Code generated；
+//     //line、// Code generated 等指令；
 //   - 仅含标识符、路径、URL、数字或标点的片段（如 // GetActionByName）；
 //   - 空注释。
 //
