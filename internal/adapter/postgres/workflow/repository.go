@@ -49,25 +49,66 @@ func (r *Repository) CreateDefinition(ctx context.Context, d *domain.Definition)
 			}
 			return fmt.Errorf("insert workflow: %w", err)
 		}
-		for i, s := range d.States {
-			if _, err := q.Exec(ctx, `
-				INSERT INTO mw_workflow_state (workflow_id, code, name, final, sort_order)
-				VALUES ($1, $2, $3, $4, $5)`,
-				d.ID, s.Code, s.Name, s.Final, i,
-			); err != nil {
-				return fmt.Errorf("insert workflow state %s: %w", s.Code, err)
-			}
+		return insertDefinitionObjects(ctx, q, d)
+	})
+}
+
+// insertDefinitionObjects inserts the states and transitions of a definition.
+func insertDefinitionObjects(ctx context.Context, q dbtx.Querier, d *domain.Definition) error {
+	for i, s := range d.States {
+		if _, err := q.Exec(ctx, `
+			INSERT INTO mw_workflow_state (workflow_id, code, name, final, sort_order)
+			VALUES ($1, $2, $3, $4, $5)`,
+			d.ID, s.Code, s.Name, s.Final, i,
+		); err != nil {
+			return fmt.Errorf("insert workflow state %s: %w", s.Code, err)
 		}
-		for _, t := range d.Transitions {
-			if _, err := q.Exec(ctx, `
-				INSERT INTO mw_workflow_transition (workflow_id, action, from_state, to_state, permission)
-				VALUES ($1, $2, $3, $4, $5)`,
-				d.ID, t.Action, t.From, t.To, t.Permission,
-			); err != nil {
-				return fmt.Errorf("insert workflow transition %s: %w", t.Action, err)
-			}
+	}
+	for _, t := range d.Transitions {
+		if _, err := q.Exec(ctx, `
+			INSERT INTO mw_workflow_transition (workflow_id, action, from_state, to_state, permission)
+			VALUES ($1, $2, $3, $4, $5)`,
+			d.ID, t.Action, t.From, t.To, t.Permission,
+		); err != nil {
+			return fmt.Errorf("insert workflow transition %s: %w", t.Action, err)
 		}
-		return nil
+	}
+	return nil
+}
+
+// GetDefinitionByResourceLogical loads a definition by resource and logical id.
+func (r *Repository) GetDefinitionByResourceLogical(ctx context.Context, resourceID, logicalID string) (*domain.Definition, error) {
+	var id string
+	err := dbtx.From(ctx, r.pool).QueryRow(ctx, `
+		SELECT id FROM mw_workflow WHERE resource_id=$1 AND logical_id=$2`, resourceID, logicalID,
+	).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find workflow by logical id: %w", err)
+	}
+	return r.GetDefinition(ctx, id)
+}
+
+// UpdateDefinition replaces a definition's name, initial state, states and
+// transitions. Existing instances keep their current state code.
+func (r *Repository) UpdateDefinition(ctx context.Context, d *domain.Definition) error {
+	return r.RunInTx(ctx, func(ctx context.Context) error {
+		q := dbtx.From(ctx, r.pool)
+		if _, err := q.Exec(ctx, `
+			UPDATE mw_workflow SET name=$2, initial_state=$3 WHERE id=$1`,
+			d.ID, d.Name, d.InitialState,
+		); err != nil {
+			return fmt.Errorf("update workflow: %w", err)
+		}
+		if _, err := q.Exec(ctx, `DELETE FROM mw_workflow_state WHERE workflow_id=$1`, d.ID); err != nil {
+			return fmt.Errorf("clear workflow states: %w", err)
+		}
+		if _, err := q.Exec(ctx, `DELETE FROM mw_workflow_transition WHERE workflow_id=$1`, d.ID); err != nil {
+			return fmt.Errorf("clear workflow transitions: %w", err)
+		}
+		return insertDefinitionObjects(ctx, q, d)
 	})
 }
 

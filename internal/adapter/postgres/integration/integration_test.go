@@ -23,6 +23,7 @@ import (
 	postgresmeta "metaweave/internal/adapter/postgres/metadata"
 	postgresperm "metaweave/internal/adapter/postgres/permission"
 	postgresworkflow "metaweave/internal/adapter/postgres/workflow"
+	"metaweave/internal/adapter/seeding"
 	actionsvc "metaweave/internal/app/action"
 	auditsvc "metaweave/internal/app/audit"
 	docsvc "metaweave/internal/app/document"
@@ -1067,5 +1068,140 @@ func TestMasterDetailAndReferenceIntegrity(t *testing.T) {
 	}
 	if err := docService.Delete(ctx, table, rec.ID, "admin"); err != nil {
 		t.Fatalf("delete after clearing children: %v", err)
+	}
+}
+
+func TestPackageSeedInstallation(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+
+	metaRepo := postgresmeta.NewRepository(pool)
+	permRepo := postgresperm.NewRepository(pool)
+	workflowRepo := postgresworkflow.NewRepository(pool)
+	auditRepo := postgresaudit.NewRepository(pool)
+	seedSink := seeding.New(permRepo, workflowRepo)
+	metaService := appsvc.NewService(metaRepo, auditsvc.NewService(auditRepo), nil, appsvc.WithSeedSink(seedSink))
+	ctx := context.Background()
+
+	manifest := domainmeta.Manifest{
+		APIVersion:  domainmeta.ManifestAPIVersion,
+		Kind:        domainmeta.ManifestKind,
+		Namespace:   "seedtest",
+		Name:        "Seed Test",
+		PackageKind: domainmeta.PackageKindIndustry,
+		Version:     "1.0.0",
+		Resources: []domainmeta.ManifestResource{
+			{
+				LogicalID: "customer",
+				Name:      "customer",
+				Kind:      domainmeta.ResourceKindEntity,
+				Fields: []domainmeta.ManifestField{
+					{LogicalID: "name", Name: "name", Type: domainmeta.FieldTypeString, Required: true},
+				},
+			},
+		},
+		Seeds: &domainmeta.ManifestSeeds{
+			Roles: []domainmeta.ManifestRole{
+				{Key: "manager", Name: "IT Manager", Description: "first"},
+			},
+			Grants: []domainmeta.ManifestGrant{
+				{Role: "manager", Resource: "customer", Action: "document.update", Effect: domainmeta.ManifestEffectAllow},
+			},
+			Workflows: []domainmeta.ManifestWorkflow{
+				{
+					LogicalID:    "customer_review",
+					Name:         "Customer review",
+					Resource:     "customer",
+					InitialState: "draft",
+					States: []domainmeta.ManifestWorkflowState{
+						{Code: "draft"}, {Code: "approved", Final: true},
+					},
+					Transitions: []domainmeta.ManifestWorkflowTransition{
+						{Action: "approve", From: "draft", To: "approved"},
+					},
+				},
+			},
+		},
+	}
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("marshal manifest: %v", err)
+	}
+	first, err := metaService.InstallPackage(ctx, raw, "admin")
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+
+	pkg, err := metaRepo.GetPackageByNamespace(ctx, "seedtest")
+	if err != nil || pkg == nil {
+		t.Fatalf("get package: %v", err)
+	}
+	res, err := metaRepo.GetResourceByLogicalID(ctx, pkg.ID, "customer")
+	if err != nil || res == nil {
+		t.Fatalf("get resource: %v", err)
+	}
+
+	role, err := permRepo.GetRoleByName(ctx, "IT Manager")
+	if err != nil || role == nil {
+		t.Fatalf("seeded role missing: %v", err)
+	}
+	if role.Description != "first" {
+		t.Fatalf("role description = %q", role.Description)
+	}
+	grants, err := permRepo.ListGrantsByRolesAndResource(ctx, []string{role.ID}, res.ID)
+	if err != nil || len(grants) != 1 || grants[0].Effect != domainperm.EffectAllow {
+		t.Fatalf("seeded grant missing: %v %#v", err, grants)
+	}
+	def, err := workflowRepo.GetDefinitionByResourceLogical(ctx, res.ID, "customer_review")
+	if err != nil || def == nil {
+		t.Fatalf("seeded workflow missing: %v", err)
+	}
+	if def.InitialState != "draft" || len(def.States) != 2 || len(def.Transitions) != 1 {
+		t.Fatalf("seeded workflow wrong: %+v", def)
+	}
+
+	// Upgrade refreshes seeds.
+	manifest.Version = "1.1.0"
+	manifest.Seeds.Roles[0].Description = "second"
+	manifest.Seeds.Workflows[0].States = append(manifest.Seeds.Workflows[0].States,
+		domainmeta.ManifestWorkflowState{Code: "archived", Final: true})
+	manifest.Seeds.Workflows[0].Transitions = append(manifest.Seeds.Workflows[0].Transitions,
+		domainmeta.ManifestWorkflowTransition{Action: "archive", From: "draft", To: "archived"})
+	raw, _ = json.Marshal(manifest)
+	if _, err := metaService.InstallPackage(ctx, raw, "admin"); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	role, err = permRepo.GetRoleByName(ctx, "IT Manager")
+	if err != nil || role == nil || role.Description != "second" {
+		t.Fatalf("upgrade did not refresh role: %v %#v", err, role)
+	}
+	def, err = workflowRepo.GetDefinitionByResourceLogical(ctx, res.ID, "customer_review")
+	if err != nil || def == nil || len(def.States) != 3 || len(def.Transitions) != 2 {
+		t.Fatalf("upgrade did not refresh workflow: %v %#v", err, def)
+	}
+
+	// Rollback restores the seeds recorded in the first revision.
+	if _, err := metaService.RollbackPackage(ctx, "seedtest", first.RevisionID, "admin"); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	role, err = permRepo.GetRoleByName(ctx, "IT Manager")
+	if err != nil || role == nil || role.Description != "first" {
+		t.Fatalf("rollback did not restore role: %v %#v", err, role)
+	}
+	def, err = workflowRepo.GetDefinitionByResourceLogical(ctx, res.ID, "customer_review")
+	if err != nil || def == nil || len(def.States) != 2 || len(def.Transitions) != 1 {
+		t.Fatalf("rollback did not restore workflow: %v %#v", err, def)
+	}
+
+	// Deactivation keeps seeds so assigned operators lose nothing.
+	if _, err := metaService.DeactivatePackage(ctx, "seedtest", "admin"); err != nil {
+		t.Fatalf("deactivate: %v", err)
+	}
+	if role, err = permRepo.GetRoleByName(ctx, "IT Manager"); err != nil || role == nil {
+		t.Fatalf("deactivation removed role: %v", err)
+	}
+	if _, err := metaService.ReactivatePackage(ctx, "seedtest", "admin"); err != nil {
+		t.Fatalf("reactivate: %v", err)
 	}
 }

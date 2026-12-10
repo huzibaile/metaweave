@@ -80,6 +80,30 @@ func (r *Repository) GetRole(ctx context.Context, id string) (*domain.Role, erro
 	return role, nil
 }
 
+// GetRoleByName loads a role by its globally unique name.
+func (r *Repository) GetRoleByName(ctx context.Context, name string) (*domain.Role, error) {
+	query := `SELECT id, name, description, system, created_at, updated_at FROM mw_role WHERE name = $1`
+	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, name)
+	role := &domain.Role{}
+	err := row.Scan(&role.ID, &role.Name, &role.Description, &role.System, &role.CreatedAt, &role.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get role by name: %w", err)
+	}
+	return role, nil
+}
+
+// UpdateRole updates a role's name and description.
+func (r *Repository) UpdateRole(ctx context.Context, role *domain.Role) error {
+	query := `UPDATE mw_role SET name = $2, description = $3, updated_at = $4 WHERE id = $1`
+	if _, err := dbtx.From(ctx, r.pool).Exec(ctx, query, role.ID, role.Name, role.Description, role.UpdatedAt); err != nil {
+		return fmt.Errorf("update role: %w", err)
+	}
+	return nil
+}
+
 // AssignRole records a role assignment; repeating the same assignment is a no-op.
 func (r *Repository) AssignRole(ctx context.Context, a *domain.RoleAssignment) error {
 	query := `INSERT INTO mw_role_assignment (id, principal_id, role_id, created_at, created_by) VALUES ($1, $2, $3, $4, $5)
