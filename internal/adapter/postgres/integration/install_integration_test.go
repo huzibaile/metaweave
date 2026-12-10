@@ -8,12 +8,12 @@ import (
 	"errors"
 	"testing"
 
-	auditsvc "metaweave/internal/app/audit"
-	docsvc "metaweave/internal/app/document"
-	appsvc "metaweave/internal/app/metadata"
 	postgresaudit "metaweave/internal/adapter/postgres/audit"
 	postgresdoc "metaweave/internal/adapter/postgres/document"
 	postgresmeta "metaweave/internal/adapter/postgres/metadata"
+	auditsvc "metaweave/internal/app/audit"
+	docsvc "metaweave/internal/app/document"
+	appsvc "metaweave/internal/app/metadata"
 	domainmeta "metaweave/internal/domain/metadata"
 )
 
@@ -80,7 +80,7 @@ func TestPackageInstallLifecycle(t *testing.T) {
 		LogicalID: "industry",
 		Name:      "industry",
 		Label:     "Industry",
-		Type: domainmeta.FieldTypeString,
+		Type:      domainmeta.FieldTypeString,
 	}}
 	upgradeRec, err := metaService.InstallPackage(ctx, marshalManifest(t, crmInstallManifest("0.2.0", extra)), "admin")
 	if err != nil {

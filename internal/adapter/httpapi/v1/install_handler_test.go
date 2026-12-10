@@ -19,12 +19,12 @@ func installTestHandler(meta *mockMetadataService) http.Handler {
 func TestInstallPackageEndpoint(t *testing.T) {
 	meta := &mockMetadataService{
 		installRecord: &domainmeta.InstallRecord{
-			ID:          "inst-1",
-			PackageID:   "pkg-1",
-			Operation:   domainmeta.InstallOpInstall,
-			ToVersion:   "0.1.0",
-			Outcome:     domainmeta.InstallOutcomeSuccess,
-			CreatedAt:   time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC),
+			ID:        "inst-1",
+			PackageID: "pkg-1",
+			Operation: domainmeta.InstallOpInstall,
+			ToVersion: "0.1.0",
+			Outcome:   domainmeta.InstallOutcomeSuccess,
+			CreatedAt: time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC),
 		},
 	}
 	h := installTestHandler(meta)
