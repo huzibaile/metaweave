@@ -14,6 +14,7 @@ var ErrAlreadyExists = errors.New("metadata already exists")
 // PackageKind classifies a package in the platform layering.
 type PackageKind string
 
+// Package kinds ordered from platform kernel to customer extension.
 const (
 	PackageKindKernel            PackageKind = "kernel"
 	PackageKindCommon            PackageKind = "common"
@@ -34,6 +35,7 @@ func (k PackageKind) Valid() bool {
 // ResourceKind classifies a resource.
 type ResourceKind string
 
+// Resource kinds.
 const (
 	ResourceKindEntity       ResourceKind = "entity"
 	ResourceKindDocument     ResourceKind = "document"
@@ -52,6 +54,7 @@ func (k ResourceKind) Valid() bool {
 // FieldType is the logical data type of a field.
 type FieldType string
 
+// Field types supported by metadata and formula evaluation.
 const (
 	FieldTypeString    FieldType = "string"
 	FieldTypeText      FieldType = "text"

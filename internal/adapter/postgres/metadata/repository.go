@@ -32,6 +32,7 @@ func NewRepository(pool *pgxpool.Pool) *Repository {
 
 var _ domain.Repository = (*Repository)(nil)
 
+// CreatePackage inserts a package; a duplicate namespace returns domain.ErrAlreadyExists.
 func (r *Repository) CreatePackage(ctx context.Context, p *domain.Package) error {
 	query := `INSERT INTO mw_package (id, namespace, name, kind, description, version, created_at, updated_at)
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
@@ -45,6 +46,7 @@ func (r *Repository) CreatePackage(ctx context.Context, p *domain.Package) error
 	return nil
 }
 
+// GetPackageByNamespace loads a package by namespace, returning domain.ErrNotFound when absent.
 func (r *Repository) GetPackageByNamespace(ctx context.Context, namespace string) (*domain.Package, error) {
 	query := `SELECT ` + packageColumns + ` FROM mw_package WHERE namespace = $1`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, namespace)
@@ -59,6 +61,7 @@ func (r *Repository) GetPackageByNamespace(ctx context.Context, namespace string
 	return p, nil
 }
 
+// ListPackages returns every package ordered by namespace.
 func (r *Repository) ListPackages(ctx context.Context) ([]domain.Package, error) {
 	query := `SELECT ` + packageColumns + ` FROM mw_package ORDER BY namespace`
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query)
@@ -69,6 +72,7 @@ func (r *Repository) ListPackages(ctx context.Context) ([]domain.Package, error)
 	return scanPackages(rows)
 }
 
+// CreateResource inserts a resource; a duplicate logical ID in the package returns domain.ErrAlreadyExists.
 func (r *Repository) CreateResource(ctx context.Context, res *domain.Resource) error {
 	query := `INSERT INTO mw_resource (id, package_id, logical_id, name, kind, description, label, plural_label, created_at, updated_at)
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
@@ -82,6 +86,7 @@ func (r *Repository) CreateResource(ctx context.Context, res *domain.Resource) e
 	return nil
 }
 
+// GetResourceByLogicalID loads a resource by package and logical ID.
 func (r *Repository) GetResourceByLogicalID(ctx context.Context, packageID, logicalID string) (*domain.Resource, error) {
 	query := `SELECT ` + resourceColumns + `
 			  FROM mw_resource WHERE package_id = $1 AND logical_id = $2`
@@ -97,6 +102,7 @@ func (r *Repository) GetResourceByLogicalID(ctx context.Context, packageID, logi
 	return res, nil
 }
 
+// ListResourcesByPackage returns a package's resources ordered by name.
 func (r *Repository) ListResourcesByPackage(ctx context.Context, packageID string) ([]domain.Resource, error) {
 	query := `SELECT ` + resourceColumns + `
 			  FROM mw_resource WHERE package_id = $1 ORDER BY name`
@@ -108,6 +114,7 @@ func (r *Repository) ListResourcesByPackage(ctx context.Context, packageID strin
 	return scanResources(rows)
 }
 
+// CreateField inserts a field; a duplicate logical ID in the resource returns domain.ErrAlreadyExists.
 func (r *Repository) CreateField(ctx context.Context, f *domain.Field) error {
 	query := `INSERT INTO mw_field (id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, sort_order, created_at, updated_at)
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`
@@ -124,6 +131,7 @@ func (r *Repository) CreateField(ctx context.Context, f *domain.Field) error {
 	return nil
 }
 
+// ListFieldsByResource returns a resource's fields in display order.
 func (r *Repository) ListFieldsByResource(ctx context.Context, resourceID string) ([]domain.Field, error) {
 	query := `SELECT ` + fieldColumns + `
 			  FROM mw_field WHERE resource_id = $1 ORDER BY sort_order, name`
@@ -135,6 +143,7 @@ func (r *Repository) ListFieldsByResource(ctx context.Context, resourceID string
 	return scanFields(rows)
 }
 
+// CreateRelation inserts a relation between two resources.
 func (r *Repository) CreateRelation(ctx context.Context, rel *domain.Relation) error {
 	query := `INSERT INTO mw_relation (id, package_id, name, source_resource_id, target_resource_id, kind, created_at, updated_at)
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
@@ -145,6 +154,7 @@ func (r *Repository) CreateRelation(ctx context.Context, rel *domain.Relation) e
 	return nil
 }
 
+// CreateRevision inserts an immutable revision; a duplicate package version returns domain.ErrAlreadyExists.
 func (r *Repository) CreateRevision(ctx context.Context, rev *domain.Revision) error {
 	query := `INSERT INTO mw_metadata_revision (id, package_id, version, snapshot, created_at, created_by)
 			  VALUES ($1, $2, $3, $4, $5, $6)`
@@ -158,6 +168,7 @@ func (r *Repository) CreateRevision(ctx context.Context, rev *domain.Revision) e
 	return nil
 }
 
+// GetRevision loads a revision by ID.
 func (r *Repository) GetRevision(ctx context.Context, revisionID string) (*domain.Revision, error) {
 	query := `SELECT id, package_id, version, snapshot, created_at, created_by FROM mw_metadata_revision WHERE id = $1`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, revisionID)
@@ -172,6 +183,7 @@ func (r *Repository) GetRevision(ctx context.Context, revisionID string) (*domai
 	return rev, nil
 }
 
+// CreatePublishRecord stores the published revision pointer for a package.
 func (r *Repository) CreatePublishRecord(ctx context.Context, pr *domain.PublishRecord) error {
 	query := `INSERT INTO mw_metadata_publish (id, package_id, revision_id, version, published_at, published_by)
 			  VALUES ($1, $2, $3, $4, $5, $6)
@@ -187,6 +199,7 @@ func (r *Repository) CreatePublishRecord(ctx context.Context, pr *domain.Publish
 	return nil
 }
 
+// GetPublishedRevision returns the package's current publish record.
 func (r *Repository) GetPublishedRevision(ctx context.Context, packageID string) (*domain.PublishRecord, error) {
 	query := `SELECT id, package_id, revision_id, version, published_at, published_by FROM mw_metadata_publish WHERE package_id = $1`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, packageID)
@@ -201,6 +214,7 @@ func (r *Repository) GetPublishedRevision(ctx context.Context, packageID string)
 	return pr, nil
 }
 
+// LoadPublishedPackage assembles the package, resources, fields and relations from its published revision.
 func (r *Repository) LoadPublishedPackage(ctx context.Context, packageID string) (*domain.PublishedPackage, error) {
 	pkg, err := r.loadPackage(ctx, packageID)
 	if err != nil {

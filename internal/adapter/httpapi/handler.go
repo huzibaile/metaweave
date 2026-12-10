@@ -1,3 +1,4 @@
+// Package httpapi assembles the HTTP mux, health checks and the v1 API routes.
 package httpapi
 
 import (

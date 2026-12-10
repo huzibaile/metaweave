@@ -125,7 +125,6 @@ func (s *Service) CreateGrant(ctx context.Context, g domain.Grant, actor string)
 	return &g, nil
 }
 
-// Decide returns an authorization decision for a principal performing an action on a resource.
 // writeAudit records a best-effort permission change. Audit failures are
 // logged by the audit service and never abort the operation.
 func (s *Service) writeAudit(ctx context.Context, action, kind, resourceID, principalID string, after map[string]any) {
@@ -143,6 +142,7 @@ func (s *Service) writeAudit(ctx context.Context, action, kind, resourceID, prin
 	})
 }
 
+// Decide returns an authorization decision for a principal performing an action on a resource.
 func (s *Service) Decide(ctx context.Context, principalID, resourceID, action string) (domain.Decision, error) {
 	var decision domain.Decision
 	err := s.runInTx(ctx, func(ctx context.Context) error {

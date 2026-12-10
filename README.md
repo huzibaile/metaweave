@@ -28,6 +28,7 @@
 ### 治理与产品
 
 - [文档、需求与决策治理](docs/00-governance/documentation-and-decision-guide.md)
+- [暂缓工作登记册](docs/00-governance/deferred-work-register.md)：统一管理技术债、已知限制及其状态；新增、完成和变更均须同步登记
 - [产品愿景与范围](docs/01-product/product-vision-and-scope.md)
 - [需求规格说明书](docs/01-product/requirements-specification.md)
 - [术语表](docs/01-product/glossary.md)

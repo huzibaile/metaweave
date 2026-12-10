@@ -6,6 +6,7 @@ import "time"
 // Severity classifies an audit record.
 type Severity string
 
+// Severity values ordered from informational to critical.
 const (
 	SeverityInfo     Severity = "info"
 	SeverityWarning  Severity = "warning"

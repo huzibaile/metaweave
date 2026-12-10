@@ -36,6 +36,7 @@ func NewRepository() *Repository {
 
 func key(a, b string) string { return a + ":" + b }
 
+// CreatePackage stores p.
 func (r *Repository) CreatePackage(ctx context.Context, p *domain.Package) error {
 	if _, exists := r.Packages[p.Namespace]; exists {
 		return fmt.Errorf("package %q already exists", p.Namespace)
@@ -45,6 +46,7 @@ func (r *Repository) CreatePackage(ctx context.Context, p *domain.Package) error
 	return nil
 }
 
+// GetPackageByNamespace returns the package with the namespace.
 func (r *Repository) GetPackageByNamespace(ctx context.Context, namespace string) (*domain.Package, error) {
 	if p, ok := r.Packages[namespace]; ok {
 		return p, nil
@@ -52,6 +54,7 @@ func (r *Repository) GetPackageByNamespace(ctx context.Context, namespace string
 	return nil, nil
 }
 
+// ListPackages returns all stored packages.
 func (r *Repository) ListPackages(ctx context.Context) ([]domain.Package, error) {
 	var list []domain.Package
 	for _, p := range r.Packages {
@@ -60,6 +63,7 @@ func (r *Repository) ListPackages(ctx context.Context) ([]domain.Package, error)
 	return list, nil
 }
 
+// CreateResource stores res.
 func (r *Repository) CreateResource(ctx context.Context, res *domain.Resource) error {
 	if _, exists := r.Resources[res.ID]; exists {
 		return fmt.Errorf("resource %q already exists", res.ID)
@@ -69,6 +73,7 @@ func (r *Repository) CreateResource(ctx context.Context, res *domain.Resource) e
 	return nil
 }
 
+// GetResourceByLogicalID returns the resource with the logical ID.
 func (r *Repository) GetResourceByLogicalID(ctx context.Context, packageID, logicalID string) (*domain.Resource, error) {
 	if res, ok := r.ResourceByLogicalID[key(packageID, logicalID)]; ok {
 		return res, nil
@@ -76,6 +81,7 @@ func (r *Repository) GetResourceByLogicalID(ctx context.Context, packageID, logi
 	return nil, nil
 }
 
+// ListResourcesByPackage returns the resources of pkgID.
 func (r *Repository) ListResourcesByPackage(ctx context.Context, packageID string) ([]domain.Resource, error) {
 	var list []domain.Resource
 	for _, res := range r.Resources {
@@ -86,6 +92,7 @@ func (r *Repository) ListResourcesByPackage(ctx context.Context, packageID strin
 	return list, nil
 }
 
+// CreateField stores f.
 func (r *Repository) CreateField(ctx context.Context, f *domain.Field) error {
 	if _, exists := r.Fields[f.ID]; exists {
 		return fmt.Errorf("field %q already exists", f.ID)
@@ -94,6 +101,7 @@ func (r *Repository) CreateField(ctx context.Context, f *domain.Field) error {
 	return nil
 }
 
+// ListFieldsByResource returns the fields of resID.
 func (r *Repository) ListFieldsByResource(ctx context.Context, resourceID string) ([]domain.Field, error) {
 	var list []domain.Field
 	for _, f := range r.Fields {
@@ -104,16 +112,19 @@ func (r *Repository) ListFieldsByResource(ctx context.Context, resourceID string
 	return list, nil
 }
 
+// CreateRelation stores rel.
 func (r *Repository) CreateRelation(ctx context.Context, rel *domain.Relation) error {
 	r.Relations[rel.ID] = rel
 	return nil
 }
 
+// CreateRevision stores rev.
 func (r *Repository) CreateRevision(ctx context.Context, rev *domain.Revision) error {
 	r.Revisions[rev.ID] = rev
 	return nil
 }
 
+// GetRevision returns the revision with the ID.
 func (r *Repository) GetRevision(ctx context.Context, revisionID string) (*domain.Revision, error) {
 	if rev, ok := r.Revisions[revisionID]; ok {
 		return rev, nil
@@ -121,11 +132,13 @@ func (r *Repository) GetRevision(ctx context.Context, revisionID string) (*domai
 	return nil, nil
 }
 
+// CreatePublishRecord stores pr.
 func (r *Repository) CreatePublishRecord(ctx context.Context, pr *domain.PublishRecord) error {
 	r.PublishRecords[pr.PackageID] = pr
 	return nil
 }
 
+// GetPublishedRevision returns the publish record of pkgID.
 func (r *Repository) GetPublishedRevision(ctx context.Context, packageID string) (*domain.PublishRecord, error) {
 	if pr, ok := r.PublishRecords[packageID]; ok {
 		return pr, nil
@@ -133,6 +146,7 @@ func (r *Repository) GetPublishedRevision(ctx context.Context, packageID string)
 	return nil, nil
 }
 
+// LoadPublishedPackage assembles the in-memory published package.
 func (r *Repository) LoadPublishedPackage(ctx context.Context, packageID string) (*domain.PublishedPackage, error) {
 	pkg, ok := r.PackagesByID[packageID]
 	if !ok {

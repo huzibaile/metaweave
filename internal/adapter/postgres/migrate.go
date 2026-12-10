@@ -1,3 +1,4 @@
+// Package postgres provides PostgreSQL-backed repositories and schema migrations.
 package postgres
 
 import (

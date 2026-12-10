@@ -1,3 +1,4 @@
+// Command metaweave runs the MetaWeave HTTP API server.
 package main
 
 import (

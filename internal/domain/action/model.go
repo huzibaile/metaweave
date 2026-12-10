@@ -9,6 +9,7 @@ import (
 // Kind identifies a built-in document command or a registered domain command.
 type Kind string
 
+// Built-in document action kinds.
 const (
 	KindDocumentCreate Kind = "document.create"
 	KindDocumentUpdate Kind = "document.update"
@@ -34,6 +35,7 @@ type Action struct {
 // ExecutionStatus is the terminal outcome of an action execution.
 type ExecutionStatus string
 
+// Execution status values.
 const (
 	StatusSucceeded ExecutionStatus = "succeeded"
 	StatusFailed    ExecutionStatus = "failed"

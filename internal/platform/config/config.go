@@ -1,3 +1,4 @@
+// Package config loads process configuration from environment variables.
 package config
 
 import (
@@ -22,6 +23,7 @@ const (
 // LogLevel is a recognized logging level.
 type LogLevel string
 
+// Log levels accepted for LOG_LEVEL.
 const (
 	LogLevelDebug LogLevel = "debug"
 	LogLevelInfo  LogLevel = "info"

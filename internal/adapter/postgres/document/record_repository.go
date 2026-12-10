@@ -1,3 +1,4 @@
+// Package document implements the PostgreSQL document record and schema repositories.
 package document
 
 import (
