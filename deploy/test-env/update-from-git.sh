@@ -28,7 +28,20 @@ if [[ ! -d "$APP_DIR/.git" ]]; then
   git clone --branch "$BRANCH" --depth 1 "$REPO_URL" "$APP_DIR"
 else
   echo "updating $APP_DIR to origin/$BRANCH"
-  git -C "$APP_DIR" fetch --depth 1 origin "$BRANCH"
+  # 国内到 GitHub 的 HTTPS 偶发中断（GnuTLS recv error），重试几次。
+  fetched=0
+  for attempt in 1 2 3 4 5; do
+    if git -C "$APP_DIR" -c http.version=HTTP/1.1 fetch --depth 1 origin "$BRANCH"; then
+      fetched=1
+      break
+    fi
+    echo "fetch attempt $attempt failed, retrying in $((attempt * 5))s"
+    sleep $((attempt * 5))
+  done
+  if [[ "$fetched" != "1" ]]; then
+    echo "fetch failed after 5 attempts" >&2
+    exit 1
+  fi
   git -C "$APP_DIR" checkout --force "$BRANCH"
   git -C "$APP_DIR" reset --hard "origin/$BRANCH"
 fi
