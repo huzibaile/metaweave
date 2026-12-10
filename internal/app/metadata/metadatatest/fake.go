@@ -4,6 +4,7 @@ package metadatatest
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	domain "metaweave/internal/domain/metadata"
 )
@@ -110,6 +111,12 @@ func (r *Repository) ListFieldsByResource(ctx context.Context, resourceID string
 			list = append(list, *f)
 		}
 	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].SortOrder != list[j].SortOrder {
+			return list[i].SortOrder < list[j].SortOrder
+		}
+		return list[i].LogicalID < list[j].LogicalID
+	})
 	return list, nil
 }
 

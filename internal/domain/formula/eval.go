@@ -1,7 +1,9 @@
 package formula
 
 import (
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"metaweave/internal/platform/decimal"
@@ -26,6 +28,15 @@ func NewEvaluator() *Evaluator {
 // Context provides values for field references.
 type Context interface {
 	Get(name string) (any, bool)
+}
+
+// CollectionContext is an optional extension of Context that supplies
+// collection rows for the aggregate functions (count/sum/min/max/avg).
+type CollectionContext interface {
+	Context
+	// GetCollection returns the rows of a collection field (a master_detail
+	// relation), keyed by the collection name used in the formula.
+	GetCollection(name string) ([]map[string]any, bool)
 }
 
 // MapContext is a simple context backed by a map.
@@ -192,6 +203,11 @@ func (s *evalState) evalBinary(n BinaryOp) (any, error) {
 }
 
 func (s *evalState) evalCall(n Call) (any, error) {
+	switch n.Name {
+	case "count", "sum", "min", "max", "avg":
+		return s.evalAggregate(n)
+	}
+
 	args := make([]any, len(n.Args))
 	for i, arg := range n.Args {
 		v, err := s.eval(arg)
@@ -219,6 +235,117 @@ func (s *evalState) evalCall(n Call) (any, error) {
 	default:
 		return nil, fmt.Errorf("unknown function %q", n.Name)
 	}
+}
+
+// evalAggregate implements the collection aggregate functions. The first
+// argument is the collection reference (a master_detail relation name) and the
+// remaining argument, required by every aggregate except count, names the
+// row field to aggregate. The caller supplies rows through CollectionContext.
+func (s *evalState) evalAggregate(n Call) (any, error) {
+	if len(n.Args) < 1 || len(n.Args) > 2 {
+		return nil, fmt.Errorf("%s requires 1 or 2 arguments, got %d", n.Name, len(n.Args))
+	}
+	ref, ok := n.Args[0].(FieldRef)
+	if !ok {
+		return nil, fmt.Errorf("%s: first argument must be a collection reference", n.Name)
+	}
+	provider, ok := s.ctx.(CollectionContext)
+	if !ok {
+		return nil, fmt.Errorf("%s: formula context does not provide collections", n.Name)
+	}
+	rows, ok := provider.GetCollection(ref.Name)
+	if !ok {
+		return nil, fmt.Errorf("%s: unknown collection %q", n.Name, ref.Name)
+	}
+	if n.Name == "count" {
+		if len(n.Args) != 1 {
+			return nil, fmt.Errorf("count takes only the collection reference")
+		}
+		return IntValue(len(rows)), nil
+	}
+	if len(n.Args) != 2 {
+		return nil, fmt.Errorf("%s requires a collection and a field name", n.Name)
+	}
+	field, err := s.fieldName(n.Args[1])
+	if err != nil {
+		return nil, err
+	}
+
+	total := decimal.New(0, 0)
+	found := 0
+	var extremum decimal.Decimal
+	for _, row := range rows {
+		raw, exists := row[field]
+		if !exists || raw == nil {
+			continue
+		}
+		found++
+		value, ok := toDecimal(raw)
+		if !ok {
+			return nil, fmt.Errorf("%s: field %q is not numeric", n.Name, field)
+		}
+		switch n.Name {
+		case "sum", "avg":
+			total = total.Add(value)
+		case "min":
+			if found == 1 || value.Cmp(extremum) < 0 {
+				extremum = value
+			}
+		case "max":
+			if found == 1 || value.Cmp(extremum) > 0 {
+				extremum = value
+			}
+		}
+	}
+	switch n.Name {
+	case "sum":
+		return DecimalValue(total), nil
+	case "avg":
+		if found == 0 {
+			return Null, nil
+		}
+		avg, err := total.Div(decimal.New(int64(found), 0))
+		if err != nil {
+			return nil, err
+		}
+		return DecimalValue(avg), nil
+	case "min", "max":
+		if found == 0 {
+			return Null, nil
+		}
+		return DecimalValue(extremum), nil
+	}
+	return nil, fmt.Errorf("unknown aggregate %q", n.Name)
+}
+
+// fieldName resolves the second aggregate argument: a literal string or a
+// bare identifier naming the row field.
+func (s *evalState) fieldName(node Node) (string, error) {
+	switch n := node.(type) {
+	case Literal:
+		switch name := n.Value.(type) {
+		case string:
+			if name != "" {
+				return name, nil
+			}
+		case StringValue:
+			if name != "" {
+				return string(name), nil
+			}
+		}
+	case FieldRef:
+		if n.Name != "" {
+			return n.Name, nil
+		}
+	}
+	return "", fmt.Errorf("aggregate field must be a literal string or identifier")
+}
+
+// decimalFromFloat converts a float through its shortest decimal
+// representation so money values are not distorted by binary fractions.
+func decimalFromFloat(f float64) (decimal.Decimal, bool) {
+	d, err := decimal.FromString(strconv.FormatFloat(f, 'f', -1, 64))
+	return d, err == nil
 }
 
 func isTruthy(v any) bool {
@@ -255,6 +382,19 @@ func toDecimal(v any) (decimal.Decimal, bool) {
 		return decimal.New(int64(x), 0), true
 	case DecimalValue:
 		return x, true
+	case int:
+		return decimal.New(int64(x), 0), true
+	case int64:
+		return decimal.New(x, 0), true
+	case float64:
+		return decimalFromFloat(x)
+	case json.Number:
+		if i, err := x.Int64(); err == nil {
+			return decimal.New(i, 0), true
+		}
+		if f, err := x.Float64(); err == nil {
+			return decimalFromFloat(f)
+		}
 	}
 	return decimal.Decimal{}, false
 }

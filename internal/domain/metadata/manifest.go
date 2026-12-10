@@ -62,12 +62,15 @@ type ManifestField struct {
 	SortOrder    int       `json:"sortOrder,omitempty"`
 }
 
-// ManifestRelation declares an association between two resources.
+// ManifestRelation declares an association between two resources. For
+// master_detail relations OwnerField names the required reference field on
+// the target (detail) resource that points back to the source (master).
 type ManifestRelation struct {
-	Name   string `json:"name"`
-	Source string `json:"source"`
-	Target string `json:"target"`
-	Kind   string `json:"kind"`
+	Name       string       `json:"name"`
+	Source     string       `json:"source"`
+	Target     string       `json:"target"`
+	Kind       RelationKind `json:"kind"`
+	OwnerField string       `json:"ownerField,omitempty"`
 }
 
 // ManifestCompatibility declares the platform contract versions the package
@@ -147,6 +150,7 @@ func (m *Manifest) Validate() error {
 	}
 
 	relationNames := make(map[string]struct{})
+	masterOwner := make(map[string]string)
 	for i, rel := range m.Relations {
 		path := fmt.Sprintf("relations[%d]", i)
 		if strings.TrimSpace(rel.Name) == "" {
@@ -156,8 +160,8 @@ func (m *Manifest) Validate() error {
 			return fmt.Errorf("%s: duplicate relation name %q", path, rel.Name)
 		}
 		relationNames[rel.Name] = struct{}{}
-		if strings.TrimSpace(rel.Kind) == "" {
-			return fmt.Errorf("%s.kind is required", path)
+		if !rel.Kind.Valid() {
+			return fmt.Errorf("%s: unsupported kind %q", path, rel.Kind)
 		}
 		if _, ok := resourceIDs[rel.Source]; !ok {
 			return fmt.Errorf("%s.source %q is not a resource of this package", path, rel.Source)
@@ -165,8 +169,65 @@ func (m *Manifest) Validate() error {
 		if _, ok := resourceIDs[rel.Target]; !ok {
 			return fmt.Errorf("%s.target %q is not a resource of this package", path, rel.Target)
 		}
+		if rel.Source == rel.Target && rel.Kind != RelationKindSelf {
+			return fmt.Errorf("%s: source and target must differ", path)
+		}
+		if rel.Kind == RelationKindMasterDetail {
+			if err := validateMasterDetailRelation(path, rel, resourceIDsIndex(m.Resources)); err != nil {
+				return err
+			}
+			ownerKey := rel.Source + "/" + rel.OwnerField
+			if prev, dup := masterOwner[ownerKey]; dup {
+				return fmt.Errorf("%s: owner field %q already bound by relation %q", path, rel.OwnerField, prev)
+			}
+			masterOwner[ownerKey] = rel.Name
+		} else if strings.TrimSpace(rel.OwnerField) != "" {
+			return fmt.Errorf("%s: only master_detail relations may define an ownerField", path)
+		}
 	}
 	return nil
+}
+
+// validateMasterDetailRelation checks that a master_detail relation names an
+// owner field that exists on the detail resource and is a required reference
+// back to the master.
+func validateMasterDetailRelation(path string, rel ManifestRelation, resources map[string]ManifestResource) error {
+	if strings.TrimSpace(rel.OwnerField) == "" {
+		return fmt.Errorf("%s: master_detail relations require an ownerField", path)
+	}
+	target, ok := resources[rel.Target]
+	if !ok {
+		return fmt.Errorf("%s.target %q is not a resource of this package", path, rel.Target)
+	}
+	var owner *ManifestField
+	for i := range target.Fields {
+		if target.Fields[i].LogicalID == rel.OwnerField {
+			owner = &target.Fields[i]
+			break
+		}
+	}
+	if owner == nil {
+		return fmt.Errorf("%s.ownerField %q is not a field of resource %q", path, rel.OwnerField, rel.Target)
+	}
+	if owner.Type != FieldTypeReference {
+		return fmt.Errorf("%s.ownerField %q must be a reference field", path, rel.OwnerField)
+	}
+	if !owner.Required {
+		return fmt.Errorf("%s.ownerField %q must be required", path, rel.OwnerField)
+	}
+	if owner.Reference != rel.Source {
+		return fmt.Errorf("%s.ownerField %q must reference resource %q", path, rel.OwnerField, rel.Source)
+	}
+	return nil
+}
+
+// resourceIDsIndex returns manifest resources keyed by logical ID.
+func resourceIDsIndex(resources []ManifestResource) map[string]ManifestResource {
+	index := make(map[string]ManifestResource, len(resources))
+	for _, r := range resources {
+		index[r.LogicalID] = r
+	}
+	return index
 }
 
 // validateManifestFields checks one resource's fields for identity, typing

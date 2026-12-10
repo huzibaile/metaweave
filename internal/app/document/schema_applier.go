@@ -61,7 +61,7 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 		}
 	}
 
-	tableName := fmt.Sprintf("mw_doc_%s_%s", pkg.Namespace, res.LogicalID)
+	tableName := physicalTableName(pkg.Namespace, res.LogicalID)
 	if len(tableName) > 63 {
 		return fmt.Errorf("physical table name %q exceeds 63 characters", tableName)
 	}
@@ -91,28 +91,87 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 		// values live in the data JSONB and have no dedicated physical column,
 		// but the mapping is what tells the document service to recompute them.
 		if err := a.schema.CreateColumn(ctx, &domain.TableColumn{
-			ID:              id.New(),
-			ResourceTableID: tableID,
-			FieldID:         f.ID,
-			FieldLogicalID:  f.LogicalID,
-			ColumnName:      f.LogicalID,
-			ColumnType:      string(f.FieldType),
-			Formula:         f.Formula,
-			Required:        f.Required,
-			CreatedAt:       time.Now().UTC(),
+			ID:                  id.New(),
+			ResourceTableID:     tableID,
+			FieldID:             f.ID,
+			FieldLogicalID:      f.LogicalID,
+			ColumnName:          f.LogicalID,
+			ColumnType:          string(f.FieldType),
+			Formula:             f.Formula,
+			Required:            f.Required,
+			ReferenceResourceID: f.ReferenceResourceID,
+			CreatedAt:           time.Now().UTC(),
 		}); err != nil {
 			return fmt.Errorf("record table column: %w", err)
 		}
 		table.Columns = append(table.Columns, domain.ColumnMapping{
-			FieldLogicalID: f.LogicalID,
-			ColumnName:     f.LogicalID,
-			FieldType:      string(f.FieldType),
-			Formula:        f.Formula,
-			Required:       f.Required,
+			FieldLogicalID:      f.LogicalID,
+			ColumnName:          f.LogicalID,
+			FieldType:           string(f.FieldType),
+			Formula:             f.Formula,
+			Required:            f.Required,
+			ReferenceResourceID: f.ReferenceResourceID,
 		})
 	}
 
+	relations, err := extractMasterDetailRelations(rev.Snapshot, pkg.Namespace, res.ID)
+	if err != nil {
+		return fmt.Errorf("extract master-detail relations: %w", err)
+	}
+	for i := range relations {
+		relations[i].ResourceTableID = tableID
+		if err := a.schema.CreateTableRelation(ctx, &relations[i]); err != nil {
+			return fmt.Errorf("record table relation: %w", err)
+		}
+	}
+
 	return nil
+}
+
+// physicalTableName derives the deterministic physical table name for a
+// published resource.
+func physicalTableName(namespace, resourceLogicalID string) string {
+	return fmt.Sprintf("mw_doc_%s_%s", namespace, resourceLogicalID)
+}
+
+// extractMasterDetailRelations returns the master_detail bindings whose
+// source is the given resource, with the deterministic child table name and
+// the owner field taken from the snapshot.
+func extractMasterDetailRelations(snapshot map[string]any, namespace, sourceResourceID string) ([]domain.TableRelation, error) {
+	relList := mapSlice(snapshot["relations"])
+	if relList == nil {
+		return nil, nil
+	}
+	resList := mapSlice(snapshot["resources"])
+	logicalByID := make(map[string]string, len(resList))
+	for _, resMap := range resList {
+		logicalByID[stringValue(resMap["id"])] = stringValue(resMap["logicalId"])
+	}
+
+	now := time.Now().UTC()
+	var relations []domain.TableRelation
+	for _, rm := range relList {
+		if stringValue(rm["sourceResourceId"]) != sourceResourceID {
+			continue
+		}
+		if metadata.RelationKind(stringValue(rm["kind"])) != metadata.RelationKindMasterDetail {
+			continue
+		}
+		targetID := stringValue(rm["targetResourceId"])
+		childLogicalID := logicalByID[targetID]
+		if childLogicalID == "" {
+			return nil, fmt.Errorf("relation %q target resource is not in snapshot", stringValue(rm["name"]))
+		}
+		relations = append(relations, domain.TableRelation{
+			ID:               id.New(),
+			Name:             stringValue(rm["name"]),
+			TargetResourceID: targetID,
+			ChildTableName:   physicalTableName(namespace, childLogicalID),
+			OwnerField:       stringValue(rm["ownerField"]),
+			CreatedAt:        now,
+		})
+	}
+	return relations, nil
 }
 
 func (a *SchemaApplier) createPhysicalTable(ctx context.Context, tableName string, fields []metadata.Field) error {
