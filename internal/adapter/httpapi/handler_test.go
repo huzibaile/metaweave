@@ -117,3 +117,38 @@ func assertResponse(t *testing.T, response *httptest.ResponseRecorder, status in
 		t.Fatalf("unexpected body: %+v", body)
 	}
 }
+
+func TestConsolePageServed(t *testing.T) {
+	t.Parallel()
+
+	handler := NewHandler(nil, Services{})
+	req := httptest.NewRequest(http.MethodGet, "/console", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Fatalf("content-type = %q, want text/html", ct)
+	}
+	if !strings.Contains(rec.Body.String(), "MetaWeave 验收控制台") {
+		t.Fatalf("console body missing title")
+	}
+}
+
+func TestRootRedirectsToConsole(t *testing.T) {
+	t.Parallel()
+
+	handler := NewHandler(nil, Services{})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusFound)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/console" {
+		t.Fatalf("location = %q, want /console", loc)
+	}
+}

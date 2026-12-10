@@ -66,17 +66,17 @@ const (
 
 // Record 是一个业务文档实例。
 type Record struct {
-	ID         string
-	ResourceID string
-	Data       map[string]any
-	Version    int64
-	DocStatus  int
-	ArchivedAt *time.Time
-	DeletedAt  *time.Time
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-	CreatedBy  string
-	UpdatedBy  string
+	ID         string         `json:"id"`
+	ResourceID string         `json:"resourceId"`
+	Data       map[string]any `json:"data"`
+	Version    int64          `json:"version"`
+	DocStatus  int            `json:"docStatus"`
+	ArchivedAt *time.Time     `json:"archivedAt"`
+	DeletedAt  *time.Time     `json:"deletedAt"`
+	CreatedAt  time.Time      `json:"createdAt"`
+	UpdatedAt  time.Time      `json:"updatedAt"`
+	CreatedBy  string         `json:"createdBy"`
+	UpdatedBy  string         `json:"updatedBy"`
 }
 
 // BatchItem 标识一个文档及其预期版本。
