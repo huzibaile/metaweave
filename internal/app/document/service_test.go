@@ -804,3 +804,44 @@ func TestReferenceFieldRejectsMissingTarget(t *testing.T) {
 		t.Fatalf("create with live reference: %v", err)
 	}
 }
+
+func TestCreateAppliesFieldDefaults(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	table := &domain.ResourceTable{
+		ResourceID: "res-1",
+		TableName:  "t1",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "title", ColumnName: "title", FieldType: "string", Required: true},
+			{FieldLogicalID: "qty", ColumnName: "qty", FieldType: "integer", Required: true, DefaultValue: "5"},
+			{FieldLogicalID: "tax_rate", ColumnName: "tax_rate", FieldType: "decimal", Required: true, DefaultValue: "0.13"},
+			{FieldLogicalID: "active", ColumnName: "active", FieldType: "boolean", DefaultValue: "true"},
+		},
+	}
+	rec, err := svc.Create(context.Background(), table, domain.CreateInput{
+		Actor: "alice",
+		Data:  map[string]any{"title": "PO-1"},
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if rec.Data["qty"] != int64(5) {
+		t.Fatalf("qty default = %#v", rec.Data["qty"])
+	}
+	if rec.Data["tax_rate"] != "0.13" {
+		t.Fatalf("tax_rate default = %#v", rec.Data["tax_rate"])
+	}
+	if rec.Data["active"] != true {
+		t.Fatalf("active default = %#v", rec.Data["active"])
+	}
+
+	bad := &domain.ResourceTable{
+		ResourceID: "res-2",
+		TableName:  "t2",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "rate", ColumnName: "rate", FieldType: "decimal", DefaultValue: "not-a-number"},
+		},
+	}
+	if _, err := svc.Create(context.Background(), bad, domain.CreateInput{Actor: "alice", Data: map[string]any{}}); !errors.Is(err, ErrInvalidFieldValue) {
+		t.Fatalf("expected ErrInvalidFieldValue, got %v", err)
+	}
+}

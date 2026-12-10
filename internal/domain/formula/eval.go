@@ -388,6 +388,17 @@ func toDecimal(v any) (decimal.Decimal, bool) {
 		return decimal.New(x, 0), true
 	case float64:
 		return decimalFromFloat(x)
+	case string:
+		if d, err := decimal.FromString(x); err == nil {
+			return d, true
+		}
+	case StringValue:
+		// Decimal fields arrive from JSON payloads as strings (and map
+		// contexts wrap them as StringValue) to preserve arbitrary precision;
+		// numeric operators accept them like numbers.
+		if d, err := decimal.FromString(string(x)); err == nil {
+			return d, true
+		}
 	case json.Number:
 		if i, err := x.Int64(); err == nil {
 			return decimal.New(i, 0), true
@@ -400,14 +411,17 @@ func toDecimal(v any) (decimal.Decimal, bool) {
 }
 
 func add(left, right any) (any, error) {
-	if l, lok := toDecimal(left); lok {
-		if r, rok := toDecimal(right); rok {
-			return l.Add(r), nil
-		}
-	}
+	// String concatenation wins when both operands are strings so numeric
+	// looking strings keep the language's string semantics; arithmetic with a
+	// numeric operand still treats decimal strings as numbers.
 	if l, ok := left.(StringValue); ok {
 		if r, ok := right.(StringValue); ok {
 			return l + r, nil
+		}
+	}
+	if l, lok := toDecimal(left); lok {
+		if r, rok := toDecimal(right); rok {
+			return l.Add(r), nil
 		}
 	}
 	return nil, fmt.Errorf("cannot add %T and %T", left, right)

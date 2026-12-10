@@ -12,6 +12,7 @@ import (
 // WorkflowService is the application service for workflow operations.
 type WorkflowService interface {
 	RegisterDefinition(ctx context.Context, def domainwf.Definition, actor string) (*domainwf.Definition, error)
+	ListDefinitionsByResource(ctx context.Context, resourceID string) ([]domainwf.Definition, error)
 	Start(ctx context.Context, workflowID, documentID, actor string) (*domainwf.Instance, error)
 	Transition(ctx context.Context, instanceID, action, actor, idempotencyKey string) (*domainwf.Instance, *domainwf.History, error)
 	GetInstance(ctx context.Context, instanceID string) (*domainwf.Instance, error)
@@ -20,6 +21,7 @@ type WorkflowService interface {
 
 func (h *Handler) registerWorkflowRoutes() {
 	h.router.HandleFunc("POST /workflows", h.registerWorkflow)
+	h.router.HandleFunc("GET /workflows", h.listWorkflows)
 	h.router.HandleFunc("POST /workflows/{id}/instances", h.startWorkflow)
 	h.router.HandleFunc("GET /workflows/instances/{id}", h.getWorkflowInstance)
 	h.router.HandleFunc("GET /workflows/instances/{id}/history", h.listWorkflowHistory)
@@ -51,6 +53,16 @@ func (h *Handler) registerWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, def)
+}
+
+func (h *Handler) listWorkflows(w http.ResponseWriter, r *http.Request) {
+	resourceID := r.URL.Query().Get("resourceId")
+	defs, err := h.workflows.ListDefinitionsByResource(r.Context(), resourceID)
+	if err != nil {
+		mapWorkflowError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"workflows": defs})
 }
 
 func (h *Handler) startWorkflow(w http.ResponseWriter, r *http.Request) {

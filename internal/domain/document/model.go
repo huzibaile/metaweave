@@ -12,6 +12,7 @@ type ColumnMapping struct {
 	FieldType           string
 	Formula             string
 	Required            bool
+	DefaultValue        string
 	ReferenceResourceID string
 }
 
@@ -49,6 +50,7 @@ type TableColumn struct {
 	ColumnType          string
 	Formula             string
 	Required            bool
+	DefaultValue        string
 	ReferenceResourceID string
 	CreatedAt           time.Time
 }

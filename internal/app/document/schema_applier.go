@@ -99,6 +99,7 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 			ColumnType:          string(f.FieldType),
 			Formula:             f.Formula,
 			Required:            f.Required,
+			DefaultValue:        f.DefaultValue,
 			ReferenceResourceID: f.ReferenceResourceID,
 			CreatedAt:           time.Now().UTC(),
 		}); err != nil {
@@ -110,6 +111,7 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 			FieldType:           string(f.FieldType),
 			Formula:             f.Formula,
 			Required:            f.Required,
+			DefaultValue:        f.DefaultValue,
 			ReferenceResourceID: f.ReferenceResourceID,
 		})
 	}

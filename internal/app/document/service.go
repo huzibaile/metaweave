@@ -21,6 +21,7 @@ import (
 var (
 	ErrUnknownField       = errors.New("unknown field")
 	ErrRequiredField      = errors.New("required field missing")
+	ErrInvalidFieldValue  = errors.New("invalid field value")
 	ErrRecordNotFound     = errors.New("record not found")
 	ErrVersionConflict    = errors.New("version conflict")
 	ErrInvalidFormula     = errors.New("invalid formula")
@@ -174,6 +175,13 @@ func (s *Service) prepareData(ctx context.Context, table *domain.ResourceTable, 
 		if c.Formula != "" {
 			continue
 		}
+		if v, ok := data[c.FieldLogicalID]; (!ok || v == nil) && c.DefaultValue != "" {
+			defaultValue, err := parseFieldDefault(c)
+			if err != nil {
+				return nil, fmt.Errorf("%w %q: %v", ErrInvalidFieldValue, c.FieldLogicalID, err)
+			}
+			data[c.FieldLogicalID] = defaultValue
+		}
 		if c.Required {
 			if v, ok := data[c.FieldLogicalID]; !ok || v == nil {
 				return nil, fmt.Errorf("%w %q", ErrRequiredField, c.FieldLogicalID)
@@ -194,6 +202,33 @@ func (s *Service) prepareData(ctx context.Context, table *domain.ResourceTable, 
 		return nil, err
 	}
 	return data, nil
+}
+
+// parseFieldDefault converts a metadata default value string into the value
+// stored in the JSONB payload. Integers become numbers; decimals stay as
+// strings so they keep arbitrary precision; everything else stays a string.
+func parseFieldDefault(c domain.ColumnMapping) (any, error) {
+	switch metadata.FieldType(c.FieldType) {
+	case metadata.FieldTypeInteger:
+		v, err := strconv.ParseInt(strings.TrimSpace(c.DefaultValue), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("integer default %q", c.DefaultValue)
+		}
+		return v, nil
+	case metadata.FieldTypeBoolean:
+		v, err := strconv.ParseBool(strings.TrimSpace(c.DefaultValue))
+		if err != nil {
+			return nil, fmt.Errorf("boolean default %q", c.DefaultValue)
+		}
+		return v, nil
+	case metadata.FieldTypeDecimal:
+		if _, err := decimal.FromString(strings.TrimSpace(c.DefaultValue)); err != nil {
+			return nil, fmt.Errorf("decimal default %q", c.DefaultValue)
+		}
+		return strings.TrimSpace(c.DefaultValue), nil
+	default:
+		return c.DefaultValue, nil
+	}
 }
 
 // applyFormulas recomputes every formula column in dependency order and

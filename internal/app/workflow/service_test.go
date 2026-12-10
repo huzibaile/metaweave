@@ -52,6 +52,16 @@ func (f *fakeRepo) GetDefinitionByResourceLogical(ctx context.Context, resourceI
 	return nil, nil
 }
 
+func (f *fakeRepo) ListDefinitionsByResource(ctx context.Context, resourceID string) ([]domain.Definition, error) {
+	out := make([]domain.Definition, 0, 1)
+	for _, existing := range f.defs {
+		if existing.ResourceID == resourceID {
+			out = append(out, *existing)
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeRepo) UpdateDefinition(ctx context.Context, d *domain.Definition) error {
 	f.defs[d.ID] = d
 	return nil
