@@ -19,15 +19,6 @@ func writeJSON(w http.ResponseWriter, status int, response any) {
 	RespondJSON(w, status, response)
 }
 
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	RespondJSON(w, status, errorResponse{Code: code, Message: message})
-}
-
-type errorResponse struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
 type statusResponse struct {
 	Status string `json:"status"`
 	Error  string `json:"error,omitempty"`

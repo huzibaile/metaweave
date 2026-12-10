@@ -21,7 +21,6 @@ type mockWorkflowService struct {
 	err       error
 	lastActor string
 	lastKey   string
-	lastState string
 }
 
 func (m *mockWorkflowService) RegisterDefinition(ctx context.Context, def domainwf.Definition, actor string) (*domainwf.Definition, error) {

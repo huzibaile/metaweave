@@ -1,7 +1,6 @@
 package semver
 
 import (
-	"fmt"
 	"testing"
 )
 
@@ -121,10 +120,10 @@ func TestCompareIsTotalOrder(t *testing.T) {
 		for _, b := range versions {
 			for _, c := range versions {
 				if Compare(a, b) < 0 && Compare(b, c) < 0 && Compare(a, c) >= 0 {
-					t.Fatal(fmt.Sprintf("transitivity violated: %s < %s < %s but !(%s < %s)", a, b, c, a, c))
+					t.Fatalf("transitivity violated: %s < %s < %s but !(%s < %s)", a, b, c, a, c)
 				}
 				if Compare(a, b) != -Compare(b, a) {
-					t.Fatal(fmt.Sprintf("antisymmetry violated: %s vs %s", a, b))
+					t.Fatalf("antisymmetry violated: %s vs %s", a, b)
 				}
 			}
 		}
