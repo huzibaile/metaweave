@@ -73,7 +73,11 @@ func (h *Handler) startWorkflow(w http.ResponseWriter, r *http.Request) {
 	if !decodeOrFail(w, r, &req) {
 		return
 	}
-	inst, err := h.workflows.Start(r.Context(), r.PathValue("id"), req.DocumentID, actor(r))
+	a, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	inst, err := h.workflows.Start(r.Context(), r.PathValue("id"), req.DocumentID, a)
 	if err != nil {
 		mapWorkflowError(w, err)
 		return
@@ -106,7 +110,11 @@ func (h *Handler) transitionWorkflow(w http.ResponseWriter, r *http.Request) {
 	if !decodeOrFail(w, r, &req) {
 		return
 	}
-	inst, history, err := h.workflows.Transition(r.Context(), r.PathValue("id"), req.Action, actor(r), r.Header.Get("Idempotency-Key"))
+	a, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	inst, history, err := h.workflows.Transition(r.Context(), r.PathValue("id"), req.Action, a, r.Header.Get("Idempotency-Key"))
 	if err != nil {
 		slog.Error("workflow transition failed", "instance", r.PathValue("id"), "action", req.Action, "actor", actor(r), "error", err)
 		mapWorkflowError(w, err)
