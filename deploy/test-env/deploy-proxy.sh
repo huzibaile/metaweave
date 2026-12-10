@@ -29,6 +29,10 @@ CONF_FILE="$SCRIPT_DIR/nginx/metaweave.conf"
 AUTH_DIR="$SECRET_DIR/auth"
 TLS_DIR="$SECRET_DIR/tls"
 mkdir -p "$AUTH_DIR" "$TLS_DIR"
+# nginx 以非 root 用户运行 worker，需要能进入目录并读取 htpasswd；
+# 私钥仍只允许 root（master 进程）读取。
+chmod 711 "$SECRET_DIR"
+chmod 755 "$AUTH_DIR" "$TLS_DIR"
 
 if [[ ! -s "$SECRET_DIR/proxy.password" ]]; then
   openssl rand -base64 24 | tr -d '/+=' > "$SECRET_DIR/proxy.password"
@@ -39,7 +43,7 @@ PROXY_PASSWORD="$(cat "$SECRET_DIR/proxy.password")"
 
 # 用宿主机 openssl 生成 apr1 哈希，避免依赖 httpd 镜像。
 printf '%s:%s\n' "$PROXY_USER" "$(openssl passwd -apr1 "$PROXY_PASSWORD")" > "$AUTH_DIR/htpasswd"
-chmod 600 "$AUTH_DIR/htpasswd"
+chmod 644 "$AUTH_DIR/htpasswd"
 
 if [[ ! -s "$TLS_DIR/cert.pem" || ! -s "$TLS_DIR/key.pem" ]]; then
   SUBJECT_CN="${DOMAIN:-metaweave.local}"
@@ -50,7 +54,8 @@ if [[ ! -s "$TLS_DIR/cert.pem" || ! -s "$TLS_DIR/key.pem" ]]; then
   openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
     -keyout "$TLS_DIR/key.pem" -out "$TLS_DIR/cert.pem" \
     -subj "/CN=${SUBJECT_CN}" -addext "subjectAltName=${SAN}" >/dev/null 2>&1
-  chmod 600 "$TLS_DIR/key.pem" "$TLS_DIR/cert.pem"
+  chmod 600 "$TLS_DIR/key.pem"
+  chmod 644 "$TLS_DIR/cert.pem"
   echo "generated self-signed certificate for ${SUBJECT_CN}"
 fi
 
