@@ -15,7 +15,9 @@ RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories
     # Alpine 默认 include /etc/nginx/http.d/*.conf，改为官方镜像的 conf.d 约定
     && sed -i 's|include /etc/nginx/http.d/\*.conf;|include /etc/nginx/conf.d/*.conf;|' /etc/nginx/nginx.conf \
     # Alpine 的 nginx.conf 还在根上下文 include 了 conf.d，需注释掉，否则 server 块报错
-    && sed -i '0,/^include \/etc\/nginx\/conf\.d\/\*\.conf;$/s|^include|#include|' /etc/nginx/nginx.conf \
+    && awk '/^include \/etc\/nginx\/conf\.d\/\*\.conf;$/ && !done { print "#" $0; done=1; next } { print }' \
+       /etc/nginx/nginx.conf > /etc/nginx/nginx.conf.new \
+    && mv /etc/nginx/nginx.conf.new /etc/nginx/nginx.conf \
     && mkdir -p /etc/nginx/conf.d
 
 EXPOSE 80 443
