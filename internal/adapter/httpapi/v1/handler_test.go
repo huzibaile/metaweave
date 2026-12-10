@@ -211,3 +211,20 @@ func TestDecisionEndpoint(t *testing.T) {
 		t.Fatal("expected allowed decision")
 	}
 }
+
+func TestCreatePrincipalUsesCamelCaseJSON(t *testing.T) {
+	m := &mockPermissionService{}
+	handler := NewHandler(Services{Permission: m})
+	req := httptest.NewRequest(http.MethodPost, "/principals", strings.NewReader(`{"kind":"user","name":"验收用户"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rr.Code, rr.Body.String())
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, `"id"`) || strings.Contains(body, `"ID"`) {
+		t.Fatalf("expected lowercase json keys, got %s", body)
+	}
+}
