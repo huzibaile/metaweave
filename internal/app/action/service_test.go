@@ -153,6 +153,10 @@ func (f *fakeSchema) CreateTableRelation(ctx context.Context, relation *domaindo
 	return nil
 }
 
+func (f *fakeSchema) ListParentTables(ctx context.Context, childTableName string) ([]domaindoc.ResourceTable, error) {
+	return nil, nil
+}
+
 func (f *fakeSchema) ListReferencesTo(ctx context.Context, targetResourceID string) ([]domaindoc.ReferenceColumn, error) {
 	return nil, nil
 }

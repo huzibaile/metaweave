@@ -18,6 +18,19 @@ type fakeSchemaRepository struct {
 	tables []*domain.ResourceTable
 }
 
+func (r *fakeSchemaRepository) ListParentTables(ctx context.Context, childTableName string) ([]domain.ResourceTable, error) {
+	var parents []domain.ResourceTable
+	for _, t := range r.tables {
+		for _, rel := range t.Relations {
+			if rel.ChildTableName == childTableName {
+				parents = append(parents, *t)
+				break
+			}
+		}
+	}
+	return parents, nil
+}
+
 func (r *fakeSchemaRepository) GetTable(ctx context.Context, resourceID, revisionID string) (*domain.ResourceTable, error) {
 	for _, t := range r.tables {
 		if t.ResourceID == resourceID && (revisionID == "" || t.RevisionID == revisionID) {
@@ -740,6 +753,60 @@ func TestUpdateReplacesChildren(t *testing.T) {
 	if deleted != nil && deleted.DeletedAt == nil {
 		t.Fatal("expected the replaced child to be soft-deleted")
 	}
+}
+
+func TestChildWriteRefreshesParentAggregates(t *testing.T) {
+	svc, _, _ := relationService(t)
+	master, child := relationFixture()
+	ctx := context.Background()
+
+	created, err := svc.Create(ctx, master, domain.CreateInput{
+		Actor: "alice",
+		Data: map[string]any{
+			"title": "PO-AGG",
+			"items": []any{map[string]any{"vendor": "acme", "amount": int64(10), "qty": int64(1)}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create master: %v", err)
+	}
+	assertTotal := func(want int64) {
+		t.Helper()
+		got, err := svc.Get(ctx, master, created.ID)
+		if err != nil {
+			t.Fatalf("get master: %v", err)
+		}
+		total, ok := got.Data["total"].(formula.DecimalValue)
+		if !ok || total.Cmp(decimal.New(want, 0)) != 0 {
+			t.Fatalf("expected total %d, got %v (ok=%v)", want, got.Data["total"], ok)
+		}
+	}
+	assertTotal(10)
+
+	row, err := svc.Create(ctx, child, domain.CreateInput{
+		Actor: "alice",
+		Data: map[string]any{
+			"vendor": "globex", "amount": int64(5), "qty": int64(1), "parent_id": created.ID,
+		},
+	})
+	if err != nil {
+		t.Fatalf("create child row: %v", err)
+	}
+	assertTotal(15)
+
+	updated, err := svc.Update(ctx, child, domain.UpdateInput{
+		ID: row.ID, Version: row.Version, Actor: "alice",
+		Data: map[string]any{"amount": int64(7), "qty": int64(2)},
+	})
+	if err != nil {
+		t.Fatalf("update child row: %v", err)
+	}
+	assertTotal(24)
+
+	if err := svc.Delete(ctx, child, updated.ID, "alice"); err != nil {
+		t.Fatalf("delete child row: %v", err)
+	}
+	assertTotal(10)
 }
 
 func TestDeleteMasterWithChildrenRejected(t *testing.T) {

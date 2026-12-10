@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -92,6 +93,9 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 			return fmt.Errorf("create record: %w", err)
 		}
 		if err := s.insertChildren(ctx, table, prepared); err != nil {
+			return err
+		}
+		if err := s.refreshParentAggregates(ctx, table, scalars, now, input.Actor); err != nil {
 			return err
 		}
 		s.writeAudit(ctx, input.Actor, "document.create", table.ResourceID, rec.ID, nil, auditDataWithCounts(rec.Data, prepared))
@@ -419,6 +423,9 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 				return err
 			}
 		}
+		if err := s.refreshParentAggregates(ctx, table, rec.Data, now, input.Actor); err != nil {
+			return err
+		}
 		s.writeAudit(ctx, input.Actor, "document.update", table.ResourceID, rec.ID, before, auditDataWithCounts(rec.Data, nil))
 		return nil
 	}); err != nil {
@@ -576,6 +583,9 @@ func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, a
 		if err := s.records.SoftDelete(ctx, table.TableName, id, actor, now); err != nil {
 			return err
 		}
+		if err := s.refreshParentAggregates(ctx, table, rec.Data, now, actor); err != nil {
+			return err
+		}
 		s.writeAudit(ctx, actor, "document.delete", table.ResourceID, id,
 			map[string]any{"docstatus": rec.DocStatus}, nil)
 		return nil
@@ -584,6 +594,85 @@ func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, a
 	}
 	rec.DeletedAt = &now
 	return nil
+}
+
+// refreshParentAggregates 在明细行变更后重算所有以本表为
+// 明细的主表聚合公式。与明细变更处于同一事务；派生字段
+// 无变化时不写库，避免无意义的版本递增。
+func (s *Service) refreshParentAggregates(ctx context.Context, childTable *domain.ResourceTable, childData map[string]any, now time.Time, actor string) error {
+	if len(childData) == 0 {
+		return nil
+	}
+	parents, err := s.schema.ListParentTables(ctx, childTable.TableName)
+	if err != nil {
+		return fmt.Errorf("list parent tables: %w", err)
+	}
+	for i := range parents {
+		parent := &parents[i]
+		rel, ok := childRelation(parent, childTable.TableName)
+		if !ok {
+			continue
+		}
+		ownerID, _ := childData[rel.OwnerField].(string)
+		if strings.TrimSpace(ownerID) == "" {
+			continue
+		}
+		parentRec, err := s.records.GetByID(ctx, parent.TableName, ownerID)
+		if err != nil {
+			if errors.Is(err, domain.ErrRecordNotFound) {
+				continue
+			}
+			return fmt.Errorf("load parent record: %w", err)
+		}
+		if parentRec == nil {
+			continue
+		}
+		rows, err := s.records.ListByOwner(ctx, rel.ChildTableName, rel.OwnerField, ownerID)
+		if err != nil {
+			return fmt.Errorf("list child rows: %w", err)
+		}
+		data := make(map[string]any, len(parentRec.Data))
+		for k, v := range parentRec.Data {
+			data[k] = v
+		}
+		if err := s.applyFormulas(parent, data, map[string][]map[string]any{rel.Name: existingRowsData(rows)}); err != nil {
+			return err
+		}
+		if !formulaFieldsChanged(parent, parentRec.Data, data) {
+			continue
+		}
+		parentRec.Data = data
+		parentRec.Version++
+		parentRec.UpdatedAt = now
+		parentRec.UpdatedBy = actor
+		if err := s.records.Update(ctx, parent.TableName, parentRec); err != nil {
+			return mapRecordError(err)
+		}
+	}
+	return nil
+}
+
+// childRelation 返回主表中指向给定明细表的绑定。
+func childRelation(parent *domain.ResourceTable, childTableName string) (domain.TableRelation, bool) {
+	for _, rel := range parent.Relations {
+		if rel.ChildTableName == childTableName {
+			return rel, true
+		}
+	}
+	return domain.TableRelation{}, false
+}
+
+// formulaFieldsChanged 报告公式字段是否发生变化。
+func formulaFieldsChanged(table *domain.ResourceTable, before, after map[string]any) bool {
+	for _, col := range table.Columns {
+		if col.Formula == "" {
+			continue
+		}
+		if !reflect.DeepEqual(before[col.FieldLogicalID], after[col.FieldLogicalID]) {
+			return true
+		}
+	}
+	return false
 }
 
 // Batch 对至多 MaxBatchSize 个文档应用一个生命周期动作。每个条目

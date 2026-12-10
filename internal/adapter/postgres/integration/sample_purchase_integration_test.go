@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 
 	postgresaudit "metaweave/internal/adapter/postgres/audit"
@@ -68,6 +69,13 @@ func assertMoney(t *testing.T, value any, want string) {
 		got = decimal.New(int64(v), 0)
 	case int64:
 		got = decimal.New(v, 0)
+	case float64:
+		// JSONB 读取的十进制数以最短十进制表示还原，
+		// 避免二进制小数带来的显示误差。
+		got, err = decimal.FromString(strconv.FormatFloat(v, 'f', -1, 64))
+		if err != nil {
+			t.Fatalf("invalid float %v: %v", v, err)
+		}
 	case json.Number:
 		got, err = decimal.FromString(v.String())
 		if err != nil {
@@ -236,4 +244,104 @@ func TestPurchaseRequestSamplePackage(t *testing.T) {
 	if audits < 3 {
 		t.Fatalf("expected audit rows for create + two transitions, got %d", audits)
 	}
+}
+
+// TestChildWritesRefreshParentAggregates 验证通过明细资源
+// 独立新增、修改、删除明细行后，主表聚合公式
+// （行金额合计、税额、总计）会被重算。
+func TestChildWritesRefreshParentAggregates(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+
+	metaRepo := postgresmeta.NewRepository(pool)
+	permRepo := postgresperm.NewRepository(pool)
+	workflowRepo := postgresworkflow.NewRepository(pool)
+	docSchemaRepo := postgresdoc.NewSchemaRepository(pool)
+	docRecordRepo := postgresdoc.NewRecordRepository(pool)
+	auditService := auditsvc.NewService(postgresaudit.NewRepository(pool))
+	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
+	seedSink := seeding.New(permRepo, workflowRepo)
+	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier, appsvc.WithSeedSink(seedSink))
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
+
+	ctx := context.Background()
+	raw := repoFile(t, "samples/purchase-request/package.json")
+	if _, err := metaService.InstallPackage(ctx, raw, "admin"); err != nil {
+		t.Fatalf("install sample package: %v", err)
+	}
+	pkg, err := metaRepo.GetPackageByNamespace(ctx, "purchase")
+	if err != nil || pkg == nil {
+		t.Fatalf("get package: %v", err)
+	}
+	request, err := metaRepo.GetResourceByLogicalID(ctx, pkg.ID, "purchase_request")
+	if err != nil || request == nil {
+		t.Fatalf("get request resource: %v", err)
+	}
+	lineRes, err := metaRepo.GetResourceByLogicalID(ctx, pkg.ID, "purchase_request_line")
+	if err != nil || lineRes == nil {
+		t.Fatalf("get line resource: %v", err)
+	}
+	parentTable, err := docSchemaRepo.GetTable(ctx, request.ID, "")
+	if err != nil || parentTable == nil {
+		t.Fatalf("get request table: %v", err)
+	}
+	lineTable, err := docSchemaRepo.GetTable(ctx, lineRes.ID, "")
+	if err != nil || lineTable == nil {
+		t.Fatalf("get line table: %v", err)
+	}
+
+	rec, err := docService.Create(ctx, parentTable, domaindoc.CreateInput{
+		Data: map[string]any{
+			"title": "Refresh", "department": "Facilities", "requester": "alice",
+			"lines": []map[string]any{
+				{"item_name": "chair", "qty": 2, "unit_price": "10"},
+			},
+		},
+		Actor: "admin",
+	})
+	if err != nil {
+		t.Fatalf("create request: %v", err)
+	}
+	assertMoney(t, rec.Data["total_amount"], "20")
+
+	extra, err := docService.Create(ctx, lineTable, domaindoc.CreateInput{
+		Data: map[string]any{
+			"parent_id": rec.ID, "item_name": "extra", "qty": 3, "unit_price": "5",
+		},
+		Actor: "admin",
+	})
+	if err != nil {
+		t.Fatalf("create extra line: %v", err)
+	}
+	refreshed, err := docService.Get(ctx, parentTable, rec.ID)
+	if err != nil {
+		t.Fatalf("get refreshed request: %v", err)
+	}
+	assertMoney(t, refreshed.Data["total_amount"], "35")
+	assertMoney(t, refreshed.Data["grand_total"], "39.55")
+
+	updated, err := docService.Update(ctx, lineTable, domaindoc.UpdateInput{
+		ID: extra.ID, Version: extra.Version, Actor: "admin",
+		Data: map[string]any{"qty": 1},
+	})
+	if err != nil {
+		t.Fatalf("update extra line: %v", err)
+	}
+	refreshed, err = docService.Get(ctx, parentTable, rec.ID)
+	if err != nil {
+		t.Fatalf("get refreshed request: %v", err)
+	}
+	assertMoney(t, refreshed.Data["total_amount"], "25")
+	assertMoney(t, refreshed.Data["grand_total"], "28.25")
+
+	if err := docService.Delete(ctx, lineTable, updated.ID, "admin"); err != nil {
+		t.Fatalf("delete extra line: %v", err)
+	}
+	refreshed, err = docService.Get(ctx, parentTable, rec.ID)
+	if err != nil {
+		t.Fatalf("get refreshed request: %v", err)
+	}
+	assertMoney(t, refreshed.Data["total_amount"], "20")
+	assertMoney(t, refreshed.Data["grand_total"], "22.6")
 }

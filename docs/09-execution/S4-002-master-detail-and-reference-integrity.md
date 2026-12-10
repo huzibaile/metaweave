@@ -83,3 +83,13 @@ go test -tags integration ./internal/adapter/postgres/integration -run 'Document
 - 跨包 reference、物理外键、级联删除、组织数据范围与关系编辑 UI 仍按 ADR-025 非目标暂缓（DEF-020 关闭判据已按"受控完整性"口径满足）。
 - 删除主文档依赖明细先被删除；"级联删除/占用提示"留待产品确认。
 - 文档列表与按关系查询仍属 DEF-019。
+
+## 补充（2026-12-11）：明细独立写入后的聚合刷新
+
+主文档写入路径会重算聚合公式；明细行经明细资源接口独立新增、修改、删除时不经过主文档写入，聚合值会滞后。按 ADR-027 补齐：
+
+- 迁移 `000013` 为 `mw_resource_table_relation.child_table_name` 建索引；
+- `SchemaRepository.ListParentTables` 按明细表反查主表；
+- `document.Create/Update/Delete` 在明细写入的同一事务内重算所有父表聚合，仅当聚合值变化时递增父版本；
+- 派生值重算不写审计，理由见 ADR-027；
+- 单元 `TestChildWriteRefreshesParentAggregates`、集成 `TestChildWritesRefreshParentAggregates` 覆盖新增/修改/删除三条路径。
