@@ -155,6 +155,12 @@ cat ~/metaweave/secrets/proxy.password
 
 # 有域名与证书后（证书放到 secrets/tls/{cert,key}.pem）：
 DOMAIN=metaweave.example.com bash deploy/test-env/deploy-proxy.sh
+# 无法从 Docker Hub 拉取 nginx 镜像时，先用阿里云镜像源构建本地镜像：
+curl -fL -o /tmp/alpine-rootfs.tgz \
+  https://mirrors.aliyun.com/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.8-x86_64.tar.gz
+docker import /tmp/alpine-rootfs.tgz alpine:local
+docker build -t metaweave-nginx:local deploy/test-env/nginx
+METAWEAVE_NGINX_IMAGE=metaweave-nginx:local bash deploy/test-env/deploy-proxy.sh
 ```
 
 - 80 端口 301 跳转到 443；443 启用 TLS 1.2/1.3、Basic Auth，并反代到 `127.0.0.1:8080`。

@@ -16,8 +16,7 @@
 set -euo pipefail
 
 CONTAINER="${CONTAINER:-metaweave-proxy}"
-IMAGE="${IMAGE:-nginx:stable-alpine}"
-HTPASSWD_IMAGE="${HTPASSWD_IMAGE:-httpd:2.4-alpine}"
+IMAGE="${METAWEAVE_NGINX_IMAGE:-${IMAGE:-nginx:stable-alpine}}"
 SECRET_DIR="${SECRET_DIR:-$HOME/metaweave/secrets}"
 PROXY_USER="${PROXY_USER:-metaweave}"
 DOMAIN="${DOMAIN:-}"
@@ -38,8 +37,8 @@ if [[ ! -s "$SECRET_DIR/proxy.password" ]]; then
 fi
 PROXY_PASSWORD="$(cat "$SECRET_DIR/proxy.password")"
 
-docker run --rm "$HTPASSWD_IMAGE" \
-  htpasswd -nbB "$PROXY_USER" "$PROXY_PASSWORD" > "$AUTH_DIR/htpasswd"
+# 用宿主机 openssl 生成 apr1 哈希，避免依赖 httpd 镜像。
+printf '%s:%s\n' "$PROXY_USER" "$(openssl passwd -apr1 "$PROXY_PASSWORD")" > "$AUTH_DIR/htpasswd"
 chmod 600 "$AUTH_DIR/htpasswd"
 
 if [[ ! -s "$TLS_DIR/cert.pem" || ! -s "$TLS_DIR/key.pem" ]]; then
@@ -48,9 +47,8 @@ if [[ ! -s "$TLS_DIR/cert.pem" || ! -s "$TLS_DIR/key.pem" ]]; then
   if [[ "$SUBJECT_CN" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
     SAN="IP:${SUBJECT_CN}"
   fi
-  docker run --rm -v "$TLS_DIR:/tls" alpine/openssl \
-    req -x509 -nodes -newkey rsa:2048 -days 365 \
-    -keyout /tls/key.pem -out /tls/cert.pem \
+  openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
+    -keyout "$TLS_DIR/key.pem" -out "$TLS_DIR/cert.pem" \
     -subj "/CN=${SUBJECT_CN}" -addext "subjectAltName=${SAN}" >/dev/null 2>&1
   chmod 600 "$TLS_DIR/key.pem" "$TLS_DIR/cert.pem"
   echo "generated self-signed certificate for ${SUBJECT_CN}"
