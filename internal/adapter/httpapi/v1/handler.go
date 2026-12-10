@@ -39,6 +39,15 @@ type DocumentServices struct {
 	Service DocumentService
 }
 
+// Services groups the application services the v1 API depends on.
+type Services struct {
+	Metadata   MetadataService
+	Permission PermissionService
+	Documents  DocumentServices
+	Actions    ActionService
+	Workflows  WorkflowService
+}
+
 // Handler is the v1 API handler.
 type Handler struct {
 	router     *http.ServeMux
@@ -50,14 +59,14 @@ type Handler struct {
 }
 
 // NewHandler creates a v1 handler.
-func NewHandler(metadata MetadataService, permission PermissionService, documents DocumentServices, actions ActionService, workflows WorkflowService) http.Handler {
+func NewHandler(services Services) http.Handler {
 	h := &Handler{
 		router:     http.NewServeMux(),
-		metadata:   metadata,
-		permission: permission,
-		documents:  documents,
-		actions:    actions,
-		workflows:  workflows,
+		metadata:   services.Metadata,
+		permission: services.Permission,
+		documents:  services.Documents,
+		actions:    services.Actions,
+		workflows:  services.Workflows,
 	}
 
 	// Metadata endpoints
@@ -95,8 +104,7 @@ func (h *Handler) registerPackage(w http.ResponseWriter, r *http.Request) {
 		Name      string `json:"name"`
 		Kind      string `json:"kind"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	p := domainmeta.Package{
@@ -121,8 +129,7 @@ func (h *Handler) registerResource(w http.ResponseWriter, r *http.Request) {
 		Label       string `json:"label"`
 		PluralLabel string `json:"pluralLabel"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	res := domainmeta.Resource{
@@ -156,8 +163,7 @@ func (h *Handler) registerField(w http.ResponseWriter, r *http.Request) {
 		ReferenceResourceID string `json:"referenceResourceId"`
 		SortOrder           int    `json:"sortOrder"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	f := domainmeta.Field{
@@ -187,8 +193,7 @@ func (h *Handler) publishPackage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Version string `json:"version"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	record, err := h.metadata.PublishPackage(r.Context(), id, req.Version, actor(r))
@@ -216,8 +221,7 @@ func (h *Handler) createPrincipal(w http.ResponseWriter, r *http.Request) {
 		Name  string `json:"name"`
 		Email string `json:"email"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	p := domainperm.Principal{
@@ -239,8 +243,7 @@ func (h *Handler) createRole(w http.ResponseWriter, r *http.Request) {
 		Name        string `json:"name"`
 		Description string `json:"description"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	role := domainperm.Role{Name: req.Name, Description: req.Description}
@@ -257,8 +260,7 @@ func (h *Handler) assignRole(w http.ResponseWriter, r *http.Request) {
 		PrincipalID string `json:"principalId"`
 		RoleID      string `json:"roleId"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	if err := h.permission.AssignRole(r.Context(), req.PrincipalID, req.RoleID, actor(r)); err != nil {
@@ -275,8 +277,7 @@ func (h *Handler) createGrant(w http.ResponseWriter, r *http.Request) {
 		Action     string `json:"action"`
 		Effect     string `json:"effect"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	g := domainperm.Grant{
@@ -303,7 +304,7 @@ func (h *Handler) getDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	decision, err := h.permission.Decide(r.Context(), principalID, resourceID, action)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "decision failed")
+		mapPermissionError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, decision)
@@ -320,6 +321,8 @@ func mapMetadataError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "resource not found")
 	case errors.Is(err, appsvc.ErrInvalidInput), errors.Is(err, appsvc.ErrValidation):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
+	case errors.Is(err, appsvc.ErrAlreadyExists):
+		writeError(w, http.StatusConflict, "already_exists", err.Error())
 	case errors.Is(err, appsvc.ErrNotPublished):
 		writeError(w, http.StatusNotFound, "not_published", "package has no published revision")
 	default:
@@ -334,6 +337,15 @@ func mapPermissionError(w http.ResponseWriter, err error) {
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")
 	}
+}
+
+// decodeOrFail decodes the JSON request body, writing a 400 response on error.
+func decodeOrFail(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := decodeJSON(w, r, dst); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+		return false
+	}
+	return true
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {

@@ -11,6 +11,13 @@ import (
 
 	domain "metaweave/internal/domain/metadata"
 	"metaweave/internal/platform/dbtx"
+	"metaweave/internal/platform/pgerr"
+)
+
+const (
+	packageColumns  = "id, namespace, name, kind, description, version, created_at, updated_at"
+	resourceColumns = "id, package_id, logical_id, name, kind, description, label, plural_label, created_at, updated_at"
+	fieldColumns    = "id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, sort_order, created_at, updated_at"
 )
 
 // Repository is a PostgreSQL-backed metadata repository.
@@ -30,13 +37,16 @@ func (r *Repository) CreatePackage(ctx context.Context, p *domain.Package) error
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query, p.ID, p.Namespace, p.Name, p.Kind, p.Description, p.Version, p.CreatedAt, p.UpdatedAt)
 	if err != nil {
+		if pgerr.IsUniqueViolation(err, "mw_package_namespace_key") {
+			return domain.ErrAlreadyExists
+		}
 		return fmt.Errorf("create package: %w", err)
 	}
 	return nil
 }
 
 func (r *Repository) GetPackageByNamespace(ctx context.Context, namespace string) (*domain.Package, error) {
-	query := `SELECT id, namespace, name, kind, description, version, created_at, updated_at FROM mw_package WHERE namespace = $1`
+	query := `SELECT ` + packageColumns + ` FROM mw_package WHERE namespace = $1`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, namespace)
 	p := &domain.Package{}
 	err := row.Scan(&p.ID, &p.Namespace, &p.Name, &p.Kind, &p.Description, &p.Version, &p.CreatedAt, &p.UpdatedAt)
@@ -50,7 +60,7 @@ func (r *Repository) GetPackageByNamespace(ctx context.Context, namespace string
 }
 
 func (r *Repository) ListPackages(ctx context.Context) ([]domain.Package, error) {
-	query := `SELECT id, namespace, name, kind, description, version, created_at, updated_at FROM mw_package ORDER BY namespace`
+	query := `SELECT ` + packageColumns + ` FROM mw_package ORDER BY namespace`
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list packages: %w", err)
@@ -64,13 +74,16 @@ func (r *Repository) CreateResource(ctx context.Context, res *domain.Resource) e
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query, res.ID, res.PackageID, res.LogicalID, res.Name, res.Kind, res.Description, res.Label, res.PluralLabel, res.CreatedAt, res.UpdatedAt)
 	if err != nil {
+		if pgerr.IsUniqueViolation(err, "mw_resource_package_id_logical_id_key") {
+			return domain.ErrAlreadyExists
+		}
 		return fmt.Errorf("create resource: %w", err)
 	}
 	return nil
 }
 
 func (r *Repository) GetResourceByLogicalID(ctx context.Context, packageID, logicalID string) (*domain.Resource, error) {
-	query := `SELECT id, package_id, logical_id, name, kind, description, label, plural_label, created_at, updated_at
+	query := `SELECT ` + resourceColumns + `
 			  FROM mw_resource WHERE package_id = $1 AND logical_id = $2`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, packageID, logicalID)
 	res := &domain.Resource{}
@@ -85,7 +98,7 @@ func (r *Repository) GetResourceByLogicalID(ctx context.Context, packageID, logi
 }
 
 func (r *Repository) ListResourcesByPackage(ctx context.Context, packageID string) ([]domain.Resource, error) {
-	query := `SELECT id, package_id, logical_id, name, kind, description, label, plural_label, created_at, updated_at
+	query := `SELECT ` + resourceColumns + `
 			  FROM mw_resource WHERE package_id = $1 ORDER BY name`
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query, packageID)
 	if err != nil {
@@ -103,13 +116,16 @@ func (r *Repository) CreateField(ctx context.Context, f *domain.Field) error {
 		f.Required, f.Unique, f.Indexed, f.DefaultValue, f.Formula,
 		nullString(f.ReferenceResourceID), f.SortOrder, f.CreatedAt, f.UpdatedAt)
 	if err != nil {
+		if pgerr.IsUniqueViolation(err, "mw_field_resource_id_logical_id_key") {
+			return domain.ErrAlreadyExists
+		}
 		return fmt.Errorf("create field: %w", err)
 	}
 	return nil
 }
 
 func (r *Repository) ListFieldsByResource(ctx context.Context, resourceID string) ([]domain.Field, error) {
-	query := `SELECT id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, sort_order, created_at, updated_at
+	query := `SELECT ` + fieldColumns + `
 			  FROM mw_field WHERE resource_id = $1 ORDER BY sort_order, name`
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query, resourceID)
 	if err != nil {
@@ -134,6 +150,9 @@ func (r *Repository) CreateRevision(ctx context.Context, rev *domain.Revision) e
 			  VALUES ($1, $2, $3, $4, $5, $6)`
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query, rev.ID, rev.PackageID, rev.Version, rev.Snapshot, rev.CreatedAt, rev.CreatedBy)
 	if err != nil {
+		if pgerr.IsUniqueViolation(err, "mw_metadata_revision_package_id_version_key") {
+			return domain.ErrAlreadyExists
+		}
 		return fmt.Errorf("create revision: %w", err)
 	}
 	return nil
@@ -210,7 +229,7 @@ func (r *Repository) LoadPublishedPackage(ctx context.Context, packageID string)
 }
 
 func (r *Repository) loadPackage(ctx context.Context, packageID string) (*domain.Package, error) {
-	query := `SELECT id, namespace, name, kind, description, version, created_at, updated_at FROM mw_package WHERE id = $1`
+	query := `SELECT ` + packageColumns + ` FROM mw_package WHERE id = $1`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, packageID)
 	p := &domain.Package{}
 	err := row.Scan(&p.ID, &p.Namespace, &p.Name, &p.Kind, &p.Description, &p.Version, &p.CreatedAt, &p.UpdatedAt)

@@ -3,7 +3,6 @@ package metadata
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,13 +11,14 @@ import (
 	"metaweave/internal/domain/audit"
 	"metaweave/internal/domain/formula"
 	domain "metaweave/internal/domain/metadata"
+	"metaweave/internal/platform/dbtx"
 	"metaweave/internal/platform/id"
 )
 
 // Common errors.
 var (
 	ErrNotFound      = errors.New("metadata not found")
-	ErrAlreadyExists = errors.New("metadata already exists")
+	ErrAlreadyExists = domain.ErrAlreadyExists
 	ErrInvalidInput  = errors.New("invalid metadata input")
 	ErrNotPublished  = errors.New("package has no published revision")
 	ErrValidation    = errors.New("metadata validation failed")
@@ -63,7 +63,7 @@ func (s *Service) RegisterPackage(ctx context.Context, p domain.Package, actor s
 	if err := s.repo.CreatePackage(ctx, &p); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, "package.register", "mw_package", p.ID, "allow", nil, packageToMap(p), "")
+	s.writeAudit(ctx, actor, "package.register", audit.ResourceKindPackage, p.ID, audit.EffectAllow, nil, packageToMap(p), "")
 	return &p, nil
 }
 
@@ -78,7 +78,7 @@ func (s *Service) RegisterResource(ctx context.Context, r domain.Resource, actor
 	if err := s.repo.CreateResource(ctx, &r); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, "resource.register", "mw_resource", r.ID, "allow", nil, resourceToMap(r), "")
+	s.writeAudit(ctx, actor, "resource.register", audit.ResourceKindResource, r.ID, audit.EffectAllow, nil, resourceToMap(r), "")
 	return &r, nil
 }
 
@@ -93,7 +93,7 @@ func (s *Service) RegisterField(ctx context.Context, f domain.Field, actor strin
 	if err := s.repo.CreateField(ctx, &f); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, "field.register", "mw_field", f.ID, "allow", nil, fieldToMap(f), "")
+	s.writeAudit(ctx, actor, "field.register", audit.ResourceKindField, f.ID, audit.EffectAllow, nil, fieldToMap(f), "")
 	return &f, nil
 }
 
@@ -117,10 +117,7 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 		return nil, err
 	}
 
-	snapshot, err := buildSnapshot(pkg)
-	if err != nil {
-		return nil, err
-	}
+	snapshot := buildSnapshot(pkg)
 
 	rev := domain.Revision{
 		ID:        id.New(),
@@ -139,7 +136,7 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 		PublishedBy: actor,
 	}
 
-	err = s.runInTx(ctx, func(ctx context.Context) error {
+	err = dbtx.RunInTxOn(ctx, s.repo, func(ctx context.Context) error {
 		if err := s.repo.CreateRevision(ctx, &rev); err != nil {
 			return err
 		}
@@ -153,7 +150,7 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 				}
 			}
 		}
-		s.writeAudit(ctx, actor, "package.publish", "mw_package", packageID, "allow", nil, map[string]any{
+		s.writeAudit(ctx, actor, "package.publish", audit.ResourceKindPackage, packageID, audit.EffectAllow, nil, map[string]any{
 			"version":    version,
 			"revisionId": rev.ID,
 		}, "")
@@ -163,17 +160,6 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 		return nil, err
 	}
 	return &pr, nil
-}
-
-// runInTx runs fn in a transaction when the repository supports one, and
-// directly otherwise (in-memory fakes used by unit tests).
-func (s *Service) runInTx(ctx context.Context, fn func(context.Context) error) error {
-	if tx, ok := s.repo.(interface {
-		RunInTx(context.Context, func(context.Context) error) error
-	}); ok {
-		return tx.RunInTx(ctx, fn)
-	}
-	return fn(ctx)
 }
 
 // GetPublishedResourceSchema returns the published metadata for a resource.
@@ -197,6 +183,9 @@ func (s *Service) GetPublishedResourceSchema(ctx context.Context, packageNamespa
 	rev, err := s.repo.GetRevision(ctx, pub.RevisionID)
 	if err != nil {
 		return nil, err
+	}
+	if rev == nil {
+		return nil, ErrNotPublished
 	}
 
 	return extractResourceUISchema(rev.Snapshot, resourceLogicalID)
@@ -230,6 +219,9 @@ func validatePackage(p domain.Package) error {
 	if strings.TrimSpace(p.Name) == "" {
 		return fmt.Errorf("%w: name is required", ErrInvalidInput)
 	}
+	if !p.Kind.Valid() {
+		return fmt.Errorf("%w: unsupported package kind %q", ErrInvalidInput, p.Kind)
+	}
 	return nil
 }
 
@@ -245,6 +237,9 @@ func validateResource(r domain.Resource) error {
 	}
 	if strings.TrimSpace(r.Name) == "" {
 		return fmt.Errorf("%w: name is required", ErrInvalidInput)
+	}
+	if !r.Kind.Valid() {
+		return fmt.Errorf("%w: unsupported resource kind %q", ErrInvalidInput, r.Kind)
 	}
 	return nil
 }
@@ -281,12 +276,17 @@ func validateField(f domain.Field) error {
 func validateForPublish(pkg *domain.PublishedPackage) error {
 	seen := make(map[string]struct{})
 	byResource := make(map[string]map[string]string)
+	knownByResource := make(map[string]map[string]struct{})
 	for _, f := range pkg.Fields {
 		key := f.ResourceID + "/" + f.LogicalID
 		if _, exists := seen[key]; exists {
 			return fmt.Errorf("%w: duplicate field logicalId %q in resource %q", ErrValidation, f.LogicalID, f.ResourceID)
 		}
 		seen[key] = struct{}{}
+		if knownByResource[f.ResourceID] == nil {
+			knownByResource[f.ResourceID] = make(map[string]struct{})
+		}
+		knownByResource[f.ResourceID][f.LogicalID] = struct{}{}
 		if f.FieldType == domain.FieldTypeFormula {
 			if byResource[f.ResourceID] == nil {
 				byResource[f.ResourceID] = make(map[string]string)
@@ -296,11 +296,9 @@ func validateForPublish(pkg *domain.PublishedPackage) error {
 	}
 
 	for resourceID, formulas := range byResource {
-		known := make(map[string]struct{})
-		for _, f := range pkg.Fields {
-			if f.ResourceID == resourceID {
-				known[f.LogicalID] = struct{}{}
-			}
+		known := knownByResource[resourceID]
+		if known == nil {
+			known = map[string]struct{}{}
 		}
 		for logicalID, expr := range formulas {
 			node, err := formula.NewParser(expr).Parse()
@@ -320,7 +318,7 @@ func validateForPublish(pkg *domain.PublishedPackage) error {
 	return nil
 }
 
-func buildSnapshot(pkg *domain.PublishedPackage) (map[string]any, error) {
+func buildSnapshot(pkg *domain.PublishedPackage) map[string]any {
 	snapshot := map[string]any{
 		"package": packageToMap(pkg.Package),
 	}
@@ -335,7 +333,7 @@ func buildSnapshot(pkg *domain.PublishedPackage) (map[string]any, error) {
 		fields = append(fields, fieldToMap(f))
 	}
 	snapshot["fields"] = fields
-	return snapshot, nil
+	return snapshot
 }
 
 func extractResourceUISchema(snapshot map[string]any, resourceLogicalID string) (*UISchema, error) {
@@ -452,12 +450,6 @@ func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceK
 	if s.audit == nil {
 		return
 	}
-	afterJSON, _ := json.Marshal(after)
-	beforeJSON, _ := json.Marshal(before)
-	var beforeMap map[string]any
-	var afterMap map[string]any
-	json.Unmarshal(beforeJSON, &beforeMap)
-	json.Unmarshal(afterJSON, &afterMap)
 	_ = s.audit.Write(ctx, audit.Record{
 		Timestamp:    s.now(),
 		PrincipalID:  principalID,
@@ -465,8 +457,8 @@ func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceK
 		ResourceKind: resourceKind,
 		ResourceID:   resourceID,
 		Effect:       effect,
-		Before:       beforeMap,
-		After:        afterMap,
+		Before:       before,
+		After:        after,
 		Message:      msg,
 	})
 }

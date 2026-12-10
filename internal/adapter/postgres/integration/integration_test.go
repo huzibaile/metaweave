@@ -415,7 +415,7 @@ func publishArticle(t *testing.T, pool *pgxpool.Pool) (*appsvc.Service, *domainm
 	auditService := auditsvc.NewService(auditRepo)
 	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
 	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
-	permService := permsvc.NewService(permRepo)
+	permService := permsvc.NewService(permRepo, permsvc.WithAudit(auditService))
 	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
 
 	ctx := context.Background()

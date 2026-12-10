@@ -35,8 +35,7 @@ func (h *Handler) registerWorkflow(w http.ResponseWriter, r *http.Request) {
 		States       []domainwf.State      `json:"states"`
 		Transitions  []domainwf.Transition `json:"transitions"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	def, err := h.workflows.RegisterDefinition(r.Context(), domainwf.Definition{
@@ -58,8 +57,7 @@ func (h *Handler) startWorkflow(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		DocumentID string `json:"documentId"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	inst, err := h.workflows.Start(r.Context(), r.PathValue("id"), req.DocumentID, actor(r))
@@ -92,8 +90,7 @@ func (h *Handler) transitionWorkflow(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Action string `json:"action"`
 	}
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	inst, history, err := h.workflows.Transition(r.Context(), r.PathValue("id"), req.Action, actor(r), r.Header.Get("Idempotency-Key"))

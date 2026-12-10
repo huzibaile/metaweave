@@ -526,7 +526,7 @@ func TestLifecycleWritesAuditEvents(t *testing.T) {
 		t.Fatalf("delete: %v", err)
 	}
 
-	want := []string{"document.submit", "document.cancel", "document.archive", "document.unarchive", "document.delete"}
+	want := []string{"document.create", "document.submit", "document.cancel", "document.archive", "document.unarchive", "document.delete"}
 	if len(auditWriter.records) != len(want) {
 		t.Fatalf("expected %d audit events, got %d", len(want), len(auditWriter.records))
 	}
@@ -537,17 +537,17 @@ func TestLifecycleWritesAuditEvents(t *testing.T) {
 	}
 }
 
-func TestAuditFailureAbortsLifecycle(t *testing.T) {
+func TestAuditFailureDoesNotAbortLifecycle(t *testing.T) {
 	auditWriter := &fakeAuditWriter{failWith: errors.New("audit down")}
 	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository(), auditWriter)
 	table := lifecycleTable()
 	ctx := context.Background()
 	rec := createLifecycleDoc(t, svc, table)
 
-	if _, err := svc.Submit(ctx, table, rec.ID, rec.Version, "admin"); err == nil {
-		t.Fatal("expected submit to fail when audit fails")
+	if _, err := svc.Submit(ctx, table, rec.ID, rec.Version, "admin"); err != nil {
+		t.Fatalf("expected submit to succeed despite audit failure, got %v", err)
 	}
-	if got, err := svc.Get(ctx, table, rec.ID); err != nil || got.DocStatus != domain.DocStatusDraft {
-		t.Fatalf("expected document to stay draft, got %+v err=%v", got, err)
+	if got, err := svc.Get(ctx, table, rec.ID); err != nil || got.DocStatus != domain.DocStatusSubmitted {
+		t.Fatalf("expected document submitted, got %+v err=%v", got, err)
 	}
 }

@@ -2,10 +2,14 @@
 package metadata
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"time"
 )
+
+// ErrAlreadyExists reports a uniqueness conflict in the metadata repository.
+var ErrAlreadyExists = errors.New("metadata already exists")
 
 // PackageKind classifies a package in the platform layering.
 type PackageKind string
@@ -18,6 +22,15 @@ const (
 	PackageKindCustomerExtension PackageKind = "customer_extension"
 )
 
+// Valid reports whether the package kind is registered.
+func (k PackageKind) Valid() bool {
+	switch k {
+	case PackageKindKernel, PackageKindCommon, PackageKindIndustry, PackageKindApplication, PackageKindCustomerExtension:
+		return true
+	}
+	return false
+}
+
 // ResourceKind classifies a resource.
 type ResourceKind string
 
@@ -26,6 +39,15 @@ const (
 	ResourceKindDocument     ResourceKind = "document"
 	ResourceKindWorkflowTask ResourceKind = "workflow_task"
 )
+
+// Valid reports whether the resource kind is registered.
+func (k ResourceKind) Valid() bool {
+	switch k {
+	case ResourceKindEntity, ResourceKindDocument, ResourceKindWorkflowTask:
+		return true
+	}
+	return false
+}
 
 // FieldType is the logical data type of a field.
 type FieldType string
@@ -51,15 +73,6 @@ func (t FieldType) Valid() bool {
 	}
 	return false
 }
-
-// LifecycleState describes the state of a metadata object in design time.
-type LifecycleState string
-
-const (
-	LifecycleStateDraft      LifecycleState = "draft"
-	LifecycleStatePublished  LifecycleState = "published"
-	LifecycleStateDeprecated LifecycleState = "deprecated"
-)
 
 // Package is an installable unit of metadata and extensions.
 type Package struct {

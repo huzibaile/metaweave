@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -88,14 +89,20 @@ func serve(ctx context.Context, cfg config.Config) error {
 	auditService := auditsvc.NewService(auditRepo)
 	schemaApplier := docsvc.NewSchemaApplier(database, docSchemaRepo)
 	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
-	permService := permsvc.NewService(permRepo)
+	permService := permsvc.NewService(permRepo, permsvc.WithAudit(auditService))
 	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
 	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService, actionsvc.WithTimeout(cfg.ActionTimeout))
 	workflowService := workflowsvc.NewService(workflowRepo, permService, auditService)
 
 	relay := actionsvc.NewRelay(actionRepo, nil)
+	relayContext, stopRelay := context.WithCancel(ctx)
+	defer stopRelay()
+	var background sync.WaitGroup
+	defer background.Wait()
+	background.Add(1)
 	go func() {
-		if err := relay.Run(ctx); err != nil {
+		defer background.Done()
+		if err := relay.Run(relayContext); err != nil {
 			slog.Error("outbox relay stopped", "error", err)
 		}
 	}()

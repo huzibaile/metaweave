@@ -1,7 +1,10 @@
 // Package action defines controlled business actions and the transactional outbox.
 package action
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 // Kind identifies a built-in document command or a registered domain command.
 type Kind string
@@ -11,6 +14,9 @@ const (
 	KindDocumentUpdate Kind = "document.update"
 	KindDocumentDelete Kind = "document.delete"
 )
+
+// ErrAlreadyExists reports an action name uniqueness conflict.
+var ErrAlreadyExists = errors.New("action already exists")
 
 // Action is a registered, controlled business action.
 type Action struct {

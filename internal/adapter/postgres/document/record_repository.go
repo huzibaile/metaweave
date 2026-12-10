@@ -39,7 +39,7 @@ func (r *RecordRepository) Create(ctx context.Context, tableName string, record 
 		return fmt.Errorf("marshal data: %w", err)
 	}
 	_, err = dbtx.From(ctx, r.pool).Exec(ctx,
-		fmt.Sprintf(`INSERT INTO "%s" (id, resource_id, data, version, docstatus, created_at, updated_at, created_by, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, tableName),
+		fmt.Sprintf(`INSERT INTO %s (id, resource_id, data, version, docstatus, created_at, updated_at, created_by, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, pgx.Identifier{tableName}.Sanitize()),
 		record.ID, record.ResourceID, dataJSON, record.Version, domain.DocStatusDraft, record.CreatedAt, record.UpdatedAt, record.CreatedBy, record.UpdatedBy,
 	)
 	if err != nil {
@@ -61,7 +61,7 @@ func (r *RecordRepository) GetByID(ctx context.Context, tableName, id string) (*
 }
 
 func (r *RecordRepository) getRecord(ctx context.Context, tableName, id string, includeDeleted bool) (*domain.Record, error) {
-	query := fmt.Sprintf(`SELECT %s FROM "%s" WHERE id=$1`, recordColumns, tableName)
+	query := fmt.Sprintf(`SELECT %s FROM %s WHERE id=$1`, recordColumns, pgx.Identifier{tableName}.Sanitize())
 	if !includeDeleted {
 		query += ` AND deleted_at IS NULL`
 	}
@@ -119,7 +119,7 @@ func (r *RecordRepository) Update(ctx context.Context, tableName string, record 
 		return fmt.Errorf("marshal data: %w", err)
 	}
 	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx,
-		fmt.Sprintf(`UPDATE "%s" SET data=$1, version=$2, updated_at=$3, updated_by=$4 WHERE id=$5 AND version=$6 AND docstatus=$7 AND deleted_at IS NULL AND archived_at IS NULL`, tableName),
+		fmt.Sprintf(`UPDATE %s SET data=$1, version=$2, updated_at=$3, updated_by=$4 WHERE id=$5 AND version=$6 AND docstatus=$7 AND deleted_at IS NULL AND archived_at IS NULL`, pgx.Identifier{tableName}.Sanitize()),
 		dataJSON, record.Version, record.UpdatedAt, record.UpdatedBy, record.ID, record.Version-1, domain.DocStatusDraft,
 	)
 	if err != nil {
@@ -135,7 +135,7 @@ func (r *RecordRepository) Update(ctx context.Context, tableName string, record 
 // are not archived can be deleted.
 func (r *RecordRepository) SoftDelete(ctx context.Context, tableName, id, actor string, at time.Time) error {
 	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx,
-		fmt.Sprintf(`UPDATE "%s" SET deleted_at=$1, version=version+1, updated_at=$1, updated_by=$2 WHERE id=$3 AND deleted_at IS NULL AND archived_at IS NULL AND docstatus IN ($4,$5)`, tableName),
+		fmt.Sprintf(`UPDATE %s SET deleted_at=$1, version=version+1, updated_at=$1, updated_by=$2 WHERE id=$3 AND deleted_at IS NULL AND archived_at IS NULL AND docstatus IN ($4,$5)`, pgx.Identifier{tableName}.Sanitize()),
 		at, actor, id, domain.DocStatusDraft, domain.DocStatusCancelled,
 	)
 	if err != nil {
@@ -150,7 +150,7 @@ func (r *RecordRepository) SoftDelete(ctx context.Context, tableName, id, actor 
 // SetDocStatus applies a lifecycle transition guarded by status and version.
 func (r *RecordRepository) SetDocStatus(ctx context.Context, tableName, id string, from, to int, version int64, actor string, at time.Time) error {
 	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx,
-		fmt.Sprintf(`UPDATE "%s" SET docstatus=$1, version=version+1, updated_at=$2, updated_by=$3 WHERE id=$4 AND docstatus=$5 AND version=$6 AND deleted_at IS NULL AND archived_at IS NULL`, tableName),
+		fmt.Sprintf(`UPDATE %s SET docstatus=$1, version=version+1, updated_at=$2, updated_by=$3 WHERE id=$4 AND docstatus=$5 AND version=$6 AND deleted_at IS NULL AND archived_at IS NULL`, pgx.Identifier{tableName}.Sanitize()),
 		to, at, actor, id, from, version,
 	)
 	if err != nil {
@@ -173,7 +173,7 @@ func (r *RecordRepository) SetArchived(ctx context.Context, tableName, id string
 		guard = "archived_at IS NOT NULL"
 	}
 	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx,
-		fmt.Sprintf(`UPDATE "%s" SET archived_at=$1, version=version+1, updated_at=$2, updated_by=$3 WHERE id=$4 AND version=$5 AND deleted_at IS NULL AND %s`, tableName, guard),
+		fmt.Sprintf(`UPDATE %s SET archived_at=$1, version=version+1, updated_at=$2, updated_by=$3 WHERE id=$4 AND version=$5 AND deleted_at IS NULL AND %s`, pgx.Identifier{tableName}.Sanitize(), guard),
 		archivedAt, at, actor, id, version,
 	)
 	if err != nil {

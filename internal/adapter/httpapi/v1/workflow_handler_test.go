@@ -53,7 +53,12 @@ func (m *mockWorkflowService) History(ctx context.Context, instanceID string) ([
 }
 
 func newWorkflowTestHandler(svc *mockWorkflowService) http.Handler {
-	return NewHandler(&mockMetadataService{}, &mockPermissionService{}, DocumentServices{}, &mockActionService{}, svc)
+	return NewHandler(Services{
+		Metadata:   &mockMetadataService{},
+		Permission: &mockPermissionService{},
+		Actions:    &mockActionService{},
+		Workflows:  svc,
+	})
 }
 
 func TestRegisterWorkflowEndpoint(t *testing.T) {

@@ -1,7 +1,6 @@
 package v1
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"metaweave/internal/domain/formula"
@@ -23,8 +22,7 @@ func (h *Handler) registerFormulaRoutes() {
 
 func (h *Handler) evalFormula(w http.ResponseWriter, r *http.Request) {
 	var req evalFormulaRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	if req.Expression == "" {

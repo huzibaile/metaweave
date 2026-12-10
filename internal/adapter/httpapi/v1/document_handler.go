@@ -44,33 +44,17 @@ type createDocumentRequest struct {
 }
 
 func (h *Handler) createDocument(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	ns := r.PathValue("namespace")
-	resLogicalID := r.PathValue("resource")
-
-	schema, err := h.metadata.GetPublishedResourceSchema(ctx, ns, resLogicalID)
-	if err != nil {
-		mapMetadataError(w, err)
-		return
-	}
-
-	table, err := h.documents.Schema.GetTable(ctx, schema.ResourceID, "")
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "lookup table failed")
-		return
-	}
-	if table == nil {
-		writeError(w, http.StatusNotFound, "not_found", "resource table not found")
+	table, ok := h.documentTable(w, r)
+	if !ok {
 		return
 	}
 
 	var req createDocumentRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 
-	rec, err := h.documents.Service.Create(ctx, table, domaindoc.CreateInput{
+	rec, err := h.documents.Service.Create(r.Context(), table, domaindoc.CreateInput{
 		Data:  req.Data,
 		Actor: actor(r),
 	})
@@ -82,34 +66,13 @@ func (h *Handler) createDocument(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getDocument(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	ns := r.PathValue("namespace")
-	resLogicalID := r.PathValue("resource")
-	id := r.PathValue("id")
-
-	schema, err := h.metadata.GetPublishedResourceSchema(ctx, ns, resLogicalID)
-	if err != nil {
-		mapMetadataError(w, err)
+	table, ok := h.documentTable(w, r)
+	if !ok {
 		return
 	}
-
-	table, err := h.documents.Schema.GetTable(ctx, schema.ResourceID, "")
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "lookup table failed")
-		return
-	}
-	if table == nil {
-		writeError(w, http.StatusNotFound, "not_found", "resource table not found")
-		return
-	}
-
-	rec, err := h.documents.Service.Get(ctx, table, id)
+	rec, err := h.documents.Service.Get(r.Context(), table, r.PathValue("id"))
 	if err != nil {
 		mapDocumentError(w, err)
-		return
-	}
-	if rec == nil {
-		writeError(w, http.StatusNotFound, "not_found", "record not found")
 		return
 	}
 	writeJSON(w, http.StatusOK, rec)
@@ -121,35 +84,18 @@ type updateDocumentRequest struct {
 }
 
 func (h *Handler) updateDocument(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	ns := r.PathValue("namespace")
-	resLogicalID := r.PathValue("resource")
-	id := r.PathValue("id")
-
-	schema, err := h.metadata.GetPublishedResourceSchema(ctx, ns, resLogicalID)
-	if err != nil {
-		mapMetadataError(w, err)
-		return
-	}
-
-	table, err := h.documents.Schema.GetTable(ctx, schema.ResourceID, "")
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "lookup table failed")
-		return
-	}
-	if table == nil {
-		writeError(w, http.StatusNotFound, "not_found", "resource table not found")
+	table, ok := h.documentTable(w, r)
+	if !ok {
 		return
 	}
 
 	var req updateDocumentRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 
-	rec, err := h.documents.Service.Update(ctx, table, domaindoc.UpdateInput{
-		ID:      id,
+	rec, err := h.documents.Service.Update(r.Context(), table, domaindoc.UpdateInput{
+		ID:      r.PathValue("id"),
 		Data:    req.Data,
 		Version: req.Version,
 		Actor:   actor(r),
@@ -162,28 +108,11 @@ func (h *Handler) updateDocument(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteDocument(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	ns := r.PathValue("namespace")
-	resLogicalID := r.PathValue("resource")
-	id := r.PathValue("id")
-
-	schema, err := h.metadata.GetPublishedResourceSchema(ctx, ns, resLogicalID)
-	if err != nil {
-		mapMetadataError(w, err)
+	table, ok := h.documentTable(w, r)
+	if !ok {
 		return
 	}
-
-	table, err := h.documents.Schema.GetTable(ctx, schema.ResourceID, "")
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "lookup table failed")
-		return
-	}
-	if table == nil {
-		writeError(w, http.StatusNotFound, "not_found", "resource table not found")
-		return
-	}
-
-	if err := h.documents.Service.Delete(ctx, table, id, actor(r)); err != nil {
+	if err := h.documents.Service.Delete(r.Context(), table, r.PathValue("id"), actor(r)); err != nil {
 		mapDocumentError(w, err)
 		return
 	}
@@ -202,8 +131,7 @@ func (h *Handler) lifecycleDocument(action string) http.HandlerFunc {
 			return
 		}
 		var req lifecycleDocumentRequest
-		if err := decodeJSON(w, r, &req); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+		if !decodeOrFail(w, r, &req) {
 			return
 		}
 		id := r.PathValue("id")
@@ -221,6 +149,9 @@ func (h *Handler) lifecycleDocument(action string) http.HandlerFunc {
 			rec, err = h.documents.Service.Archive(ctx, table, id, req.Version, act)
 		case "unarchive":
 			rec, err = h.documents.Service.Unarchive(ctx, table, id, req.Version, act)
+		default:
+			writeError(w, http.StatusNotFound, "not_found", "unknown lifecycle action")
+			return
 		}
 		if err != nil {
 			mapDocumentError(w, err)
@@ -235,14 +166,8 @@ type batchDocumentRequest struct {
 	Items  []domaindoc.BatchItem `json:"items"`
 }
 
-type batchDocumentResult struct {
-	ID    string `json:"id"`
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
-}
-
 type batchDocumentResponse struct {
-	Results []batchDocumentResult `json:"results"`
+	Results []domaindoc.BatchResult `json:"results"`
 }
 
 func (h *Handler) batchDocument(w http.ResponseWriter, r *http.Request) {
@@ -252,8 +177,7 @@ func (h *Handler) batchDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req batchDocumentRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	results, err := h.documents.Service.Batch(ctx, table, req.Action, req.Items, actor(r))
@@ -261,11 +185,7 @@ func (h *Handler) batchDocument(w http.ResponseWriter, r *http.Request) {
 		mapDocumentError(w, err)
 		return
 	}
-	resp := batchDocumentResponse{Results: make([]batchDocumentResult, 0, len(results))}
-	for _, res := range results {
-		resp.Results = append(resp.Results, batchDocumentResult{ID: res.ID, OK: res.OK, Error: res.Error})
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, batchDocumentResponse{Results: results})
 }
 
 func (h *Handler) documentTable(w http.ResponseWriter, r *http.Request) (*domaindoc.ResourceTable, bool) {

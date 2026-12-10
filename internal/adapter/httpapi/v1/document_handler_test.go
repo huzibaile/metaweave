@@ -77,7 +77,13 @@ func (m *mockDocumentService) Batch(ctx context.Context, table *domaindoc.Resour
 func newDocumentTestHandler(svc *mockDocumentService) http.Handler {
 	schema := &appsvc.UISchema{ResourceID: "res-1"}
 	meta := &mockMetadataService{schema: schema}
-	return NewHandler(meta, &mockPermissionService{}, DocumentServices{Schema: mockDocumentSchemaRepository{}, Service: svc}, &mockActionService{}, &mockWorkflowService{})
+	return NewHandler(Services{
+		Metadata:   meta,
+		Permission: &mockPermissionService{},
+		Documents:  DocumentServices{Schema: mockDocumentSchemaRepository{}, Service: svc},
+		Actions:    &mockActionService{},
+		Workflows:  &mockWorkflowService{},
+	})
 }
 
 func TestSubmitDocumentEndpoint(t *testing.T) {

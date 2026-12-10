@@ -8,11 +8,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	domain "metaweave/internal/domain/workflow"
 	"metaweave/internal/platform/dbtx"
+	"metaweave/internal/platform/pgerr"
+)
+
+const (
+	instanceColumns = "id, workflow_id, document_id, current_state, version, created_at, updated_at, created_by"
+	historyColumns  = "id, instance_id, action, from_state, to_state, actor, created_at"
 )
 
 // Repository is the PostgreSQL workflow repository.
@@ -32,14 +37,14 @@ func (r *Repository) RunInTx(ctx context.Context, fn func(context.Context) error
 
 // CreateDefinition inserts a definition with its states and transitions atomically.
 func (r *Repository) CreateDefinition(ctx context.Context, d *domain.Definition) error {
-	return dbtx.RunInTx(ctx, r.pool, func(ctx context.Context) error {
+	return r.RunInTx(ctx, func(ctx context.Context) error {
 		q := dbtx.From(ctx, r.pool)
 		if _, err := q.Exec(ctx, `
 			INSERT INTO mw_workflow (id, resource_id, logical_id, name, initial_state, created_at, created_by)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 			d.ID, d.ResourceID, d.LogicalID, d.Name, d.InitialState, d.CreatedAt, d.CreatedBy,
 		); err != nil {
-			if isUniqueViolation(err) {
+			if pgerr.IsUniqueViolation(err, "mw_workflow_resource_id_logical_id_key") {
 				return domain.ErrDefinitionExists
 			}
 			return fmt.Errorf("insert workflow: %w", err)
@@ -127,7 +132,7 @@ func (r *Repository) CreateInstance(ctx context.Context, i *domain.Instance) err
 		i.ID, i.WorkflowID, i.DocumentID, i.CurrentState, i.Version, i.CreatedAt, i.UpdatedAt, i.CreatedBy,
 	)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err, "mw_workflow_instance_workflow_id_document_id_key") {
 			return domain.ErrInstanceExists
 		}
 		return fmt.Errorf("insert workflow instance: %w", err)
@@ -137,13 +142,13 @@ func (r *Repository) CreateInstance(ctx context.Context, i *domain.Instance) err
 
 // GetInstance loads one instance.
 func (r *Repository) GetInstance(ctx context.Context, id string) (*domain.Instance, error) {
-	return r.instanceBy(ctx, `SELECT id, workflow_id, document_id, current_state, version, created_at, updated_at, created_by
+	return r.instanceBy(ctx, `SELECT `+instanceColumns+`
 		FROM mw_workflow_instance WHERE id=$1`, id)
 }
 
 // GetInstanceByDocument loads the instance for a document in a workflow.
 func (r *Repository) GetInstanceByDocument(ctx context.Context, workflowID, documentID string) (*domain.Instance, error) {
-	return r.instanceBy(ctx, `SELECT id, workflow_id, document_id, current_state, version, created_at, updated_at, created_by
+	return r.instanceBy(ctx, `SELECT `+instanceColumns+`
 		FROM mw_workflow_instance WHERE workflow_id=$1 AND document_id=$2`, workflowID, documentID)
 }
 
@@ -186,7 +191,7 @@ func (r *Repository) AppendHistory(ctx context.Context, h *domain.History, idemp
 		h.ID, h.InstanceID, h.Action, h.FromState, h.ToState, h.Actor, idempotencyKey, h.CreatedAt,
 	)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err, "uq_mw_workflow_history_key") {
 			return domain.ErrDuplicateTransition
 		}
 		return fmt.Errorf("append workflow history: %w", err)
@@ -201,7 +206,7 @@ func (r *Repository) GetHistoryByKey(ctx context.Context, instanceID, idempotenc
 	}
 	var h domain.History
 	err := dbtx.From(ctx, r.pool).QueryRow(ctx, `
-		SELECT id, instance_id, action, from_state, to_state, actor, created_at
+		SELECT `+historyColumns+`
 		FROM mw_workflow_history WHERE instance_id=$1 AND idempotency_key=$2`,
 		instanceID, idempotencyKey,
 	).Scan(&h.ID, &h.InstanceID, &h.Action, &h.FromState, &h.ToState, &h.Actor, &h.CreatedAt)
@@ -217,7 +222,7 @@ func (r *Repository) GetHistoryByKey(ctx context.Context, instanceID, idempotenc
 // ListHistory returns applied transitions in order.
 func (r *Repository) ListHistory(ctx context.Context, instanceID string) ([]domain.History, error) {
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, `
-		SELECT id, instance_id, action, from_state, to_state, actor, created_at
+		SELECT `+historyColumns+`
 		FROM mw_workflow_history WHERE instance_id=$1 ORDER BY created_at, id`, instanceID)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow history: %w", err)
@@ -232,9 +237,4 @@ func (r *Repository) ListHistory(ctx context.Context, instanceID string) ([]doma
 		out = append(out, h)
 	}
 	return out, rows.Err()
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }

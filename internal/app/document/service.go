@@ -12,6 +12,7 @@ import (
 	domain "metaweave/internal/domain/document"
 	"metaweave/internal/domain/formula"
 	"metaweave/internal/domain/metadata"
+	"metaweave/internal/platform/dbtx"
 	"metaweave/internal/platform/decimal"
 	"metaweave/internal/platform/id"
 )
@@ -61,7 +62,7 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
+	now := s.now().UTC()
 	rec := &domain.Record{
 		ID:         id.New(),
 		ResourceID: table.ResourceID,
@@ -75,6 +76,7 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 	if err := s.records.Create(ctx, table.TableName, rec); err != nil {
 		return nil, fmt.Errorf("create record: %w", err)
 	}
+	s.writeAudit(ctx, input.Actor, "document.create", table.ResourceID, rec.ID, nil, rec.Data)
 	return rec, nil
 }
 
@@ -104,7 +106,7 @@ func (s *Service) prepareData(ctx context.Context, table *domain.ResourceTable, 
 			continue
 		}
 		if c.Required {
-			if _, ok := data[c.FieldLogicalID]; !ok {
+			if v, ok := data[c.FieldLogicalID]; !ok || v == nil {
 				return nil, fmt.Errorf("%w %q", ErrRequiredField, c.FieldLogicalID)
 			}
 		}
@@ -156,10 +158,10 @@ func (s *Service) applyFormulas(table *domain.ResourceTable, data map[string]any
 func (s *Service) evaluateColumnFormula(col domain.ColumnMapping, fields []metadata.Field, data map[string]any) (any, error) {
 	node, err := formula.NewParser(col.Formula).Parse()
 	if err != nil {
-		return nil, fmt.Errorf("%w: parse: %v", ErrInvalidFormula, err)
+		return nil, fmt.Errorf("%w: parse: %w", ErrInvalidFormula, err)
 	}
 	if err := validateFormulaFields(node, fields); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidFormula, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidFormula, err)
 	}
 	ctxMap := make(formula.MapContext, len(data))
 	for k, v := range data {
@@ -226,7 +228,7 @@ func (s *Service) Get(ctx context.Context, table *domain.ResourceTable, id strin
 func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input domain.UpdateInput) (*domain.Record, error) {
 	rec, err := s.records.GetByID(ctx, table.TableName, input.ID)
 	if err != nil {
-		if errors.Is(err, domain.ErrRecordNotFound) || rec == nil {
+		if errors.Is(err, domain.ErrRecordNotFound) {
 			return nil, ErrRecordNotFound
 		}
 		return nil, fmt.Errorf("get record: %w", err)
@@ -247,13 +249,18 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 	if err != nil {
 		return nil, err
 	}
+	before := make(map[string]any, len(rec.Data))
+	for k, v := range rec.Data {
+		before[k] = v
+	}
 	rec.Data = data
 	rec.Version = rec.Version + 1
-	rec.UpdatedAt = time.Now().UTC()
+	rec.UpdatedAt = s.now().UTC()
 	rec.UpdatedBy = input.Actor
 	if err := s.records.Update(ctx, table.TableName, rec); err != nil {
 		return nil, mapRecordError(err)
 	}
+	s.writeAudit(ctx, input.Actor, "document.update", table.ResourceID, rec.ID, before, rec.Data)
 	return rec, nil
 }
 
@@ -268,7 +275,7 @@ func (s *Service) Cancel(ctx context.Context, table *domain.ResourceTable, id st
 }
 
 func (s *Service) transition(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor, event string, from, to int) (*domain.Record, error) {
-	rec, err := s.Get(ctx, table, id)
+	rec, expected, err := s.loadForLifecycle(ctx, table, id, version)
 	if err != nil {
 		return nil, err
 	}
@@ -278,20 +285,14 @@ func (s *Service) transition(ctx context.Context, table *domain.ResourceTable, i
 	if rec.DocStatus != from {
 		return nil, fmt.Errorf("%w: current status %d", ErrInvalidState, rec.DocStatus)
 	}
-	if version != 0 && rec.Version != version {
-		return nil, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, version)
-	}
-	expected := rec.Version
-	if version != 0 {
-		expected = version
-	}
 	now := s.now().UTC()
 	if err := s.runInTx(ctx, func(ctx context.Context) error {
 		if err := s.records.SetDocStatus(ctx, table.TableName, id, from, to, expected, actor, now); err != nil {
 			return err
 		}
-		return s.writeAudit(ctx, actor, event, table.ResourceID, id,
+		s.writeAudit(ctx, actor, event, table.ResourceID, id,
 			map[string]any{"docstatus": from}, map[string]any{"docstatus": to})
+		return nil
 	}); err != nil {
 		return nil, mapRecordError(err)
 	}
@@ -304,7 +305,7 @@ func (s *Service) transition(ctx context.Context, table *domain.ResourceTable, i
 
 // Archive archives a submitted or cancelled document, making it read-only.
 func (s *Service) Archive(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) (*domain.Record, error) {
-	rec, err := s.Get(ctx, table, id)
+	rec, expected, err := s.loadForLifecycle(ctx, table, id, version)
 	if err != nil {
 		return nil, err
 	}
@@ -314,33 +315,36 @@ func (s *Service) Archive(ctx context.Context, table *domain.ResourceTable, id s
 	if rec.DocStatus == domain.DocStatusDraft {
 		return nil, fmt.Errorf("%w: draft documents cannot be archived", ErrInvalidState)
 	}
-	if version != 0 && rec.Version != version {
-		return nil, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, version)
-	}
-	expected := rec.Version
-	if version != 0 {
-		expected = version
-	}
 	return s.setArchived(ctx, table, rec, true, expected, actor, "document.archive")
 }
 
 // Unarchive restores an archived document to normal read/write rules.
 func (s *Service) Unarchive(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) (*domain.Record, error) {
-	rec, err := s.Get(ctx, table, id)
+	rec, expected, err := s.loadForLifecycle(ctx, table, id, version)
 	if err != nil {
 		return nil, err
 	}
 	if !rec.IsArchived() {
 		return nil, fmt.Errorf("%w: document is not archived", ErrInvalidState)
 	}
+	return s.setArchived(ctx, table, rec, false, expected, actor, "document.unarchive")
+}
+
+// loadForLifecycle loads a live record and validates the optional expected
+// version, returning the version to guard the UPDATE with.
+func (s *Service) loadForLifecycle(ctx context.Context, table *domain.ResourceTable, id string, version int64) (*domain.Record, int64, error) {
+	rec, err := s.Get(ctx, table, id)
+	if err != nil {
+		return nil, 0, err
+	}
 	if version != 0 && rec.Version != version {
-		return nil, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, version)
+		return nil, 0, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, version)
 	}
 	expected := rec.Version
 	if version != 0 {
 		expected = version
 	}
-	return s.setArchived(ctx, table, rec, false, expected, actor, "document.unarchive")
+	return rec, expected, nil
 }
 
 func (s *Service) setArchived(ctx context.Context, table *domain.ResourceTable, rec *domain.Record, archived bool, expected int64, actor, event string) (*domain.Record, error) {
@@ -350,7 +354,8 @@ func (s *Service) setArchived(ctx context.Context, table *domain.ResourceTable, 
 			return err
 		}
 		before := map[string]any{"archived": rec.IsArchived()}
-		return s.writeAudit(ctx, actor, event, table.ResourceID, rec.ID, before, map[string]any{"archived": archived})
+		s.writeAudit(ctx, actor, event, table.ResourceID, rec.ID, before, map[string]any{"archived": archived})
+		return nil
 	}); err != nil {
 		return nil, mapRecordError(err)
 	}
@@ -383,8 +388,9 @@ func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, a
 		if err := s.records.SoftDelete(ctx, table.TableName, id, actor, now); err != nil {
 			return err
 		}
-		return s.writeAudit(ctx, actor, "document.delete", table.ResourceID, id,
+		s.writeAudit(ctx, actor, "document.delete", table.ResourceID, id,
 			map[string]any{"docstatus": rec.DocStatus}, nil)
+		return nil
 	}); err != nil {
 		return mapRecordError(err)
 	}
@@ -427,25 +433,22 @@ func (s *Service) Batch(ctx context.Context, table *domain.ResourceTable, action
 }
 
 func (s *Service) runInTx(ctx context.Context, fn func(context.Context) error) error {
-	if tx, ok := s.records.(interface {
-		RunInTx(context.Context, func(context.Context) error) error
-	}); ok {
-		return tx.RunInTx(ctx, fn)
-	}
-	return fn(ctx)
+	return dbtx.RunInTxOn(ctx, s.records, fn)
 }
 
-func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, targetID string, before, after map[string]any) error {
+// writeAudit records a best-effort management action. Audit failures are
+// logged by the audit service and never abort the business operation.
+func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, targetID string, before, after map[string]any) {
 	if s.audit == nil {
-		return nil
+		return
 	}
-	return s.audit.Write(ctx, audit.Record{
+	_ = s.audit.Write(ctx, audit.Record{
 		Timestamp:    s.now().UTC(),
 		PrincipalID:  principalID,
 		Action:       action,
-		ResourceKind: "mw_document",
+		ResourceKind: audit.ResourceKindDocument,
 		ResourceID:   resourceID,
-		Effect:       "allow",
+		Effect:       audit.EffectAllow,
 		Before:       before,
 		After:        after,
 		Message:      targetID,
@@ -462,10 +465,8 @@ func mapRecordError(err error) error {
 		return ErrArchived
 	case errors.Is(err, domain.ErrInvalidState):
 		return ErrInvalidState
-	case errors.Is(err, ErrRecordNotFound), errors.Is(err, ErrInvalidState), errors.Is(err, ErrArchived):
-		return err
 	default:
-		return fmt.Errorf("lifecycle transition: %w", err)
+		return fmt.Errorf("document mutation: %w", err)
 	}
 }
 

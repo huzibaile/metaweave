@@ -11,15 +11,15 @@ import (
 	"metaweave/internal/domain/audit"
 	domainperm "metaweave/internal/domain/permission"
 	domain "metaweave/internal/domain/workflow"
+	"metaweave/internal/platform/dbtx"
 	"metaweave/internal/platform/id"
 )
 
 // Common application errors.
 var (
-	ErrInvalidInput   = errors.New("invalid workflow input")
-	ErrForbidden      = errors.New("workflow transition forbidden")
-	ErrNotFound       = domain.ErrDefinitionNotFound
-	ErrInstanceAbsent = domain.ErrInstanceNotFound
+	ErrInvalidInput = errors.New("invalid workflow input")
+	ErrForbidden    = errors.New("workflow transition forbidden")
+	ErrNotFound     = domain.ErrDefinitionNotFound
 )
 
 // PermissionDecider authorizes a principal for a resource action.
@@ -50,12 +50,7 @@ func NewService(repo domain.Repository, permission PermissionDecider, audit Audi
 		now:        time.Now,
 	}
 	s.runInTx = func(ctx context.Context, fn func(context.Context) error) error {
-		if tx, ok := s.repo.(interface {
-			RunInTx(context.Context, func(context.Context) error) error
-		}); ok {
-			return tx.RunInTx(ctx, fn)
-		}
-		return fn(ctx)
+		return dbtx.RunInTxOn(ctx, s.repo, fn)
 	}
 	return s
 }
@@ -261,19 +256,22 @@ func (s *Service) authorize(ctx context.Context, principalID, resourceID, permis
 	return nil
 }
 
+// writeAudit records a best-effort management action. Audit failures are
+// logged by the audit service and never abort the business operation.
 func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, targetID string, before, after map[string]any) error {
 	if s.audit == nil {
 		return nil
 	}
-	return s.audit.Write(ctx, audit.Record{
+	_ = s.audit.Write(ctx, audit.Record{
 		Timestamp:    s.now(),
 		PrincipalID:  principalID,
 		Action:       action,
-		ResourceKind: "mw_workflow",
+		ResourceKind: audit.ResourceKindWorkflow,
 		ResourceID:   resourceID,
-		Effect:       "allow",
+		Effect:       audit.EffectAllow,
 		Before:       before,
 		After:        after,
 		Message:      targetID,
 	})
+	return nil
 }

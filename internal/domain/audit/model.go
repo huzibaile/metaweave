@@ -13,6 +13,27 @@ const (
 	SeverityCritical Severity = "critical"
 )
 
+// Effect values classify the outcome of an audited action.
+const (
+	EffectAllow   = "allow"
+	EffectDeny    = "deny"
+	EffectError   = "error"
+	EffectTimeout = "timeout"
+)
+
+// ResourceKind values identify the audited aggregate.
+const (
+	ResourceKindDocument  = "mw_document"
+	ResourceKindPackage   = "mw_package"
+	ResourceKindResource  = "mw_resource"
+	ResourceKindField     = "mw_field"
+	ResourceKindAction    = "action"
+	ResourceKindWorkflow  = "mw_workflow"
+	ResourceKindPrincipal = "mw_principal"
+	ResourceKindRole      = "mw_role"
+	ResourceKindGrant     = "mw_grant"
+)
+
 // Record is an immutable audit log entry for a management action.
 type Record struct {
 	ID           string

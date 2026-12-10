@@ -144,7 +144,7 @@ func TestRegisterPackageRejectsUnsafeNamespace(t *testing.T) {
 func TestRegisterFieldValidatesFormula(t *testing.T) {
 	repo := metadatatest.NewRepository()
 	svc := NewService(repo, audittest.NewRepository(), nil)
-	pkg, _ := svc.RegisterPackage(context.Background(), domain.Package{Namespace: "sales", Name: "Sales"}, "tester")
+	pkg, _ := svc.RegisterPackage(context.Background(), domain.Package{Namespace: "sales", Name: "Sales", Kind: domain.PackageKindIndustry}, "tester")
 	res, _ := svc.RegisterResource(context.Background(), domain.Resource{PackageID: pkg.ID, LogicalID: "order", Name: "Order", Kind: domain.ResourceKindEntity}, "tester")
 
 	if _, err := svc.RegisterField(context.Background(), domain.Field{
