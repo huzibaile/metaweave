@@ -11,7 +11,10 @@
 FROM alpine:local
 
 RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories \
-    && apk add --no-cache nginx
+    && apk add --no-cache nginx \
+    # Alpine 默认 include /etc/nginx/http.d/*.conf，改为官方镜像的 conf.d 约定
+    && sed -i 's|include /etc/nginx/http.d/\*.conf;|include /etc/nginx/conf.d/*.conf;|' /etc/nginx/nginx.conf \
+    && mkdir -p /etc/nginx/conf.d
 
 EXPOSE 80 443
 ENTRYPOINT ["nginx", "-g", "daemon off;"]
