@@ -9,12 +9,12 @@ import (
 	domaindoc "metaweave/internal/domain/document"
 )
 
-// DocumentSchemaRepository resolves physical table mappings.
+// DocumentSchemaRepository 解析物理表映射。
 type DocumentSchemaRepository interface {
 	GetTable(ctx context.Context, resourceID, revisionID string) (*domaindoc.ResourceTable, error)
 }
 
-// DocumentService exposes document operations to handlers.
+// DocumentService 向处理器暴露文档操作。
 type DocumentService interface {
 	Create(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.CreateInput) (*domaindoc.Record, error)
 	Get(ctx context.Context, table *domaindoc.ResourceTable, id string) (*domaindoc.Record, error)

@@ -73,7 +73,7 @@ func TestEvalLimits(t *testing.T) {
 	}
 }
 
-// collectionContext supplies scalar values and aggregate collections.
+// collectionContext 提供标量值和聚合集合。
 type collectionContext struct {
 	values map[string]any
 	rows   map[string][]map[string]any
@@ -170,7 +170,7 @@ func TestEvalTreatsDecimalStringsAsNumbers(t *testing.T) {
 	if v := evalExpr(t, "qty * price * rate", ctx); v.(decimal.Decimal).Cmp(decimal.New(273, 2)) != 0 {
 		t.Fatalf("expected 2.73, got %v", v)
 	}
-	// String operands keep string concatenation semantics.
+	// 字符串操作数保持字符串拼接语义。
 	if v := evalExpr(t, `"1" + "2"`, MapContext{}); v != StringValue("12") {
 		t.Fatalf("expected string concat, got %T %v", v, v)
 	}

@@ -8,22 +8,22 @@ import (
 	domain "metaweave/internal/domain/metadata"
 )
 
-// SeedSink installs runtime seed objects (permission roles, grants, workflow
-// definitions) in the ambient install transaction. Implementations must be
-// idempotent: installing the same manifest twice must not duplicate seeds or
-// fail on existing rows.
+// SeedSink 在当前的安装事务中安装运行时种子对象（权限角色、授权、
+// 工作流定义）。实现必须幂等：
+// 两次安装同一清单不得重复创建种子，
+// 也不得在已存在的行上失败。
 type SeedSink interface {
-	// UpsertRole creates or updates the role and returns its stored ID.
+	// UpsertRole 创建或更新角色，并返回其存储 ID。
 	UpsertRole(ctx context.Context, role domain.ManifestRole, actor string) (string, error)
-	// UpsertGrant creates or updates the grant for roleID on resourceID.
+	// UpsertGrant 创建或更新 roleID 对 resourceID 的授权。
 	UpsertGrant(ctx context.Context, roleID, resourceID string, grant domain.ManifestGrant, actor string) error
-	// UpsertWorkflow creates or replaces the workflow definition.
+	// UpsertWorkflow 创建或替换工作流定义。
 	UpsertWorkflow(ctx context.Context, resourceID string, def domain.ManifestWorkflow, actor string) error
 }
 
-// syncSeeds resolves manifest-local aliases and hands every seed to the sink.
-// Reference resolution failures are impossible for validated manifests, but
-// are reported explicitly so a broken installer cannot silently skip seeds.
+// syncSeeds 解析清单内别名，并把每个种子交给 sink。
+// 对于已校验的清单，引用解析失败不可能发生，但
+// 仍会显式报告，以免损坏的安装器静默跳过种子。
 func (s *Service) syncSeeds(ctx context.Context, seeds *domain.ManifestSeeds, resourceIDs map[string]string, actor string) error {
 	roles, grants, workflows := seedCounts(seeds)
 	if roles+grants+workflows == 0 {
@@ -65,8 +65,8 @@ func (s *Service) syncSeeds(ctx context.Context, seeds *domain.ManifestSeeds, re
 	return nil
 }
 
-// syncSnapshotSeeds re-applies the seeds recorded in a revision snapshot so
-// rolling back a package also restores its permission and workflow seeds.
+// syncSnapshotSeeds 重新应用版本快照中记录的种子，
+// 从而在回滚包时也恢复其权限与工作流种子。
 func (s *Service) syncSnapshotSeeds(ctx context.Context, rev *domain.Revision, actor string) error {
 	raw, ok := rev.Snapshot["seeds"]
 	if !ok || raw == nil {
@@ -87,7 +87,7 @@ func (s *Service) syncSnapshotSeeds(ctx context.Context, rev *domain.Revision, a
 	return s.syncSeeds(ctx, &seeds, resourceIDs, actor)
 }
 
-// seedCounts reports how many roles, grants and workflows a seed block holds.
+// seedCounts 报告某个种子块中包含多少角色、授权和工作流。
 func seedCounts(seeds *domain.ManifestSeeds) (roles, grants, workflows int) {
 	if seeds == nil {
 		return 0, 0, 0

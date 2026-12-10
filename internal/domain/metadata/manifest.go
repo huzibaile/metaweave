@@ -7,15 +7,15 @@ import (
 	"metaweave/internal/platform/semver"
 )
 
-// ManifestAPIVersion is the only manifest apiVersion this build accepts.
+// ManifestAPIVersion 是本构建唯一接受的 manifest apiVersion。
 const ManifestAPIVersion = "metaweave/v1alpha1"
 
-// ManifestKind is the only manifest kind this build accepts.
+// ManifestKind 是本构建唯一接受的 manifest kind。
 const ManifestKind = "PackageManifest"
 
-// Manifest describes an installable package artifact (ADR-024). It is the
-// single-file JSON form of a package: identity, version, dependencies and
-// the metadata objects the package ships.
+// Manifest 描述可安装的包制品（ADR-024）。它是包的
+// 单文件 JSON 形式：身份、版本、依赖以及
+// 包随附的元数据对象。
 type Manifest struct {
 	APIVersion    string                `json:"apiVersion"`
 	Kind          string                `json:"kind"`
@@ -31,13 +31,13 @@ type Manifest struct {
 	Compatibility ManifestCompatibility `json:"compatibility,omitempty"`
 }
 
-// ManifestDependency pins one upstream package to a semver range.
+// ManifestDependency 将上游包固定到某个 semver 范围。
 type ManifestDependency struct {
 	Namespace string `json:"namespace"`
 	Range     string `json:"range"`
 }
 
-// ManifestResource declares one resource shipped by the package.
+// ManifestResource 声明包随附的一个资源。
 type ManifestResource struct {
 	LogicalID   string          `json:"logicalId"`
 	Name        string          `json:"name"`
@@ -48,7 +48,7 @@ type ManifestResource struct {
 	Fields      []ManifestField `json:"fields"`
 }
 
-// ManifestField declares one field of a manifest resource.
+// ManifestField 声明 manifest 资源的一个字段。
 type ManifestField struct {
 	LogicalID    string    `json:"logicalId"`
 	Name         string    `json:"name"`
@@ -63,9 +63,9 @@ type ManifestField struct {
 	SortOrder    int       `json:"sortOrder,omitempty"`
 }
 
-// ManifestRelation declares an association between two resources. For
-// master_detail relations OwnerField names the required reference field on
-// the target (detail) resource that points back to the source (master).
+// ManifestRelation 声明两个资源之间的关联。对于
+// master_detail 关系，OwnerField 指定目标（明细）资源上
+// 反向指向源（主）资源的必需引用字段。
 type ManifestRelation struct {
 	Name       string       `json:"name"`
 	Source     string       `json:"source"`
@@ -74,17 +74,17 @@ type ManifestRelation struct {
 	OwnerField string       `json:"ownerField,omitempty"`
 }
 
-// ManifestCompatibility declares the platform contract versions the package
-// was built against; reserved for forward compatibility checks.
+// ManifestCompatibility 声明包构建时所针对的平台契约版本；
+// 保留用于前向兼容性检查。
 type ManifestCompatibility struct {
 	MetadataSchema  string `json:"metadataSchema,omitempty"`
 	FormulaLanguage string `json:"formulaLanguage,omitempty"`
 }
 
-// Validate checks the manifest's internal consistency: envelope, identity,
-// identifier rules, duplicates and intra-manifest reference resolution.
-// Dependency satisfiability and upgrade conflicts against installed packages
-// are checked by the install service, not here.
+// Validate 检查 manifest 的内部一致性：外层结构、身份、
+// 标识符规则、重复项以及 manifest 内部引用解析。
+// 对已安装包的依赖可满足性和升级冲突
+// 由安装服务检查，而非此处。
 func (m *Manifest) Validate() error {
 	if m.APIVersion != ManifestAPIVersion {
 		return fmt.Errorf("apiVersion must be %q", ManifestAPIVersion)
@@ -189,9 +189,9 @@ func (m *Manifest) Validate() error {
 	return validateManifestSeeds(m.Seeds, resourceIDs)
 }
 
-// validateMasterDetailRelation checks that a master_detail relation names an
-// owner field that exists on the detail resource and is a required reference
-// back to the master.
+// validateMasterDetailRelation 检查 master_detail 关系指定的
+// 所有者字段存在于明细资源上，并且是指回主资源的
+// 必需引用。
 func validateMasterDetailRelation(path string, rel ManifestRelation, resources map[string]ManifestResource) error {
 	if strings.TrimSpace(rel.OwnerField) == "" {
 		return fmt.Errorf("%s: master_detail relations require an ownerField", path)
@@ -222,7 +222,7 @@ func validateMasterDetailRelation(path string, rel ManifestRelation, resources m
 	return nil
 }
 
-// resourceIDsIndex returns manifest resources keyed by logical ID.
+// resourceIDsIndex 返回按逻辑 ID 索引的 manifest 资源。
 func resourceIDsIndex(resources []ManifestResource) map[string]ManifestResource {
 	index := make(map[string]ManifestResource, len(resources))
 	for _, r := range resources {
@@ -231,8 +231,8 @@ func resourceIDsIndex(resources []ManifestResource) map[string]ManifestResource 
 	return index
 }
 
-// validateManifestFields checks one resource's fields for identity, typing
-// and intra-resource formula/reference targets.
+// validateManifestFields 检查一个资源字段的身份、类型
+// 以及资源内的公式/引用目标。
 func validateManifestFields(path string, r ManifestResource) error {
 	seen := make(map[string]struct{})
 	for i, f := range r.Fields {

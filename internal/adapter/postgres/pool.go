@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Open creates a PostgreSQL pool and verifies it with a Ping bounded by ctx.
+// Open 创建 PostgreSQL 连接池，并通过受 ctx 约束的 Ping 校验其可用性。
 func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	poolConfig, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {

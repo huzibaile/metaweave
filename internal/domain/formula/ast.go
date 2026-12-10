@@ -1,30 +1,30 @@
-// Package formula defines the abstract syntax tree for the expression language.
+// Package formula 定义表达式语言的抽象语法树。
 package formula
 
 import (
 	"metaweave/internal/platform/decimal"
 )
 
-// Node is the interface for all AST nodes.
+// Node 是所有 AST 节点的接口。
 type Node interface {
 	node()
 }
 
-// Literal is a constant value.
+// Literal 是一个常量值。
 type Literal struct {
 	Value any
 }
 
 func (Literal) node() {}
 
-// FieldRef references a field in the document context.
+// FieldRef 引用文档上下文中的一个字段。
 type FieldRef struct {
 	Name string
 }
 
 func (FieldRef) node() {}
 
-// BinaryOp is a binary operation.
+// BinaryOp 是一个二元运算。
 type BinaryOp struct {
 	Op    string
 	Left  Node
@@ -33,7 +33,7 @@ type BinaryOp struct {
 
 func (BinaryOp) node() {}
 
-// UnaryOp is a unary operation.
+// UnaryOp 是一个一元运算。
 type UnaryOp struct {
 	Op   string
 	Expr Node
@@ -41,7 +41,7 @@ type UnaryOp struct {
 
 func (UnaryOp) node() {}
 
-// Call is a function call.
+// Call 是一个函数调用。
 type Call struct {
 	Name string
 	Args []Node
@@ -49,7 +49,7 @@ type Call struct {
 
 func (Call) node() {}
 
-// Conditional is a ternary if expression.
+// Conditional 是一个三元条件表达式。
 type Conditional struct {
 	Cond Node
 	Then Node
@@ -58,7 +58,7 @@ type Conditional struct {
 
 func (Conditional) node() {}
 
-// Value types used in evaluation.
+// 求值中使用的值类型。
 type (
 	BoolValue    bool
 	IntValue     int64
@@ -67,5 +67,5 @@ type (
 	NullValue    struct{}
 )
 
-// Null is the singleton null value.
+// Null 是单例空值。
 var Null = NullValue{}

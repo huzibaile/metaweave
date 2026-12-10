@@ -17,26 +17,26 @@ import (
 	"metaweave/internal/platform/semver"
 )
 
-// Install lifecycle errors.
+// 安装生命周期错误。
 var (
-	// ErrPackageDisabled reports an operation on a deactivated package.
+	// ErrPackageDisabled 表示对已停用包执行了操作。
 	ErrPackageDisabled = errors.New("package is disabled")
-	// ErrInstallConflict reports an install or upgrade that violates package
-	// identity, version or expand-only rules.
+	// ErrInstallConflict 表示违反包标识、版本或仅扩展
+	// 规则的安装或升级。
 	ErrInstallConflict = errors.New("package install conflict")
-	// ErrDependencyNotSatisfied reports a missing, disabled or out-of-range
-	// package dependency.
+	// ErrDependencyNotSatisfied 表示包依赖缺失、已停用或
+	// 超出允许范围。
 	ErrDependencyNotSatisfied = errors.New("package dependency not satisfied")
 )
 
-// InstallPackage installs or upgrades a package from a manifest document
-// (ADR-024). The manifest is validated, dependencies resolved and, for an
-// already installed package, the expand-only upgrade rules enforced against
-// the currently published revision. Reinstalling the same version with an
-// identical manifest is an idempotent no-op; the same version with different
-// content is a conflict. Staging rows, the new revision, the publish pointer,
-// the physical schema and the install journal entry commit in one
-// transaction; the journal records a failed entry for every rejected attempt.
+// InstallPackage 根据清单文档安装或升级一个包
+// （ADR-024）。校验清单、解析依赖，对于已安装的包，
+// 还会针对当前已发布的版本强制执行仅扩展升级
+// 规则。使用完全相同的清单重装同一版本
+// 是幂等的空操作；同一版本但内容不同
+// 则属于冲突。暂存行、新版本、发布指针、
+// 物理 schema 和安装日志条目在同一个
+// 事务中提交；日志会为每次被拒绝的尝试记录一条失败条目。
 func (s *Service) InstallPackage(ctx context.Context, raw []byte, actor string) (*domain.InstallRecord, error) {
 	var m domain.Manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -50,8 +50,8 @@ func (s *Service) InstallPackage(ctx context.Context, raw []byte, actor string) 
 		return nil, fmt.Errorf("digest manifest: %w", err)
 	}
 
-	// Ensure the package row exists up front so every rejected attempt can be
-	// journaled against it.
+	// 预先确保包行存在，以便每次被拒绝的尝试都能
+	// 针对它写入日志。
 	pkg, existed, err := s.ensurePackageRow(ctx, &m)
 	if err != nil {
 		return nil, err
@@ -73,9 +73,9 @@ func (s *Service) InstallPackage(ctx context.Context, raw []byte, actor string) 
 	}
 
 	if existed && fromVersion != "" {
-		// Identity and expand-only rules only bind packages that have been
-		// published before; a draft row left by a failed first install may be
-		// retried with a corrected manifest.
+		// 标识与仅扩展规则只约束此前已发布过的包；
+		// 首次安装失败留下的草稿行可以
+		// 用修正后的清单重试。
 		if pkg.Kind != m.PackageKind {
 			return fail(fmt.Errorf("%w: package %q kind %q cannot change to %q",
 				ErrInstallConflict, m.Namespace, pkg.Kind, m.PackageKind))
@@ -103,9 +103,9 @@ func (s *Service) InstallPackage(ctx context.Context, raw []byte, actor string) 
 	return rec, nil
 }
 
-// ensurePackageRow returns the package row for the manifest namespace,
-// creating an unpublished draft row on first install. The boolean reports
-// whether the row already existed.
+// ensurePackageRow 返回清单命名空间对应的包行，
+// 首次安装时创建一个未发布的草稿行。布尔值表示
+// 该行是否已存在。
 func (s *Service) ensurePackageRow(ctx context.Context, m *domain.Manifest) (*domain.Package, bool, error) {
 	pkg, err := s.repo.GetPackageByNamespace(ctx, m.Namespace)
 	if err != nil {
@@ -126,7 +126,7 @@ func (s *Service) ensurePackageRow(ctx context.Context, m *domain.Manifest) (*do
 	}
 	if err := s.repo.CreatePackage(ctx, pkg); err != nil {
 		if errors.Is(err, domain.ErrAlreadyExists) {
-			// Lost a creation race; re-read.
+			// 在创建竞争中落败；重新读取。
 			pkg, err = s.repo.GetPackageByNamespace(ctx, m.Namespace)
 			if err == nil && pkg != nil {
 				return pkg, true, nil
@@ -137,9 +137,9 @@ func (s *Service) ensurePackageRow(ctx context.Context, m *domain.Manifest) (*do
 	return pkg, false, nil
 }
 
-// resolveSameVersion handles a manifest whose version equals the installed
-// version: identical content is an idempotent no-op success, different
-// content is a conflict.
+// resolveSameVersion 处理清单版本与已安装版本相同的
+// 情况：内容相同是幂等的空操作成功，内容不同
+// 则是冲突。
 func (s *Service) resolveSameVersion(ctx context.Context, pkg *domain.Package, m *domain.Manifest, digest string, op domain.InstallOperation, actor string) (*domain.InstallRecord, error) {
 	pub, err := s.repo.GetPublishedRevision(ctx, pkg.ID)
 	if err != nil {
@@ -174,8 +174,8 @@ func (s *Service) resolveSameVersion(ctx context.Context, pkg *domain.Package, m
 	return nil, conflict
 }
 
-// DeactivatePackage disables a package without deleting data; runtime access
-// to its resources fails closed until reactivation.
+// DeactivatePackage 停用包但不删除数据；在重新激活之前，
+// 对其资源的运行时访问会安全失败（fail closed）。
 func (s *Service) DeactivatePackage(ctx context.Context, namespace, actor string) (*domain.InstallRecord, error) {
 	pkg, err := s.mustGetPackage(ctx, namespace)
 	if err != nil {
@@ -187,7 +187,7 @@ func (s *Service) DeactivatePackage(ctx context.Context, namespace, actor string
 	return s.setPackageDisabled(ctx, pkg, true, actor)
 }
 
-// ReactivatePackage re-enables a previously deactivated package.
+// ReactivatePackage 重新启用此前被停用的包。
 func (s *Service) ReactivatePackage(ctx context.Context, namespace, actor string) (*domain.InstallRecord, error) {
 	pkg, err := s.mustGetPackage(ctx, namespace)
 	if err != nil {
@@ -199,9 +199,9 @@ func (s *Service) ReactivatePackage(ctx context.Context, namespace, actor string
 	return s.setPackageDisabled(ctx, pkg, false, actor)
 }
 
-// RollbackPackage republishes an earlier revision of the package. The rolled
-// forward revision stays in history; rolling back again or reinstalling a
-// newer manifest restores it.
+// RollbackPackage 重新发布包的较早版本。已前滚的
+// 版本仍保留在历史中；再次回滚或安装
+// 更新的清单可将其恢复。
 func (s *Service) RollbackPackage(ctx context.Context, namespace, revisionID, actor string) (*domain.InstallRecord, error) {
 	pkg, err := s.mustGetPackage(ctx, namespace)
 	if err != nil {
@@ -266,7 +266,7 @@ func (s *Service) RollbackPackage(ctx context.Context, namespace, revisionID, ac
 	return &rec, nil
 }
 
-// ListInstallRecords returns the package's install journal newest first.
+// ListInstallRecords 按最新优先返回包的安装日志。
 func (s *Service) ListInstallRecords(ctx context.Context, namespace string) ([]domain.InstallRecord, error) {
 	pkg, err := s.mustGetPackage(ctx, namespace)
 	if err != nil {
@@ -275,7 +275,7 @@ func (s *Service) ListInstallRecords(ctx context.Context, namespace string) ([]d
 	return s.repo.ListInstallRecords(ctx, pkg.ID)
 }
 
-// mustGetPackage loads a package by namespace or returns ErrNotFound.
+// mustGetPackage 按命名空间加载包，否则返回 ErrNotFound。
 func (s *Service) mustGetPackage(ctx context.Context, namespace string) (*domain.Package, error) {
 	pkg, err := s.repo.GetPackageByNamespace(ctx, namespace)
 	if err != nil {
@@ -287,11 +287,11 @@ func (s *Service) mustGetPackage(ctx context.Context, namespace string) (*domain
 	return pkg, nil
 }
 
-// checkDependencies verifies every dependency is installed, active and within
-// the declared version range.
+// checkDependencies 校验每个依赖均已安装、处于活动状态且位于
+// 声明的版本范围内。
 func (s *Service) checkDependencies(ctx context.Context, deps []domain.ManifestDependency) error {
 	for _, d := range deps {
-		rng, err := semver.ParseRange(d.Range) // already validated; cannot fail
+		rng, err := semver.ParseRange(d.Range) // 已校验；不会失败
 		if err != nil {
 			return fmt.Errorf("%w: dependency %q: %v", ErrInvalidInput, d.Namespace, err)
 		}
@@ -324,16 +324,16 @@ func (s *Service) checkDependencies(ctx context.Context, deps []domain.ManifestD
 	return nil
 }
 
-// checkExpandOnly enforces the upgrade rules against the currently published
-// revision: no removed resources or fields, no field type changes and no
-// required tightening. Nothing else may break existing data.
+// checkExpandOnly 针对当前已发布的版本强制执行升级规则：
+// 不得删除资源或字段，不得更改字段类型，也不得
+// 收紧必填设置。其他任何变更都不得破坏现有数据。
 func (s *Service) checkExpandOnly(ctx context.Context, packageID string, m *domain.Manifest) error {
 	pub, err := s.repo.GetPublishedRevision(ctx, packageID)
 	if err != nil {
 		return err
 	}
 	if pub == nil {
-		return nil // registered but never published: nothing to protect
+		return nil // 已注册但从未发布：无需保护
 	}
 	rev, err := s.repo.GetRevision(ctx, pub.RevisionID)
 	if err != nil {
@@ -343,7 +343,7 @@ func (s *Service) checkExpandOnly(ctx context.Context, packageID string, m *doma
 		return nil
 	}
 
-	resourceNames := map[string]string{} // resource row id -> logicalId
+	resourceNames := map[string]string{} // 资源行 id -> logicalId
 	for _, r := range mapSlice(rev.Snapshot["resources"]) {
 		idStr, _ := r["id"].(string)
 		logical, _ := r["logicalId"].(string)
@@ -363,7 +363,7 @@ func (s *Service) checkExpandOnly(ctx context.Context, packageID string, m *doma
 		fieldLogical := stringField(f, "logicalId")
 		res, ok := manifestResources[resLogical]
 		if !ok {
-			continue // resource removal already reported
+			continue // 资源删除已报告
 		}
 		var mf *domain.ManifestField
 		for i := range res.Fields {
@@ -387,8 +387,8 @@ func (s *Service) checkExpandOnly(ctx context.Context, packageID string, m *doma
 	return nil
 }
 
-// applyManifest upserts the package definition, publishes a new revision and
-// journals the operation, all in one transaction.
+// applyManifest 更新插入包定义、发布新版本并
+// 记录日志，全部在同一个事务中完成。
 func (s *Service) applyManifest(ctx context.Context, m *domain.Manifest, existing *domain.Package, digest string, op domain.InstallOperation, fromVersion, actor string) (*domain.InstallRecord, error) {
 	now := s.now()
 	pkg := *existing
@@ -480,8 +480,8 @@ func (s *Service) applyManifest(ctx context.Context, m *domain.Manifest, existin
 	return &rec, nil
 }
 
-// syncResources upserts manifest resources by logical ID and removes staging
-// resources the manifest no longer declares. Returns logicalID → row ID.
+// syncResources 按逻辑 ID 更新插入清单资源，并删除清单
+// 已不再声明的暂存资源。返回 logicalID → 行 ID。
 func (s *Service) syncResources(ctx context.Context, packageID string, manifest []domain.ManifestResource, now time.Time) (map[string]string, error) {
 	existing, err := s.repo.ListResourcesByPackage(ctx, packageID)
 	if err != nil {
@@ -532,9 +532,9 @@ func (s *Service) syncResources(ctx context.Context, packageID string, manifest 
 	return ids, nil
 }
 
-// syncFields upserts manifest fields per resource and removes staging fields
-// the manifest no longer declares. Reference targets resolve against the
-// freshly synced resources of this package or an installed dependency.
+// syncFields 按资源更新插入清单字段，并删除清单
+// 已不再声明的暂存字段。引用目标会针对本包或已安装依赖
+// 中刚同步完成的资源进行解析。
 func (s *Service) syncFields(ctx context.Context, pkg domain.Package, manifest []domain.ManifestResource, resourceIDs map[string]string, now time.Time) error {
 	for _, mr := range manifest {
 		resourceID := resourceIDs[mr.LogicalID]
@@ -603,8 +603,8 @@ func (s *Service) syncFields(ctx context.Context, pkg domain.Package, manifest [
 	return nil
 }
 
-// syncRelations upserts manifest relations by name and removes staging
-// relations the manifest no longer declares.
+// syncRelations 按名称更新插入清单关系，并删除清单
+// 已不再声明的暂存关系。
 func (s *Service) syncRelations(ctx context.Context, packageID string, manifest []domain.ManifestRelation, resourceIDs map[string]string, now time.Time) error {
 	existing, err := s.repo.ListRelationsByPackage(ctx, packageID)
 	if err != nil {
@@ -622,7 +622,7 @@ func (s *Service) syncRelations(ctx context.Context, packageID string, manifest 
 				cur.Kind == domain.RelationKind(mr.Kind) && cur.OwnerField == mr.OwnerField {
 				continue
 			}
-			// Relation identity is its name; endpoint or kind changes replace it.
+			// 关系的身份是其名称；端点或类型变化会替换该关系。
 			if err := s.repo.DeleteRelation(ctx, cur.ID); err != nil {
 				return err
 			}
@@ -650,8 +650,8 @@ func (s *Service) syncRelations(ctx context.Context, packageID string, manifest 
 	return nil
 }
 
-// resolveReference maps a manifest reference target ("resource" within the
-// package or "namespace/resource" across packages) to a resource row ID.
+// resolveReference 将清单引用目标（包内 "resource" 或
+// 跨包的 "namespace/resource"）映射为资源行 ID。
 func (s *Service) resolveReference(ctx context.Context, packageID, ref string, resourceIDs map[string]string) (string, error) {
 	if ref == "" {
 		return "", nil
@@ -680,7 +680,7 @@ func (s *Service) resolveReference(ctx context.Context, packageID, ref string, r
 	return resourceID, nil
 }
 
-// setPackageDisabled flips the package's disabled flag and journals it.
+// setPackageDisabled 翻转包的停用标志并记录日志。
 func (s *Service) setPackageDisabled(ctx context.Context, pkg *domain.Package, disabled bool, actor string) (*domain.InstallRecord, error) {
 	op := domain.InstallOpReactivate
 	action := "package.reactivate"
@@ -717,12 +717,12 @@ func (s *Service) setPackageDisabled(ctx context.Context, pkg *domain.Package, d
 	return &rec, nil
 }
 
-// recordInstallFailure best-effort journals a failed install or upgrade; it
-// runs outside the rolled back transaction and only when the package row
-// exists to attach the record to.
+// recordInstallFailure 尽力记录失败的安装或升级；它
+// 在已回滚的事务之外运行，且仅在包行
+// 存在可挂载该记录时才运行。
 func (s *Service) recordInstallFailure(ctx context.Context, pkg *domain.Package, op domain.InstallOperation, fromVersion, toVersion string, cause error) {
 	if pkg == nil {
-		return // nothing to attach the record to on a failed first install
+		return // 首次安装失败时没有可挂载该记录的对象
 	}
 	rec := domain.InstallRecord{
 		ID:          id.New(),
@@ -737,9 +737,9 @@ func (s *Service) recordInstallFailure(ctx context.Context, pkg *domain.Package,
 	_ = s.repo.CreateInstallRecord(context.WithoutCancel(ctx), &rec)
 }
 
-// manifestDigest returns the SHA-256 hex of the canonical manifest JSON. The
-// manifest is re-marshalled from the parsed struct so formatting and key
-// order in the submitted document do not affect the digest.
+// manifestDigest 返回规范化清单 JSON 的 SHA-256 十六进制值。
+// 清单会从解析后的结构重新序列化，因此提交文档中的
+// 格式与键顺序不会影响摘要。
 func manifestDigest(m *domain.Manifest) (string, error) {
 	canonical, err := json.Marshal(m)
 	if err != nil {
@@ -749,7 +749,7 @@ func manifestDigest(m *domain.Manifest) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// compareVersions parses and compares two semver versions.
+// compareVersions 解析并比较两个 semver 版本。
 func compareVersions(a, b string) (int, error) {
 	va, err := semver.Parse(a)
 	if err != nil {
@@ -762,7 +762,7 @@ func compareVersions(a, b string) (int, error) {
 	return semver.Compare(va, vb), nil
 }
 
-// labelOr returns the label when set, else the fallback.
+// labelOr 在标签已设置时返回标签，否则返回回退值。
 func labelOr(label, fallback string) string {
 	if strings.TrimSpace(label) == "" {
 		return fallback
@@ -770,9 +770,9 @@ func labelOr(label, fallback string) string {
 	return label
 }
 
-// stringField reads a string key from a snapshot map. Snapshots built in
-// memory carry typed values (e.g. domain.FieldType) while snapshots loaded
-// from JSONB carry plain strings, so accept both.
+// stringField 从快照 map 中读取字符串键。内存中构建的快照
+// 携带类型化的值（如 domain.FieldType），而从 JSONB 加载的
+// 快照携带普通字符串，因此两者都接受。
 func stringField(m map[string]any, key string) string {
 	switch v := m[key].(type) {
 	case string:

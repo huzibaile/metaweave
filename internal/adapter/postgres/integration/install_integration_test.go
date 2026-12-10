@@ -17,9 +17,8 @@ import (
 	domainmeta "metaweave/internal/domain/metadata"
 )
 
-// TestPackageInstallLifecycle exercises the S4-001 manifest installation flow
-// against a real PostgreSQL instance: install, deactivate, reactivate,
-// expand-only upgrade, rollback, and the install journal.
+// TestPackageInstallLifecycle 针对真实 PostgreSQL 实例演练 S4-001 清单安装流程：
+// 安装、停用、重新启用、仅扩展式升级、回滚以及安装日志。
 func TestPackageInstallLifecycle(t *testing.T) {
 	testURL := setupTestDatabase(t)
 	pool := openPool(t, testURL)
@@ -32,7 +31,7 @@ func TestPackageInstallLifecycle(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Install the "core" dependency package first.
+	// 先安装 "core" 依赖包。
 	coreManifest := domainmeta.Manifest{
 		Namespace:   "core",
 		Name:        "Core",
@@ -43,7 +42,7 @@ func TestPackageInstallLifecycle(t *testing.T) {
 		t.Fatalf("install core: %v", err)
 	}
 
-	// Install "crm" with a dependency on core.
+	// 安装依赖 core 的 "crm"。
 	crm := crmInstallManifest("0.1.0", nil)
 	rec, err := metaService.InstallPackage(ctx, marshalManifest(t, crm), "admin")
 	if err != nil {
@@ -61,7 +60,7 @@ func TestPackageInstallLifecycle(t *testing.T) {
 		t.Fatalf("expected 2 fields, got %+v", schema.Fields)
 	}
 
-	// Deactivation must close the runtime schema resolution.
+	// 停用必须关闭运行时 schema 解析。
 	if _, err := metaService.DeactivatePackage(ctx, "crm", "admin"); err != nil {
 		t.Fatalf("deactivate crm: %v", err)
 	}
@@ -75,7 +74,7 @@ func TestPackageInstallLifecycle(t *testing.T) {
 		t.Fatalf("schema after reactivate: %v", err)
 	}
 
-	// Expand-only upgrade: append one field.
+	// 仅扩展式升级：追加一个字段。
 	extra := []domainmeta.ManifestField{{
 		LogicalID: "industry",
 		Name:      "industry",
@@ -97,8 +96,8 @@ func TestPackageInstallLifecycle(t *testing.T) {
 		t.Fatalf("expected 3 fields after upgrade, got %+v", schema.Fields)
 	}
 
-	// Rollback to the first published revision restores the prior schema.
-	// The install journal entry carries the revision it published.
+	// 回滚到首个已发布修订版本可恢复此前的 schema。
+	// 安装日志条目携带它当时发布的修订版本。
 	if rec.RevisionID == "" {
 		t.Fatalf("install record missing revision id: %+v", rec)
 	}
@@ -117,7 +116,7 @@ func TestPackageInstallLifecycle(t *testing.T) {
 		t.Fatalf("expected 2 fields after rollback, got %+v", schema.Fields)
 	}
 
-	// Journal: install core, install crm, deactivate, reactivate, upgrade, rollback.
+	// 日志：安装 core、安装 crm、停用、重新启用、升级、回滚。
 	records, err := metaService.ListInstallRecords(ctx, "crm")
 	if err != nil {
 		t.Fatalf("list install records: %v", err)

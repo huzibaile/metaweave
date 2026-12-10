@@ -1,4 +1,4 @@
-// Package action provides the controlled business action application service.
+// Package action 提供受控业务动作的应用服务。
 package action
 
 import (
@@ -19,7 +19,7 @@ import (
 	"metaweave/internal/platform/id"
 )
 
-// Common errors.
+// 常见错误。
 var (
 	ErrActionNotFound      = errors.New("action not found")
 	ErrForbidden           = errors.New("action forbidden")
@@ -30,35 +30,35 @@ var (
 	ErrIdempotencyConflict = domain.ErrIdempotencyConflict
 )
 
-// PermissionDecider authorizes a principal for an action on a resource.
+// PermissionDecider 为某主体对某资源执行某动作进行授权判定。
 type PermissionDecider interface {
 	Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error)
 }
 
-// AuditWriter records audit events.
+// AuditWriter 记录审计事件。
 type AuditWriter interface {
 	Write(ctx context.Context, record domainaudit.Record) error
 }
 
-// ErrActionTimeout reports that an execution exceeded its server-side deadline.
+// ErrActionTimeout 表示某次执行超出了服务端截止时间。
 var ErrActionTimeout = errors.New("action execution timed out")
 
-// Option customizes the action service.
+// Option 用于定制动作服务。
 type Option func(*Service)
 
-// WithTimeout bounds a single action execution. Zero disables the deadline.
+// WithTimeout 限制单次动作执行的时长。零表示禁用截止时间。
 func WithTimeout(timeout time.Duration) Option {
 	return func(s *Service) { s.timeout = timeout }
 }
 
-// DocumentWriter performs controlled document writes.
+// DocumentWriter 执行受控的文档写入。
 type DocumentWriter interface {
 	Create(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.CreateInput) (*domaindoc.Record, error)
 	Update(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.UpdateInput) (*domaindoc.Record, error)
 	Delete(ctx context.Context, table *domaindoc.ResourceTable, id, actor string) error
 }
 
-// Service registers and executes controlled business actions.
+// Service 注册并执行受控业务动作。
 type Service struct {
 	repo       domain.Repository
 	pool       *pgxpool.Pool
@@ -71,7 +71,7 @@ type Service struct {
 	runInTx    func(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
-// NewService creates an action service.
+// NewService 创建一个动作服务。
 func NewService(
 	repo domain.Repository,
 	pool *pgxpool.Pool,
@@ -100,7 +100,7 @@ func NewService(
 	return s
 }
 
-// RegisterAction persists a new action definition.
+// RegisterAction 持久化一个新的动作定义。
 func (s *Service) RegisterAction(ctx context.Context, a domain.Action, actor string) (*domain.Action, error) {
 	if strings.TrimSpace(a.Name) == "" {
 		return nil, fmt.Errorf("%w: name is required", ErrInvalidInput)
@@ -128,7 +128,7 @@ func (s *Service) RegisterAction(ctx context.Context, a domain.Action, actor str
 	return &a, nil
 }
 
-// GetAction returns an action by name.
+// GetAction 按名称返回动作。
 func (s *Service) GetAction(ctx context.Context, name string) (*domain.Action, error) {
 	a, err := s.repo.GetActionByName(ctx, name)
 	if err != nil {
@@ -140,7 +140,7 @@ func (s *Service) GetAction(ctx context.Context, name string) (*domain.Action, e
 	return a, nil
 }
 
-// Execute authorizes, de-duplicates and runs an action inside one transaction.
+// Execute 在单个事务内完成授权、去重并运行动作。
 func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID string, input map[string]any) (*domain.Execution, error) {
 	if s.timeout > 0 {
 		var cancel context.CancelFunc
@@ -213,15 +213,15 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 		if err := s.repo.CompleteExecution(txCtx, execution); err != nil {
 			return err
 		}
-		// Commit the audit record with the execution so a successful action can
-		// never lack its audit trail.
+		// 将审计记录与执行一并提交，确保一次成功的动作
+		// 绝不会缺少审计轨迹。
 		s.writeAudit(txCtx, principalID, "action.execute", action.ResourceID, domainaudit.EffectAllow, "", map[string]any{"name": action.Name, "executionId": execution.ID})
 		return nil
 	})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			// The execution row is rolled back with the transaction, so the
-			// audit record must not reference it.
+			// 执行记录会随事务一起回滚，因此
+			// 审计记录不得引用它。
 			s.writeAudit(context.WithoutCancel(ctx), principalID, "action.execute", action.ResourceID, domainaudit.EffectTimeout, "deadline exceeded", map[string]any{"name": action.Name})
 			return nil, fmt.Errorf("%w: %w", ErrActionTimeout, context.DeadlineExceeded)
 		}
@@ -239,7 +239,7 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 	return execution, nil
 }
 
-// ListUnpublished returns outbox events awaiting publication.
+// ListUnpublished 返回等待发布的 outbox 事件。
 func (s *Service) ListUnpublished(ctx context.Context, limit int) ([]domain.Event, error) {
 	return s.repo.ListUnpublished(ctx, limit)
 }
@@ -346,8 +346,8 @@ func stringField(input map[string]any, key string) (string, error) {
 	return s, nil
 }
 
-// intField returns an integer input value. A malformed value is reported
-// instead of silently becoming zero, which would bypass optimistic locking.
+// intField 返回整数输入值。格式错误的值会被报告，
+// 而不是静默变成零，从而绕过乐观锁。
 func intField(input map[string]any, key string) (int64, error) {
 	switch v := input[key].(type) {
 	case nil:

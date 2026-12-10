@@ -1,4 +1,4 @@
-// Package metadatatest provides an in-memory fake metadata repository for unit tests.
+// Package metadatatest 提供用于单元测试的内存版假元数据仓储。
 package metadatatest
 
 import (
@@ -9,7 +9,7 @@ import (
 	domain "metaweave/internal/domain/metadata"
 )
 
-// Repository is a fake metadata repository.
+// Repository 是假的元数据仓储。
 type Repository struct {
 	Packages            map[string]*domain.Package
 	PackagesByID        map[string]*domain.Package
@@ -22,7 +22,7 @@ type Repository struct {
 	InstallRecords      []*domain.InstallRecord
 }
 
-// NewRepository returns a new fake repository.
+// NewRepository 返回一个新的假仓储。
 func NewRepository() *Repository {
 	return &Repository{
 		Packages:            make(map[string]*domain.Package),
@@ -38,7 +38,7 @@ func NewRepository() *Repository {
 
 func key(a, b string) string { return a + ":" + b }
 
-// CreatePackage stores p.
+// CreatePackage 存储 p。
 func (r *Repository) CreatePackage(ctx context.Context, p *domain.Package) error {
 	if _, exists := r.Packages[p.Namespace]; exists {
 		return fmt.Errorf("package %q already exists", p.Namespace)
@@ -48,7 +48,7 @@ func (r *Repository) CreatePackage(ctx context.Context, p *domain.Package) error
 	return nil
 }
 
-// GetPackageByNamespace returns the package with the namespace.
+// GetPackageByNamespace 返回该命名空间的包。
 func (r *Repository) GetPackageByNamespace(ctx context.Context, namespace string) (*domain.Package, error) {
 	if p, ok := r.Packages[namespace]; ok {
 		return p, nil
@@ -56,7 +56,7 @@ func (r *Repository) GetPackageByNamespace(ctx context.Context, namespace string
 	return nil, nil
 }
 
-// ListPackages returns all stored packages.
+// ListPackages 返回所有已存储的包。
 func (r *Repository) ListPackages(ctx context.Context) ([]domain.Package, error) {
 	var list []domain.Package
 	for _, p := range r.Packages {
@@ -65,7 +65,7 @@ func (r *Repository) ListPackages(ctx context.Context) ([]domain.Package, error)
 	return list, nil
 }
 
-// CreateResource stores res.
+// CreateResource 存储 res。
 func (r *Repository) CreateResource(ctx context.Context, res *domain.Resource) error {
 	if _, exists := r.Resources[res.ID]; exists {
 		return fmt.Errorf("resource %q already exists", res.ID)
@@ -75,7 +75,7 @@ func (r *Repository) CreateResource(ctx context.Context, res *domain.Resource) e
 	return nil
 }
 
-// GetResourceByLogicalID returns the resource with the logical ID.
+// GetResourceByLogicalID 返回该逻辑 ID 的资源。
 func (r *Repository) GetResourceByLogicalID(ctx context.Context, packageID, logicalID string) (*domain.Resource, error) {
 	if res, ok := r.ResourceByLogicalID[key(packageID, logicalID)]; ok {
 		return res, nil
@@ -83,7 +83,7 @@ func (r *Repository) GetResourceByLogicalID(ctx context.Context, packageID, logi
 	return nil, nil
 }
 
-// ListResourcesByPackage returns the resources of pkgID.
+// ListResourcesByPackage 返回 pkgID 的资源。
 func (r *Repository) ListResourcesByPackage(ctx context.Context, packageID string) ([]domain.Resource, error) {
 	var list []domain.Resource
 	for _, res := range r.Resources {
@@ -94,7 +94,7 @@ func (r *Repository) ListResourcesByPackage(ctx context.Context, packageID strin
 	return list, nil
 }
 
-// CreateField stores f.
+// CreateField 存储 f。
 func (r *Repository) CreateField(ctx context.Context, f *domain.Field) error {
 	if _, exists := r.Fields[f.ID]; exists {
 		return fmt.Errorf("field %q already exists", f.ID)
@@ -103,7 +103,7 @@ func (r *Repository) CreateField(ctx context.Context, f *domain.Field) error {
 	return nil
 }
 
-// ListFieldsByResource returns the fields of resID.
+// ListFieldsByResource 返回 resID 的字段。
 func (r *Repository) ListFieldsByResource(ctx context.Context, resourceID string) ([]domain.Field, error) {
 	var list []domain.Field
 	for _, f := range r.Fields {
@@ -120,19 +120,19 @@ func (r *Repository) ListFieldsByResource(ctx context.Context, resourceID string
 	return list, nil
 }
 
-// CreateRelation stores rel.
+// CreateRelation 存储 rel。
 func (r *Repository) CreateRelation(ctx context.Context, rel *domain.Relation) error {
 	r.Relations[rel.ID] = rel
 	return nil
 }
 
-// CreateRevision stores rev.
+// CreateRevision 存储 rev。
 func (r *Repository) CreateRevision(ctx context.Context, rev *domain.Revision) error {
 	r.Revisions[rev.ID] = rev
 	return nil
 }
 
-// GetRevision returns the revision with the ID.
+// GetRevision 返回该 ID 的版本。
 func (r *Repository) GetRevision(ctx context.Context, revisionID string) (*domain.Revision, error) {
 	if rev, ok := r.Revisions[revisionID]; ok {
 		return rev, nil
@@ -140,13 +140,13 @@ func (r *Repository) GetRevision(ctx context.Context, revisionID string) (*domai
 	return nil, nil
 }
 
-// CreatePublishRecord stores pr.
+// CreatePublishRecord 存储 pr。
 func (r *Repository) CreatePublishRecord(ctx context.Context, pr *domain.PublishRecord) error {
 	r.PublishRecords[pr.PackageID] = pr
 	return nil
 }
 
-// GetPublishedRevision returns the publish record of pkgID.
+// GetPublishedRevision 返回 pkgID 的发布记录。
 func (r *Repository) GetPublishedRevision(ctx context.Context, packageID string) (*domain.PublishRecord, error) {
 	if pr, ok := r.PublishRecords[packageID]; ok {
 		return pr, nil
@@ -154,7 +154,7 @@ func (r *Repository) GetPublishedRevision(ctx context.Context, packageID string)
 	return nil, nil
 }
 
-// UpdatePackage updates the stored package with the same ID.
+// UpdatePackage 更新同一 ID 的已存储包。
 func (r *Repository) UpdatePackage(ctx context.Context, p *domain.Package) error {
 	if _, ok := r.PackagesByID[p.ID]; !ok {
 		return domain.ErrNotFound
@@ -164,7 +164,7 @@ func (r *Repository) UpdatePackage(ctx context.Context, p *domain.Package) error
 	return nil
 }
 
-// UpdateResource updates the stored resource with the same ID.
+// UpdateResource 更新同一 ID 的已存储资源。
 func (r *Repository) UpdateResource(ctx context.Context, res *domain.Resource) error {
 	if _, ok := r.Resources[res.ID]; !ok {
 		return domain.ErrNotFound
@@ -174,7 +174,7 @@ func (r *Repository) UpdateResource(ctx context.Context, res *domain.Resource) e
 	return nil
 }
 
-// DeleteResource removes the resource and its fields.
+// DeleteResource 删除该资源及其字段。
 func (r *Repository) DeleteResource(ctx context.Context, resourceID string) error {
 	res, ok := r.Resources[resourceID]
 	if !ok {
@@ -190,7 +190,7 @@ func (r *Repository) DeleteResource(ctx context.Context, resourceID string) erro
 	return nil
 }
 
-// UpdateField updates the stored field with the same ID.
+// UpdateField 更新同一 ID 的已存储字段。
 func (r *Repository) UpdateField(ctx context.Context, f *domain.Field) error {
 	if _, ok := r.Fields[f.ID]; !ok {
 		return domain.ErrNotFound
@@ -199,13 +199,13 @@ func (r *Repository) UpdateField(ctx context.Context, f *domain.Field) error {
 	return nil
 }
 
-// DeleteField removes the field with the ID.
+// DeleteField 删除该 ID 的字段。
 func (r *Repository) DeleteField(ctx context.Context, fieldID string) error {
 	delete(r.Fields, fieldID)
 	return nil
 }
 
-// ListRelationsByPackage returns the relations of pkgID.
+// ListRelationsByPackage 返回 pkgID 的关系。
 func (r *Repository) ListRelationsByPackage(ctx context.Context, packageID string) ([]domain.Relation, error) {
 	var list []domain.Relation
 	for _, rel := range r.Relations {
@@ -216,19 +216,19 @@ func (r *Repository) ListRelationsByPackage(ctx context.Context, packageID strin
 	return list, nil
 }
 
-// DeleteRelation removes the relation with the ID.
+// DeleteRelation 删除该 ID 的关系。
 func (r *Repository) DeleteRelation(ctx context.Context, relationID string) error {
 	delete(r.Relations, relationID)
 	return nil
 }
 
-// CreateInstallRecord appends rec to the in-memory install journal.
+// CreateInstallRecord 将 rec 追加到内存安装日志。
 func (r *Repository) CreateInstallRecord(ctx context.Context, rec *domain.InstallRecord) error {
 	r.InstallRecords = append(r.InstallRecords, rec)
 	return nil
 }
 
-// ListInstallRecords returns the install journal of pkgID newest first.
+// ListInstallRecords 按最新优先返回 pkgID 的安装日志。
 func (r *Repository) ListInstallRecords(ctx context.Context, packageID string) ([]domain.InstallRecord, error) {
 	var list []domain.InstallRecord
 	for i := len(r.InstallRecords) - 1; i >= 0; i-- {
@@ -239,7 +239,7 @@ func (r *Repository) ListInstallRecords(ctx context.Context, packageID string) (
 	return list, nil
 }
 
-// LoadPublishedPackage assembles the in-memory published package.
+// LoadPublishedPackage 组装内存中的已发布包。
 func (r *Repository) LoadPublishedPackage(ctx context.Context, packageID string) (*domain.PublishedPackage, error) {
 	pkg, ok := r.PackagesByID[packageID]
 	if !ok {

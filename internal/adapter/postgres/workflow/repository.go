@@ -1,4 +1,4 @@
-// Package workflow persists workflow definitions, instances and history.
+// Package workflow 持久化工作流定义、实例和历史。
 package workflow
 
 import (
@@ -20,22 +20,22 @@ const (
 	historyColumns  = "id, instance_id, action, from_state, to_state, actor, created_at"
 )
 
-// Repository is the PostgreSQL workflow repository.
+// Repository 是 PostgreSQL 工作流仓储。
 type Repository struct {
 	pool *pgxpool.Pool
 }
 
-// NewRepository creates a workflow repository.
+// NewRepository 创建工作流仓储。
 func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool}
 }
 
-// RunInTx runs fn inside a database transaction.
+// RunInTx 在数据库事务中运行 fn。
 func (r *Repository) RunInTx(ctx context.Context, fn func(context.Context) error) error {
 	return dbtx.RunInTx(ctx, r.pool, fn)
 }
 
-// CreateDefinition inserts a definition with its states and transitions atomically.
+// CreateDefinition 原子地插入定义及其状态和流转。
 func (r *Repository) CreateDefinition(ctx context.Context, d *domain.Definition) error {
 	return r.RunInTx(ctx, func(ctx context.Context) error {
 		q := dbtx.From(ctx, r.pool)
@@ -53,7 +53,7 @@ func (r *Repository) CreateDefinition(ctx context.Context, d *domain.Definition)
 	})
 }
 
-// insertDefinitionObjects inserts the states and transitions of a definition.
+// insertDefinitionObjects 插入定义的状态和流转。
 func insertDefinitionObjects(ctx context.Context, q dbtx.Querier, d *domain.Definition) error {
 	for i, s := range d.States {
 		if _, err := q.Exec(ctx, `
@@ -76,7 +76,7 @@ func insertDefinitionObjects(ctx context.Context, q dbtx.Querier, d *domain.Defi
 	return nil
 }
 
-// GetDefinitionByResourceLogical loads a definition by resource and logical id.
+// GetDefinitionByResourceLogical 按资源和逻辑 ID 加载定义。
 func (r *Repository) GetDefinitionByResourceLogical(ctx context.Context, resourceID, logicalID string) (*domain.Definition, error) {
 	var id string
 	err := dbtx.From(ctx, r.pool).QueryRow(ctx, `
@@ -91,8 +91,8 @@ func (r *Repository) GetDefinitionByResourceLogical(ctx context.Context, resourc
 	return r.GetDefinition(ctx, id)
 }
 
-// ListDefinitionsByResource loads every definition bound to one resource,
-// ordered by logical id so callers get stable output.
+// ListDefinitionsByResource 加载绑定到单个资源的全部定义，
+// 按逻辑 ID 排序以便调用方获得稳定输出。
 func (r *Repository) ListDefinitionsByResource(ctx context.Context, resourceID string) ([]domain.Definition, error) {
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, `
 		SELECT id FROM mw_workflow WHERE resource_id=$1 ORDER BY logical_id`, resourceID)
@@ -124,8 +124,8 @@ func (r *Repository) ListDefinitionsByResource(ctx context.Context, resourceID s
 	return out, nil
 }
 
-// UpdateDefinition replaces a definition's name, initial state, states and
-// transitions. Existing instances keep their current state code.
+// UpdateDefinition 替换定义的名称、初始状态、状态和
+// 流转。已有实例保留其当前状态码。
 func (r *Repository) UpdateDefinition(ctx context.Context, d *domain.Definition) error {
 	return r.RunInTx(ctx, func(ctx context.Context) error {
 		q := dbtx.From(ctx, r.pool)
@@ -145,7 +145,7 @@ func (r *Repository) UpdateDefinition(ctx context.Context, d *domain.Definition)
 	})
 }
 
-// GetDefinition loads a definition with its states and transitions.
+// GetDefinition 加载定义及其状态和流转。
 func (r *Repository) GetDefinition(ctx context.Context, id string) (*domain.Definition, error) {
 	q := dbtx.From(ctx, r.pool)
 	var d domain.Definition
@@ -198,7 +198,7 @@ func (r *Repository) GetDefinition(ctx context.Context, id string) (*domain.Defi
 	return &d, nil
 }
 
-// CreateInstance inserts a workflow instance.
+// CreateInstance 插入一个工作流实例。
 func (r *Repository) CreateInstance(ctx context.Context, i *domain.Instance) error {
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, `
 		INSERT INTO mw_workflow_instance (id, workflow_id, document_id, current_state, version, created_at, updated_at, created_by)
@@ -214,13 +214,13 @@ func (r *Repository) CreateInstance(ctx context.Context, i *domain.Instance) err
 	return nil
 }
 
-// GetInstance loads one instance.
+// GetInstance 加载单个实例。
 func (r *Repository) GetInstance(ctx context.Context, id string) (*domain.Instance, error) {
 	return r.instanceBy(ctx, `SELECT `+instanceColumns+`
 		FROM mw_workflow_instance WHERE id=$1`, id)
 }
 
-// GetInstanceByDocument loads the instance for a document in a workflow.
+// GetInstanceByDocument 加载文档在某个工作流中的实例。
 func (r *Repository) GetInstanceByDocument(ctx context.Context, workflowID, documentID string) (*domain.Instance, error) {
 	return r.instanceBy(ctx, `SELECT `+instanceColumns+`
 		FROM mw_workflow_instance WHERE workflow_id=$1 AND document_id=$2`, workflowID, documentID)
@@ -240,7 +240,7 @@ func (r *Repository) instanceBy(ctx context.Context, query string, args ...any) 
 	return &i, nil
 }
 
-// UpdateInstanceState applies an optimistic update; a stale version fails.
+// UpdateInstanceState 应用一次乐观更新；版本过期则失败。
 func (r *Repository) UpdateInstanceState(ctx context.Context, id, fromState, toState string, version int, updatedAt time.Time) error {
 	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx, `
 		UPDATE mw_workflow_instance
@@ -257,7 +257,7 @@ func (r *Repository) UpdateInstanceState(ctx context.Context, id, fromState, toS
 	return nil
 }
 
-// AppendHistory records an applied transition.
+// AppendHistory 记录一次已应用的流转。
 func (r *Repository) AppendHistory(ctx context.Context, h *domain.History, idempotencyKey string) error {
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, `
 		INSERT INTO mw_workflow_history (id, instance_id, action, from_state, to_state, actor, idempotency_key, created_at)
@@ -273,7 +273,7 @@ func (r *Repository) AppendHistory(ctx context.Context, h *domain.History, idemp
 	return nil
 }
 
-// GetHistoryByKey finds a previously applied idempotent transition.
+// GetHistoryByKey 查找此前已应用的幂等流转。
 func (r *Repository) GetHistoryByKey(ctx context.Context, instanceID, idempotencyKey string) (*domain.History, error) {
 	if idempotencyKey == "" {
 		return nil, nil
@@ -293,7 +293,7 @@ func (r *Repository) GetHistoryByKey(ctx context.Context, instanceID, idempotenc
 	return &h, nil
 }
 
-// ListHistory returns applied transitions in order.
+// ListHistory 按顺序返回已应用的流转。
 func (r *Repository) ListHistory(ctx context.Context, instanceID string) ([]domain.History, error) {
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, `
 		SELECT `+historyColumns+`

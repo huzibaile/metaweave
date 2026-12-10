@@ -8,7 +8,7 @@ import (
 	domainmeta "metaweave/internal/domain/metadata"
 )
 
-// installRecordResponse is the JSON form of one install journal entry.
+// installRecordResponse 是一条安装日志记录的 JSON 形式。
 type installRecordResponse struct {
 	ID          string `json:"id"`
 	PackageID   string `json:"packageId"`
@@ -21,7 +21,7 @@ type installRecordResponse struct {
 	CreatedAt   string `json:"createdAt"`
 }
 
-// installRoutes registers the package installation endpoints (ADR-024).
+// installRoutes 注册包安装相关端点（ADR-024）。
 func (h *Handler) registerInstallRoutes() {
 	h.router.HandleFunc("POST /packages/install", h.installPackage)
 	h.router.HandleFunc("POST /packages/{namespace}/deactivate", h.deactivatePackage)
@@ -30,7 +30,7 @@ func (h *Handler) registerInstallRoutes() {
 	h.router.HandleFunc("GET /packages/{namespace}/installations", h.listInstallations)
 }
 
-// installPackage accepts a package manifest as the request body.
+// installPackage 接收请求体中的包清单。
 func (h *Handler) installPackage(w http.ResponseWriter, r *http.Request) {
 	if !strings.Contains(r.Header.Get("Content-Type"), "application/json") {
 		writeError(w, http.StatusBadRequest, "invalid_input", "content type must be application/json")

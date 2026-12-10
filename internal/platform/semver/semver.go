@@ -1,8 +1,7 @@
-// Package semver implements the minimal semantic version and version range
-// rules required by package manifests (ADR-024): MAJOR.MINOR.PATCH with an
-// optional prerelease, and conjunctive comparator ranges such as
-// ">=1.2.0 <2.0.0". Ranges must have an upper bound, and stable ranges never
-// match prerelease versions.
+// Package semver 实现包清单（ADR-024）所需的最小语义化版本与
+// 版本范围规则：MAJOR.MINOR.PATCH，可带预发布后缀，以及
+// 诸如 ">=1.2.0 <2.0.0" 的合取比较器范围。范围必须声明上界，
+// 稳定范围绝不匹配预发布版本。
 package semver
 
 import (
@@ -11,7 +10,7 @@ import (
 	"strings"
 )
 
-// Version is a parsed semantic version.
+// Version 是解析后的语义化版本。
 type Version struct {
 	Major      int
 	Minor      int
@@ -19,7 +18,7 @@ type Version struct {
 	Prerelease string
 }
 
-// Parse parses a MAJOR.MINOR.PATCH[-prerelease] version string.
+// Parse 解析 MAJOR.MINOR.PATCH[-prerelease] 格式的版本字符串。
 func Parse(s string) (Version, error) {
 	var v Version
 	rest := s
@@ -49,7 +48,7 @@ func Parse(s string) (Version, error) {
 	return v, nil
 }
 
-// MustParse parses s and panics on error; intended for tests and constants.
+// MustParse 解析 s，出错时 panic；用于测试和常量。
 func MustParse(s string) Version {
 	v, err := Parse(s)
 	if err != nil {
@@ -58,7 +57,7 @@ func MustParse(s string) Version {
 	return v
 }
 
-// parseNumeric parses a numeric identifier without leading zeros.
+// parseNumeric 解析不带前导零的数字标识符。
 func parseNumeric(s string) (int, error) {
 	if s == "" {
 		return 0, fmt.Errorf("empty numeric component")
@@ -78,7 +77,7 @@ func parseNumeric(s string) (int, error) {
 	return n, nil
 }
 
-// String returns the canonical string form of v.
+// String 返回 v 的规范字符串形式。
 func (v Version) String() string {
 	if v.Prerelease != "" {
 		return fmt.Sprintf("%d.%d.%d-%s", v.Major, v.Minor, v.Patch, v.Prerelease)
@@ -86,10 +85,10 @@ func (v Version) String() string {
 	return fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch)
 }
 
-// IsPrerelease reports whether v carries a prerelease suffix.
+// IsPrerelease 报告 v 是否带有预发布后缀。
 func (v Version) IsPrerelease() bool { return v.Prerelease != "" }
 
-// Compare orders two versions per semver 2.0.0 precedence rules.
+// Compare 按 semver 2.0.0 优先级规则对两个版本排序。
 func Compare(a, b Version) int {
 	if a.Major != b.Major {
 		return cmpInt(a.Major, b.Major)
@@ -103,8 +102,8 @@ func Compare(a, b Version) int {
 	return comparePrerelease(a.Prerelease, b.Prerelease)
 }
 
-// comparePrerelease orders prerelease identifiers; a release sorts after any
-// of its prereleases.
+// comparePrerelease 对预发布标识符排序；正式版本排在其
+// 任何预发布版本之后。
 func comparePrerelease(a, b string) int {
 	if a == b {
 		return 0
@@ -126,7 +125,7 @@ func comparePrerelease(a, b string) int {
 				return cmpInt(an, bn)
 			}
 		case aErr == nil:
-			return -1 // numeric identifiers sort before alphanumeric
+			return -1 // 数字标识符排在字母数字标识符之前
 		case bErr == nil:
 			return 1
 		default:
@@ -148,20 +147,20 @@ func cmpInt(a, b int) int {
 	return 0
 }
 
-// comparator is one range atom such as ">=1.2.0".
+// comparator 是诸如 ">=1.2.0" 的单个范围原子。
 type comparator struct {
 	op string
 	v  Version
 }
 
-// Range is a conjunction of comparators with a mandatory upper bound.
+// Range 是带强制上界的比较器合取。
 type Range struct {
 	comparators []comparator
 }
 
-// ParseRange parses a space-separated conjunction of comparators.
-// A bare version means exact equality. The range must contain at least one
-// upper bound ("<" or "<="); use an exact version to pin a release.
+// ParseRange 解析以空格分隔的比较器合取。
+// 裸版本表示精确相等。范围必须至少包含一个
+// 上界（"<" 或 "<="）；可用精确版本锁定某个发布。
 func ParseRange(s string) (Range, error) {
 	var r Range
 	fields := strings.Fields(s)
@@ -194,7 +193,7 @@ func ParseRange(s string) (Range, error) {
 	return r, nil
 }
 
-// String returns the canonical range expression.
+// String 返回规范的版本范围表达式。
 func (r Range) String() string {
 	parts := make([]string, len(r.comparators))
 	for i, c := range r.comparators {
@@ -203,9 +202,8 @@ func (r Range) String() string {
 	return strings.Join(parts, " ")
 }
 
-// Match reports whether v satisfies every comparator. A prerelease version
-// only matches when the range carries an exact comparator on the same
-// release triple.
+// Match 报告 v 是否满足每个比较器。预发布版本
+// 仅当范围在同一发布三元组上带有精确比较器时才匹配。
 func (r Range) Match(v Version) bool {
 	if v.IsPrerelease() && !r.matchesPrerelease(v) {
 		return false
@@ -232,8 +230,8 @@ func (r Range) Match(v Version) bool {
 	return true
 }
 
-// matchesPrerelease implements the prerelease carve-out: a prerelease only
-// enters a range that names its exact release triple with "=".
+// matchesPrerelease 实现预发布例外：预发布版本只能
+// 进入以 "=" 指明其精确发布三元组的范围。
 func (r Range) matchesPrerelease(v Version) bool {
 	for _, c := range r.comparators {
 		if c.op == "=" && c.v.Major == v.Major && c.v.Minor == v.Minor &&

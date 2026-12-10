@@ -1,4 +1,4 @@
-// Package permission provides the PostgreSQL implementation of the permission repository.
+// Package permission 提供权限仓储的 PostgreSQL 实现。
 package permission
 
 import (
@@ -13,24 +13,24 @@ import (
 	"metaweave/internal/platform/dbtx"
 )
 
-// Repository is a PostgreSQL-backed permission repository.
+// Repository 是基于 PostgreSQL 的权限仓储。
 type Repository struct {
 	pool *pgxpool.Pool
 }
 
-// NewRepository creates a permission repository backed by a pgx pool.
+// NewRepository 创建由 pgx 连接池支撑的权限仓储。
 func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool}
 }
 
 var _ domain.Repository = (*Repository)(nil)
 
-// RunInTx runs fn inside a database transaction.
+// RunInTx 在数据库事务中运行 fn。
 func (r *Repository) RunInTx(ctx context.Context, fn func(context.Context) error) error {
 	return dbtx.RunInTx(ctx, r.pool, fn)
 }
 
-// CreatePrincipal inserts a principal.
+// CreatePrincipal 插入一个主体。
 func (r *Repository) CreatePrincipal(ctx context.Context, p *domain.Principal) error {
 	query := `INSERT INTO mw_principal (id, kind, name, email, active, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query, p.ID, p.Kind, p.Name, p.Email, p.Active, p.CreatedAt, p.UpdatedAt)
@@ -40,7 +40,7 @@ func (r *Repository) CreatePrincipal(ctx context.Context, p *domain.Principal) e
 	return nil
 }
 
-// GetPrincipal loads a principal by ID.
+// GetPrincipal 按 ID 加载主体。
 func (r *Repository) GetPrincipal(ctx context.Context, id string) (*domain.Principal, error) {
 	query := `SELECT id, kind, name, email, active, created_at, updated_at FROM mw_principal WHERE id = $1`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, id)
@@ -55,7 +55,7 @@ func (r *Repository) GetPrincipal(ctx context.Context, id string) (*domain.Princ
 	return p, nil
 }
 
-// CreateRole inserts a role.
+// CreateRole 插入一个角色。
 func (r *Repository) CreateRole(ctx context.Context, role *domain.Role) error {
 	query := `INSERT INTO mw_role (id, name, description, system, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)`
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query, role.ID, role.Name, role.Description, role.System, role.CreatedAt, role.UpdatedAt)
@@ -65,7 +65,7 @@ func (r *Repository) CreateRole(ctx context.Context, role *domain.Role) error {
 	return nil
 }
 
-// GetRole loads a role by ID.
+// GetRole 按 ID 加载角色。
 func (r *Repository) GetRole(ctx context.Context, id string) (*domain.Role, error) {
 	query := `SELECT id, name, description, system, created_at, updated_at FROM mw_role WHERE id = $1`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, id)
@@ -80,7 +80,7 @@ func (r *Repository) GetRole(ctx context.Context, id string) (*domain.Role, erro
 	return role, nil
 }
 
-// GetRoleByName loads a role by its globally unique name.
+// GetRoleByName 按全局唯一名称加载角色。
 func (r *Repository) GetRoleByName(ctx context.Context, name string) (*domain.Role, error) {
 	query := `SELECT id, name, description, system, created_at, updated_at FROM mw_role WHERE name = $1`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, name)
@@ -95,7 +95,7 @@ func (r *Repository) GetRoleByName(ctx context.Context, name string) (*domain.Ro
 	return role, nil
 }
 
-// UpdateRole updates a role's name and description.
+// UpdateRole 更新角色的名称和描述。
 func (r *Repository) UpdateRole(ctx context.Context, role *domain.Role) error {
 	query := `UPDATE mw_role SET name = $2, description = $3, updated_at = $4 WHERE id = $1`
 	if _, err := dbtx.From(ctx, r.pool).Exec(ctx, query, role.ID, role.Name, role.Description, role.UpdatedAt); err != nil {
@@ -104,7 +104,7 @@ func (r *Repository) UpdateRole(ctx context.Context, role *domain.Role) error {
 	return nil
 }
 
-// AssignRole records a role assignment; repeating the same assignment is a no-op.
+// AssignRole 记录一条角色分配；重复分配同一角色是空操作。
 func (r *Repository) AssignRole(ctx context.Context, a *domain.RoleAssignment) error {
 	query := `INSERT INTO mw_role_assignment (id, principal_id, role_id, created_at, created_by) VALUES ($1, $2, $3, $4, $5)
 			  ON CONFLICT (principal_id, role_id) DO NOTHING`
@@ -115,7 +115,7 @@ func (r *Repository) AssignRole(ctx context.Context, a *domain.RoleAssignment) e
 	return nil
 }
 
-// ListRoleIDsByPrincipal returns the role IDs assigned to a principal.
+// ListRoleIDsByPrincipal 返回分配给某个主体的角色 ID。
 func (r *Repository) ListRoleIDsByPrincipal(ctx context.Context, principalID string) ([]string, error) {
 	query := `SELECT role_id FROM mw_role_assignment WHERE principal_id = $1`
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query, principalID)
@@ -137,9 +137,9 @@ func (r *Repository) ListRoleIDsByPrincipal(ctx context.Context, principalID str
 	return ids, nil
 }
 
-// CreateGrant upserts a grant for (role, resource, action). The returned ID in
-// g is the stored row ID, which differs from the proposed one on conflict.
-// CreateGrant upserts the grant for (role, resource, action) and stores its actual row ID.
+// CreateGrant 为 (role, resource, action) 执行 upsert。g 中返回的 ID
+// 是已存储行的 ID，冲突时与提议的 ID 不同。
+// CreateGrant 为 (role, resource, action) 执行 upsert，并存储其实际行 ID。
 func (r *Repository) CreateGrant(ctx context.Context, g *domain.Grant) error {
 	query := `INSERT INTO mw_grant (id, role_id, resource_id, action, effect, created_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7)
 			  ON CONFLICT (role_id, resource_id, action) DO UPDATE SET
@@ -153,7 +153,7 @@ func (r *Repository) CreateGrant(ctx context.Context, g *domain.Grant) error {
 	return nil
 }
 
-// ListGrantsByRolesAndResource returns the grants granted to any of the roles on one resource.
+// ListGrantsByRolesAndResource 返回授予任一角色在单个资源上的授权。
 func (r *Repository) ListGrantsByRolesAndResource(ctx context.Context, roleIDs []string, resourceID string) ([]domain.Grant, error) {
 	if len(roleIDs) == 0 {
 		return nil, nil
@@ -179,7 +179,7 @@ func (r *Repository) ListGrantsByRolesAndResource(ctx context.Context, roleIDs [
 	return grants, nil
 }
 
-// CreateDataScopePolicy inserts a data scope policy.
+// CreateDataScopePolicy 插入一条数据范围策略。
 func (r *Repository) CreateDataScopePolicy(ctx context.Context, p *domain.DataScopePolicy) error {
 	query := `INSERT INTO mw_data_scope_policy (id, name, description, expression, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)`
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query, p.ID, p.Name, p.Description, p.Expression, p.CreatedAt, p.UpdatedAt)
@@ -189,7 +189,7 @@ func (r *Repository) CreateDataScopePolicy(ctx context.Context, p *domain.DataSc
 	return nil
 }
 
-// GetDataScopePolicy loads a data scope policy by ID.
+// GetDataScopePolicy 按 ID 加载数据范围策略。
 func (r *Repository) GetDataScopePolicy(ctx context.Context, id string) (*domain.DataScopePolicy, error) {
 	query := `SELECT id, name, description, expression, created_at, updated_at FROM mw_data_scope_policy WHERE id = $1`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, id)

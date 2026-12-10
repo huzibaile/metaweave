@@ -1,4 +1,4 @@
-// Package config loads process configuration from environment variables.
+// Package config 从环境变量加载进程配置。
 package config
 
 import (
@@ -20,10 +20,10 @@ const (
 	defaultActionTimeout    = 10 * time.Second
 )
 
-// LogLevel is a recognized logging level.
+// LogLevel 是已识别的日志级别。
 type LogLevel string
 
-// Log levels accepted for LOG_LEVEL.
+// LOG_LEVEL 可接受的日志级别。
 const (
 	LogLevelDebug LogLevel = "debug"
 	LogLevelInfo  LogLevel = "info"
@@ -31,7 +31,7 @@ const (
 	LogLevelError LogLevel = "error"
 )
 
-// Config contains process configuration. DatabaseURL must never be logged.
+// Config 包含进程配置。DatabaseURL 绝不能被写入日志。
 type Config struct {
 	HTTPAddr         string
 	LogLevel         LogLevel
@@ -39,11 +39,11 @@ type Config struct {
 	ConnectTimeout   time.Duration
 	ShutdownTimeout  time.Duration
 	MigrationTimeout time.Duration
-	// ActionTimeout bounds a single synchronous action execution.
+	// ActionTimeout 限定单次同步动作执行的时长。
 	ActionTimeout time.Duration
 }
 
-// Load reads configuration from the process environment.
+// Load 从进程环境读取配置。
 func Load() (Config, error) {
 	return load(os.LookupEnv)
 }

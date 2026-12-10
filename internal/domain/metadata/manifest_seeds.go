@@ -5,29 +5,29 @@ import (
 	"strings"
 )
 
-// ManifestSeeds declares runtime configuration that ships with a package and
-// is installed in the same transaction as its metadata contract: permission
-// roles, grants and workflow definitions (ADR-026). Seeds are deliberately
-// additive: re-installing or upgrading re-applies declared seeds, but seeds
-// that disappear from a later manifest are left in place so assignments made
-// by operators are never silently destroyed.
+// ManifestSeeds 声明随包发布、并与其元数据契约在同一事务中
+// 安装的运行时配置：权限角色、授权和工作流定义（ADR-026）。
+// Seed 有意设计为增量的：重新安装或升级会重新应用已声明的 seed，
+// 但后续 manifest 中消失的 seed 会保留在原处，
+// 从而运维人员所做的分配
+// 绝不会被静默销毁。
 type ManifestSeeds struct {
 	Roles     []ManifestRole     `json:"roles,omitempty"`
 	Grants    []ManifestGrant    `json:"grants,omitempty"`
 	Workflows []ManifestWorkflow `json:"workflows,omitempty"`
 }
 
-// ManifestRole declares a permission role. Key is the manifest-local alias
-// used by grants; Name is the globally unique role name stored in the
-// permission store.
+// ManifestRole 声明权限角色。Key 是授权所使用的
+// manifest 本地别名；Name 是存储在权限库中的
+// 全局唯一角色名。
 type ManifestRole struct {
 	Key         string `json:"key"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 }
 
-// ManifestGrant declares an allow/deny grant for a seeded role on a resource
-// of the same package.
+// ManifestGrant 为同一包的资源声明针对某个 seed 角色的
+// 允许/拒绝授权。
 type ManifestGrant struct {
 	Role     string         `json:"role"`
 	Resource string         `json:"resource"`
@@ -35,17 +35,17 @@ type ManifestGrant struct {
 	Effect   ManifestEffect `json:"effect,omitempty"`
 }
 
-// ManifestEffect is the grant effect; an empty effect defaults to allow.
+// ManifestEffect 是授权效果；空效果默认为 allow。
 type ManifestEffect string
 
-// Manifest grant effects.
+// Manifest 授权效果。
 const (
 	ManifestEffectAllow ManifestEffect = "allow"
 	ManifestEffectDeny  ManifestEffect = "deny"
 )
 
-// ManifestWorkflow declares one workflow definition bound to a resource of
-// the same package.
+// ManifestWorkflow 声明绑定到同一包某个资源的
+// 一个工作流定义。
 type ManifestWorkflow struct {
 	LogicalID    string                       `json:"logicalId"`
 	Name         string                       `json:"name"`
@@ -55,14 +55,14 @@ type ManifestWorkflow struct {
 	Transitions  []ManifestWorkflowTransition `json:"transitions,omitempty"`
 }
 
-// ManifestWorkflowState declares one state of a seeded workflow.
+// ManifestWorkflowState 声明 seed 工作流的一个状态。
 type ManifestWorkflowState struct {
 	Code  string `json:"code"`
 	Name  string `json:"name,omitempty"`
 	Final bool   `json:"final,omitempty"`
 }
 
-// ManifestWorkflowTransition declares one action-driven state change.
+// ManifestWorkflowTransition 声明一次由操作驱动的状态变更。
 type ManifestWorkflowTransition struct {
 	Action     string `json:"action"`
 	From       string `json:"from"`
@@ -70,8 +70,8 @@ type ManifestWorkflowTransition struct {
 	Permission string `json:"permission,omitempty"`
 }
 
-// validateManifestSeeds checks seeds for internal consistency and that every
-// seeded object resolves to a resource of the same package.
+// validateManifestSeeds 检查 seed 的内部一致性，以及每个
+// seed 对象是否都解析到同一包的资源。
 func validateManifestSeeds(seeds *ManifestSeeds, resourceIDs map[string]struct{}) error {
 	if seeds == nil {
 		return nil

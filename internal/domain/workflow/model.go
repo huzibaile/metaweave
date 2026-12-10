@@ -1,4 +1,4 @@
-// Package workflow defines workflow definitions, instances and state transitions.
+// Package workflow 定义工作流定义、实例和状态转换。
 package workflow
 
 import (
@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Common domain errors.
+// 常见领域错误。
 var (
 	ErrDefinitionNotFound  = errors.New("workflow definition not found")
 	ErrInstanceNotFound    = errors.New("workflow instance not found")
@@ -19,14 +19,14 @@ var (
 	ErrDuplicateTransition = errors.New("transition already applied with this idempotency key")
 )
 
-// State is one workflow state.
+// State 是一个工作流状态。
 type State struct {
 	Code  string `json:"code"`
 	Name  string `json:"name"`
 	Final bool   `json:"final"`
 }
 
-// Transition is one allowed state change triggered by an action.
+// Transition 是由操作触发的一次允许的状态变更。
 type Transition struct {
 	Action     string `json:"action"`
 	From       string `json:"from"`
@@ -34,7 +34,7 @@ type Transition struct {
 	Permission string `json:"permission,omitempty"`
 }
 
-// Definition is a registered workflow for one resource.
+// Definition 是为一个资源注册的工作流。
 type Definition struct {
 	ID           string       `json:"id"`
 	ResourceID   string       `json:"resourceId"`
@@ -47,7 +47,7 @@ type Definition struct {
 	CreatedBy    string       `json:"createdBy"`
 }
 
-// Instance is one document flowing through a workflow definition.
+// Instance 是流经某个工作流定义的一个文档。
 type Instance struct {
 	ID           string    `json:"id"`
 	WorkflowID   string    `json:"workflowId"`
@@ -59,7 +59,7 @@ type Instance struct {
 	CreatedBy    string    `json:"createdBy"`
 }
 
-// History records one applied transition.
+// History 记录一次已应用的转换。
 type History struct {
 	ID         string    `json:"id"`
 	InstanceID string    `json:"instanceId"`
@@ -70,7 +70,7 @@ type History struct {
 	CreatedAt  time.Time `json:"createdAt"`
 }
 
-// Validate checks that a definition is internally consistent.
+// Validate 检查定义内部是否一致。
 func (d Definition) Validate() error {
 	if strings.TrimSpace(d.LogicalID) == "" {
 		return errors.New("logicalId is required")
@@ -123,7 +123,7 @@ func (d Definition) Validate() error {
 	return nil
 }
 
-// FindTransition returns the transition for an action in a state.
+// FindTransition 返回某状态下由某操作触发的转换。
 func (d Definition) FindTransition(action, fromState string) (Transition, bool) {
 	for _, t := range d.Transitions {
 		if t.Action == action && t.From == fromState {
@@ -133,7 +133,7 @@ func (d Definition) FindTransition(action, fromState string) (Transition, bool) 
 	return Transition{}, false
 }
 
-// IsFinal reports whether a state is declared final.
+// IsFinal 报告某状态是否声明为最终状态。
 func (d Definition) IsFinal(state string) bool {
 	for _, s := range d.States {
 		if s.Code == state {

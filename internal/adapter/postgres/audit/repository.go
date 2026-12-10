@@ -1,4 +1,4 @@
-// Package audit provides the PostgreSQL implementation of the audit repository.
+// Package audit 提供审计仓储的 PostgreSQL 实现。
 package audit
 
 import (
@@ -11,19 +11,19 @@ import (
 	"metaweave/internal/platform/dbtx"
 )
 
-// Repository is a PostgreSQL-backed audit repository.
+// Repository 是基于 PostgreSQL 的审计仓储。
 type Repository struct {
 	pool *pgxpool.Pool
 }
 
-// NewRepository creates an audit repository backed by a pgx pool.
+// NewRepository 创建由 pgx 连接池支撑的审计仓储。
 func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool}
 }
 
 var _ domain.Repository = (*Repository)(nil)
 
-// Create inserts an audit record.
+// Create 插入一条审计记录。
 func (r *Repository) Create(ctx context.Context, record *domain.Record) error {
 	query := `INSERT INTO mw_audit (id, timestamp, principal_id, action, resource_kind, resource_id, effect, before, after, request_id, ip, severity, outcome, message)
 			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`

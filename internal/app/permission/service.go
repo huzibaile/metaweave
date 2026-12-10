@@ -1,4 +1,4 @@
-// Package permission provides the permission application service.
+// Package permission 提供权限应用服务。
 package permission
 
 import (
@@ -14,18 +14,18 @@ import (
 	"metaweave/internal/platform/id"
 )
 
-// Common errors.
+// 常见错误。
 var (
 	ErrNotFound     = errors.New("permission object not found")
 	ErrInvalidInput = errors.New("invalid permission input")
 )
 
-// AuditWriter records permission changes.
+// AuditWriter 记录权限变更。
 type AuditWriter interface {
 	Write(ctx context.Context, record audit.Record) error
 }
 
-// Service orchestrates authorization operations.
+// Service 编排授权操作。
 type Service struct {
 	repo    domain.Repository
 	audit   AuditWriter
@@ -33,15 +33,15 @@ type Service struct {
 	runInTx func(ctx context.Context, fn func(context.Context) error) error
 }
 
-// Option customizes a permission service.
+// Option 用于定制权限服务。
 type Option func(*Service)
 
-// WithAudit records permission changes to the given audit writer.
+// WithAudit 将权限变更记录到给定的审计写入器。
 func WithAudit(w AuditWriter) Option {
 	return func(s *Service) { s.audit = w }
 }
 
-// NewService creates a permission service.
+// NewService 创建一个权限服务。
 func NewService(repo domain.Repository, opts ...Option) *Service {
 	s := &Service{
 		repo: repo,
@@ -56,7 +56,7 @@ func NewService(repo domain.Repository, opts ...Option) *Service {
 	return s
 }
 
-// CreatePrincipal creates a new principal.
+// CreatePrincipal 创建一个新主体。
 func (s *Service) CreatePrincipal(ctx context.Context, p domain.Principal) (*domain.Principal, error) {
 	if strings.TrimSpace(p.Name) == "" {
 		return nil, fmt.Errorf("%w: name is required", ErrInvalidInput)
@@ -71,7 +71,7 @@ func (s *Service) CreatePrincipal(ctx context.Context, p domain.Principal) (*dom
 	return &p, nil
 }
 
-// CreateRole creates a new role.
+// CreateRole 创建一个新角色。
 func (s *Service) CreateRole(ctx context.Context, r domain.Role) (*domain.Role, error) {
 	if strings.TrimSpace(r.Name) == "" {
 		return nil, fmt.Errorf("%w: name is required", ErrInvalidInput)
@@ -86,7 +86,7 @@ func (s *Service) CreateRole(ctx context.Context, r domain.Role) (*domain.Role, 
 	return &r, nil
 }
 
-// AssignRole assigns a role to a principal.
+// AssignRole 将角色分配给主体。
 func (s *Service) AssignRole(ctx context.Context, principalID, roleID, actor string) error {
 	if strings.TrimSpace(principalID) == "" || strings.TrimSpace(roleID) == "" {
 		return fmt.Errorf("%w: principalId and roleId are required", ErrInvalidInput)
@@ -106,7 +106,7 @@ func (s *Service) AssignRole(ctx context.Context, principalID, roleID, actor str
 	return nil
 }
 
-// CreateGrant creates a permission grant.
+// CreateGrant 创建一条权限授权。
 func (s *Service) CreateGrant(ctx context.Context, g domain.Grant, actor string) (*domain.Grant, error) {
 	if strings.TrimSpace(g.RoleID) == "" || strings.TrimSpace(g.ResourceID) == "" || strings.TrimSpace(g.Action) == "" {
 		return nil, fmt.Errorf("%w: roleId, resourceId and action are required", ErrInvalidInput)
@@ -125,8 +125,8 @@ func (s *Service) CreateGrant(ctx context.Context, g domain.Grant, actor string)
 	return &g, nil
 }
 
-// writeAudit records a best-effort permission change. Audit failures are
-// logged by the audit service and never abort the operation.
+// writeAudit 尽力记录一次权限变更。审计失败由审计服务
+// 记录日志，绝不中断操作。
 func (s *Service) writeAudit(ctx context.Context, action, kind, resourceID, principalID string, after map[string]any) {
 	if s.audit == nil {
 		return
@@ -142,7 +142,7 @@ func (s *Service) writeAudit(ctx context.Context, action, kind, resourceID, prin
 	})
 }
 
-// Decide returns an authorization decision for a principal performing an action on a resource.
+// Decide 返回某主体对某资源执行某动作的授权决策。
 func (s *Service) Decide(ctx context.Context, principalID, resourceID, action string) (domain.Decision, error) {
 	var decision domain.Decision
 	err := s.runInTx(ctx, func(ctx context.Context) error {
