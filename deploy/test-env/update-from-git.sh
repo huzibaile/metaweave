@@ -10,6 +10,9 @@
 #   BRANCH      分支，默认 main
 #   BIND_ADDR   服务监听地址，默认 127.0.0.1；公网访问传 0.0.0.0
 #   SECRET_DIR  密钥目录，默认 $HOME/metaweave/secrets
+#   METAWEAVE_BUILD_MODE
+#               构建方式：docker（默认，容器内构建）或 native（宿主机 Go 构建，
+#               仅需 scratch 镜像，适合无法拉取 golang 基础镜像的服务器）
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-$HOME/metaweave/app}"
@@ -33,7 +36,25 @@ cd "$APP_DIR"
 IMAGE="${IMAGE:-metaweave:test}"
 
 # 先构建镜像，再用迁移专用账号执行迁移，最后启动新版本服务。
-docker build --tag "$IMAGE" --file Dockerfile .
+BUILD_MODE="${METAWEAVE_BUILD_MODE:-docker}"
+if [[ "$BUILD_MODE" == "native" ]]; then
+  # 宿主机已安装 Go 时直接产出 linux/amd64 静态二进制，再用 scratch 镜像打包，
+  # 避免依赖 Docker Hub 的 golang 基础镜像。
+  GO_BIN="${METAWEAVE_GO_BIN:-go}"
+  CTX="$APP_DIR/.native-context"
+  rm -rf "$CTX" && mkdir -p "$CTX"
+  echo "building binary with $GO_BIN (native mode)"
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY="${METAWEAVE_GOPROXY:-https://goproxy.cn,direct}" \
+    "$GO_BIN" build -trimpath -ldflags='-s -w' -o "$CTX/metaweave" ./cmd/metaweave
+  docker build --tag "$IMAGE" --file deploy/test-env/Dockerfile "$CTX"
+else
+  # 国内网络默认走镜像源；可用环境变量覆盖。
+  GO_IMAGE="${METAWEAVE_GO_IMAGE:-golang:1.27-bookworm}"
+  GOPROXY="${METAWEAVE_GOPROXY:-https://goproxy.cn,direct}"
+  docker build --tag "$IMAGE" --file Dockerfile \
+    --build-arg "GO_IMAGE=$GO_IMAGE" \
+    --build-arg "GOPROXY=$GOPROXY" .
+fi
 docker run --rm --network host \
   --env-file "$SECRET_DIR/migrate.env" \
   "$IMAGE" migrate

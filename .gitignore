@@ -20,3 +20,6 @@
 
 # CI log downloads
 logs*.zip
+
+# 原生构建临时上下文
+.native-context/
