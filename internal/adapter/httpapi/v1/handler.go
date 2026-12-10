@@ -22,6 +22,11 @@ type MetadataService interface {
 	RegisterField(ctx context.Context, f domainmeta.Field, actor string) (*domainmeta.Field, error)
 	PublishPackage(ctx context.Context, packageID, version, actor string) (*domainmeta.PublishRecord, error)
 	GetPublishedResourceSchema(ctx context.Context, packageNamespace, resourceLogicalID string) (*appsvc.UISchema, error)
+	InstallPackage(ctx context.Context, manifest []byte, actor string) (*domainmeta.InstallRecord, error)
+	DeactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error)
+	ReactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error)
+	RollbackPackage(ctx context.Context, namespace, revisionID, actor string) (*domainmeta.InstallRecord, error)
+	ListInstallRecords(ctx context.Context, namespace string) ([]domainmeta.InstallRecord, error)
 }
 
 // PermissionService is the application service for permission operations.
@@ -75,6 +80,9 @@ func NewHandler(services Services) http.Handler {
 	h.router.HandleFunc("POST /fields", h.registerField)
 	h.router.HandleFunc("POST /packages/{id}/publish", h.publishPackage)
 	h.router.HandleFunc("GET /schema/{namespace}/{resource}", h.getSchema)
+
+	// Package installation endpoints
+	h.registerInstallRoutes()
 
 	// Permission endpoints
 	h.router.HandleFunc("POST /principals", h.createPrincipal)
@@ -325,6 +333,12 @@ func mapMetadataError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "already_exists", err.Error())
 	case errors.Is(err, appsvc.ErrNotPublished):
 		writeError(w, http.StatusNotFound, "not_published", "package has no published revision")
+	case errors.Is(err, appsvc.ErrPackageDisabled):
+		writeError(w, http.StatusConflict, "package_disabled", err.Error())
+	case errors.Is(err, appsvc.ErrInstallConflict):
+		writeError(w, http.StatusConflict, "install_conflict", err.Error())
+	case errors.Is(err, appsvc.ErrDependencyNotSatisfied):
+		writeError(w, http.StatusConflict, "dependency_not_satisfied", err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")
 	}

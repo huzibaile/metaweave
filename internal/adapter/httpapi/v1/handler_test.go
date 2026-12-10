@@ -15,12 +15,15 @@ import (
 )
 
 type mockMetadataService struct {
-	packages  []*domainmeta.Package
-	resources []*domainmeta.Resource
-	fields    []*domainmeta.Field
-	published []*domainmeta.PublishRecord
-	schema    *appsvc.UISchema
-	schemaErr error
+	packages       []*domainmeta.Package
+	resources      []*domainmeta.Resource
+	fields         []*domainmeta.Field
+	published      []*domainmeta.PublishRecord
+	schema         *appsvc.UISchema
+	schemaErr      error
+	installRecord  *domainmeta.InstallRecord
+	installRecords []domainmeta.InstallRecord
+	installErr     error
 }
 
 func (m *mockMetadataService) RegisterPackage(ctx context.Context, p domainmeta.Package, actor string) (*domainmeta.Package, error) {
@@ -49,6 +52,26 @@ func (m *mockMetadataService) PublishPackage(ctx context.Context, packageID, ver
 
 func (m *mockMetadataService) GetPublishedResourceSchema(ctx context.Context, packageNamespace, resourceLogicalID string) (*appsvc.UISchema, error) {
 	return m.schema, m.schemaErr
+}
+
+func (m *mockMetadataService) InstallPackage(ctx context.Context, manifest []byte, actor string) (*domainmeta.InstallRecord, error) {
+	return m.installRecord, m.installErr
+}
+
+func (m *mockMetadataService) DeactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error) {
+	return m.installRecord, m.installErr
+}
+
+func (m *mockMetadataService) ReactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error) {
+	return m.installRecord, m.installErr
+}
+
+func (m *mockMetadataService) RollbackPackage(ctx context.Context, namespace, revisionID, actor string) (*domainmeta.InstallRecord, error) {
+	return m.installRecord, m.installErr
+}
+
+func (m *mockMetadataService) ListInstallRecords(ctx context.Context, namespace string) ([]domainmeta.InstallRecord, error) {
+	return m.installRecords, m.installErr
 }
 
 type mockPermissionService struct {

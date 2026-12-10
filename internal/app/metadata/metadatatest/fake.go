@@ -18,6 +18,7 @@ type Repository struct {
 	Revisions           map[string]*domain.Revision
 	PublishRecords      map[string]*domain.PublishRecord
 	ResourceByLogicalID map[string]*domain.Resource
+	InstallRecords      []*domain.InstallRecord
 }
 
 // NewRepository returns a new fake repository.
@@ -144,6 +145,91 @@ func (r *Repository) GetPublishedRevision(ctx context.Context, packageID string)
 		return pr, nil
 	}
 	return nil, nil
+}
+
+// UpdatePackage updates the stored package with the same ID.
+func (r *Repository) UpdatePackage(ctx context.Context, p *domain.Package) error {
+	if _, ok := r.PackagesByID[p.ID]; !ok {
+		return domain.ErrNotFound
+	}
+	r.PackagesByID[p.ID] = p
+	r.Packages[p.Namespace] = p
+	return nil
+}
+
+// UpdateResource updates the stored resource with the same ID.
+func (r *Repository) UpdateResource(ctx context.Context, res *domain.Resource) error {
+	if _, ok := r.Resources[res.ID]; !ok {
+		return domain.ErrNotFound
+	}
+	r.Resources[res.ID] = res
+	r.ResourceByLogicalID[key(res.PackageID, res.LogicalID)] = res
+	return nil
+}
+
+// DeleteResource removes the resource and its fields.
+func (r *Repository) DeleteResource(ctx context.Context, resourceID string) error {
+	res, ok := r.Resources[resourceID]
+	if !ok {
+		return nil
+	}
+	delete(r.Resources, resourceID)
+	delete(r.ResourceByLogicalID, key(res.PackageID, res.LogicalID))
+	for id, f := range r.Fields {
+		if f.ResourceID == resourceID {
+			delete(r.Fields, id)
+		}
+	}
+	return nil
+}
+
+// UpdateField updates the stored field with the same ID.
+func (r *Repository) UpdateField(ctx context.Context, f *domain.Field) error {
+	if _, ok := r.Fields[f.ID]; !ok {
+		return domain.ErrNotFound
+	}
+	r.Fields[f.ID] = f
+	return nil
+}
+
+// DeleteField removes the field with the ID.
+func (r *Repository) DeleteField(ctx context.Context, fieldID string) error {
+	delete(r.Fields, fieldID)
+	return nil
+}
+
+// ListRelationsByPackage returns the relations of pkgID.
+func (r *Repository) ListRelationsByPackage(ctx context.Context, packageID string) ([]domain.Relation, error) {
+	var list []domain.Relation
+	for _, rel := range r.Relations {
+		if rel.PackageID == packageID {
+			list = append(list, *rel)
+		}
+	}
+	return list, nil
+}
+
+// DeleteRelation removes the relation with the ID.
+func (r *Repository) DeleteRelation(ctx context.Context, relationID string) error {
+	delete(r.Relations, relationID)
+	return nil
+}
+
+// CreateInstallRecord appends rec to the in-memory install journal.
+func (r *Repository) CreateInstallRecord(ctx context.Context, rec *domain.InstallRecord) error {
+	r.InstallRecords = append(r.InstallRecords, rec)
+	return nil
+}
+
+// ListInstallRecords returns the install journal of pkgID newest first.
+func (r *Repository) ListInstallRecords(ctx context.Context, packageID string) ([]domain.InstallRecord, error) {
+	var list []domain.InstallRecord
+	for i := len(r.InstallRecords) - 1; i >= 0; i-- {
+		if r.InstallRecords[i].PackageID == packageID {
+			list = append(list, *r.InstallRecords[i])
+		}
+	}
+	return list, nil
 }
 
 // LoadPublishedPackage assembles the in-memory published package.

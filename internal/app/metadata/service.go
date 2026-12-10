@@ -171,6 +171,9 @@ func (s *Service) GetPublishedResourceSchema(ctx context.Context, packageNamespa
 	if pkg == nil {
 		return nil, ErrNotFound
 	}
+	if pkg.DisabledAt != nil {
+		return nil, fmt.Errorf("%w: %q", ErrPackageDisabled, packageNamespace)
+	}
 
 	pub, err := s.repo.GetPublishedRevision(ctx, pkg.ID)
 	if err != nil {

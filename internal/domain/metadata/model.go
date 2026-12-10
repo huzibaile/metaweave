@@ -11,6 +11,9 @@ import (
 // ErrAlreadyExists reports a uniqueness conflict in the metadata repository.
 var ErrAlreadyExists = errors.New("metadata already exists")
 
+// ErrNotFound reports that a repository update or delete matched no row.
+var ErrNotFound = errors.New("metadata not found")
+
 // PackageKind classifies a package in the platform layering.
 type PackageKind string
 
@@ -85,8 +88,12 @@ type Package struct {
 	Kind        PackageKind
 	Description string
 	Version     string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// DisabledAt marks a package deactivated via the install service; a nil
+	// value means the package is active. Disabled packages fail closed at
+	// runtime but keep their data and published metadata.
+	DisabledAt *time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // Resource is a logical business object described by metadata.
@@ -140,8 +147,11 @@ type Revision struct {
 	PackageID string
 	Version   string
 	Snapshot  map[string]any
-	CreatedAt time.Time
-	CreatedBy string
+	// ManifestDigest is the SHA-256 of the canonical install manifest JSON;
+	// empty for revisions created outside the manifest install flow.
+	ManifestDigest string
+	CreatedAt      time.Time
+	CreatedBy      string
 }
 
 // PublishRecord tracks a publication event.
@@ -152,6 +162,41 @@ type PublishRecord struct {
 	Version     string
 	PublishedAt time.Time
 	PublishedBy string
+}
+
+// InstallOperation enumerates the package lifecycle operations recorded in
+// the install journal (ADR-024).
+type InstallOperation string
+
+// Install operations recorded on mw_package_install.
+const (
+	InstallOpInstall    InstallOperation = "install"
+	InstallOpUpgrade    InstallOperation = "upgrade"
+	InstallOpRollback   InstallOperation = "rollback"
+	InstallOpDeactivate InstallOperation = "deactivate"
+	InstallOpReactivate InstallOperation = "reactivate"
+)
+
+// InstallOutcome is the result of one journal entry.
+type InstallOutcome string
+
+// Install outcomes.
+const (
+	InstallOutcomeSuccess InstallOutcome = "success"
+	InstallOutcomeFailed  InstallOutcome = "failed"
+)
+
+// InstallRecord is one append-only entry in the package operation journal.
+type InstallRecord struct {
+	ID          string
+	PackageID   string
+	Operation   InstallOperation
+	FromVersion string
+	ToVersion   string
+	RevisionID  string
+	Outcome     InstallOutcome
+	Message     string
+	CreatedAt   time.Time
 }
 
 // PublishedPackage holds the currently published metadata for a package.
