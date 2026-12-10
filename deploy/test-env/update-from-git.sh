@@ -21,6 +21,8 @@ BRANCH="${BRANCH:-main}"
 BIND_ADDR="${BIND_ADDR:-127.0.0.1}"
 SECRET_DIR="${SECRET_DIR:-$HOME/metaweave/secrets}"
 
+BEFORE_REV="$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null || true)"
+
 if [[ ! -d "$APP_DIR/.git" ]]; then
   echo "cloning $REPO_URL into $APP_DIR"
   git clone --branch "$BRANCH" --depth 1 "$REPO_URL" "$APP_DIR"
@@ -32,6 +34,14 @@ else
 fi
 
 cd "$APP_DIR"
+
+# 本脚本会随仓库更新；若本次运行期间脚本自身被 reset 覆盖，重新执行新版本，
+# 避免 bash 按旧文件偏移继续读到错位的命令。
+AFTER_REV="$(git rev-parse HEAD)"
+if [[ -n "$BEFORE_REV" && "$BEFORE_REV" != "$AFTER_REV" ]]; then
+  echo "deploy script updated ($BEFORE_REV -> $AFTER_REV), re-executing"
+  exec bash "$APP_DIR/deploy/test-env/update-from-git.sh" "$@"
+fi
 
 IMAGE="${IMAGE:-metaweave:test}"
 
