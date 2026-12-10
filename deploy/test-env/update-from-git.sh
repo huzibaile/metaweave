@@ -82,7 +82,7 @@ docker run --rm --network host \
   --env-file "$SECRET_DIR/migrate.env" \
   "$IMAGE" migrate
 
-BIND_ADDR="$BIND_ADDR" SECRET_DIR="$SECRET_DIR" IMAGE="$IMAGE" \
+BIND_ADDR="$BIND_ADDR" SECRET_DIR="$SECRET_DIR" IMAGE="$IMAGE" SKIP_BUILD=1 \
   bash deploy/test-env/deploy-service.sh
 
 echo "deployed $(git -C "$APP_DIR" log --oneline -1)"
