@@ -5,6 +5,8 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -20,16 +22,21 @@ import (
 	postgresdoc "metaweave/internal/adapter/postgres/document"
 	postgresmeta "metaweave/internal/adapter/postgres/metadata"
 	postgresperm "metaweave/internal/adapter/postgres/permission"
+	postgresworkflow "metaweave/internal/adapter/postgres/workflow"
 	actionsvc "metaweave/internal/app/action"
 	auditsvc "metaweave/internal/app/audit"
 	docsvc "metaweave/internal/app/document"
 	appsvc "metaweave/internal/app/metadata"
 	permsvc "metaweave/internal/app/permission"
+	workflowsvc "metaweave/internal/app/workflow"
 	domainaction "metaweave/internal/domain/action"
 	domainaudit "metaweave/internal/domain/audit"
 	domaindoc "metaweave/internal/domain/document"
+	"metaweave/internal/domain/formula"
 	domainmeta "metaweave/internal/domain/metadata"
 	domainperm "metaweave/internal/domain/permission"
+	domainworkflow "metaweave/internal/domain/workflow"
+	"metaweave/internal/platform/decimal"
 )
 
 func replaceDatabaseName(databaseURL, newName string) string {
@@ -306,7 +313,7 @@ func TestDocumentCRUD(t *testing.T) {
 	auditService := auditsvc.NewService(auditRepo)
 	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
 	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
-	docService := docsvc.NewService(docSchemaRepo, docRecordRepo)
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
 
 	ctx := context.Background()
 
@@ -387,15 +394,11 @@ func TestDocumentCRUD(t *testing.T) {
 		t.Fatalf("expected version increment, got %d", updated.Version)
 	}
 
-	if err := docService.Delete(ctx, table, rec.ID); err != nil {
+	if err := docService.Delete(ctx, table, rec.ID, "admin"); err != nil {
 		t.Fatalf("delete record: %v", err)
 	}
-	got, err = docService.Get(ctx, table, rec.ID)
-	if err != nil {
-		t.Fatalf("get deleted record: %v", err)
-	}
-	if got != nil {
-		t.Fatalf("expected record to be deleted, got %+v", got)
+	if _, err := docService.Get(ctx, table, rec.ID); !errors.Is(err, docsvc.ErrRecordNotFound) {
+		t.Fatalf("expected ErrRecordNotFound after delete, got %v", err)
 	}
 }
 
@@ -412,8 +415,8 @@ func publishArticle(t *testing.T, pool *pgxpool.Pool) (*appsvc.Service, *domainm
 	auditService := auditsvc.NewService(auditRepo)
 	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
 	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
-	permService := permsvc.NewService(permRepo)
-	docService := docsvc.NewService(docSchemaRepo, docRecordRepo)
+	permService := permsvc.NewService(permRepo, permsvc.WithAudit(auditService))
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
 
 	ctx := context.Background()
 	pkg, err := metaService.RegisterPackage(ctx, domainmeta.Package{Namespace: "act", Name: "Action Test", Kind: domainmeta.PackageKindIndustry}, "admin")
@@ -581,5 +584,356 @@ func TestActionExecuteForbidden(t *testing.T) {
 	}
 	if eventCount != 0 {
 		t.Fatalf("expected 0 outbox events, got %d", eventCount)
+	}
+}
+
+func TestDocumentFormulaLifecycle(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+
+	metaRepo := postgresmeta.NewRepository(pool)
+	auditRepo := postgresaudit.NewRepository(pool)
+	docSchemaRepo := postgresdoc.NewSchemaRepository(pool)
+	docRecordRepo := postgresdoc.NewRecordRepository(pool)
+
+	auditService := auditsvc.NewService(auditRepo)
+	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
+	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
+	ctx := context.Background()
+
+	pkg, err := metaService.RegisterPackage(ctx, domainmeta.Package{Namespace: "fmla", Name: "Formula", Kind: domainmeta.PackageKindIndustry}, "admin")
+	if err != nil {
+		t.Fatalf("register package: %v", err)
+	}
+	res, err := metaService.RegisterResource(ctx, domainmeta.Resource{
+		PackageID: pkg.ID, LogicalID: "invoice", Name: "invoice",
+		Kind: domainmeta.ResourceKindEntity, Label: "Invoice",
+	}, "admin")
+	if err != nil {
+		t.Fatalf("register resource: %v", err)
+	}
+	fields := []domainmeta.Field{
+		{LogicalID: "amount", Name: "amount", FieldType: domainmeta.FieldTypeDecimal, Required: true},
+		{LogicalID: "rate", Name: "rate", FieldType: domainmeta.FieldTypeDecimal, Required: true},
+		{LogicalID: "total", Name: "total", FieldType: domainmeta.FieldTypeFormula, Formula: "amount * rate"},
+		{LogicalID: "double_total", Name: "double_total", FieldType: domainmeta.FieldTypeFormula, Formula: "total * 2"},
+	}
+	for _, f := range fields {
+		f.ResourceID = res.ID
+		if _, err := metaService.RegisterField(ctx, f, "admin"); err != nil {
+			t.Fatalf("register field %s: %v", f.LogicalID, err)
+		}
+	}
+	if _, err := metaService.PublishPackage(ctx, pkg.ID, "1.0.0", "admin"); err != nil {
+		t.Fatalf("publish package: %v", err)
+	}
+
+	table, err := docSchemaRepo.GetTable(ctx, res.ID, "")
+	if err != nil {
+		t.Fatalf("get table: %v", err)
+	}
+	if table == nil {
+		t.Fatal("expected table mapping after publish")
+	}
+	formulas := 0
+	for _, col := range table.Columns {
+		if col.Formula != "" {
+			formulas++
+		}
+	}
+	if len(table.Columns) != 4 || formulas != 2 {
+		t.Fatalf("expected 4 mapped columns and 2 formulas, got %+v", table.Columns)
+	}
+
+	rec, err := docService.Create(ctx, table, domaindoc.CreateInput{
+		Data:  map[string]any{"amount": 10, "rate": 2},
+		Actor: "admin",
+	})
+	if err != nil {
+		t.Fatalf("create record: %v", err)
+	}
+	assertDecimal(t, rec.Data["total"], 20)
+	assertDecimal(t, rec.Data["double_total"], 40)
+
+	updated, err := docService.Update(ctx, table, domaindoc.UpdateInput{
+		ID:      rec.ID,
+		Data:    map[string]any{"rate": 3},
+		Version: rec.Version,
+		Actor:   "admin",
+	})
+	if err != nil {
+		t.Fatalf("partial update: %v", err)
+	}
+	assertDecimal(t, updated.Data["amount"], 10)
+	assertDecimal(t, updated.Data["total"], 30)
+	assertDecimal(t, updated.Data["double_total"], 60)
+
+	// Publishing a second revision of the same resource must reuse the physical
+	// table without tripping the old UNIQUE (table_name) constraint.
+	if _, err := metaService.PublishPackage(ctx, pkg.ID, "1.0.1", "admin"); err != nil {
+		t.Fatalf("publish second revision: %v", err)
+	}
+	latest, err := docSchemaRepo.GetTable(ctx, res.ID, "")
+	if err != nil || latest == nil {
+		t.Fatalf("get latest table: %v %+v", err, latest)
+	}
+}
+
+func TestWorkflowLifecycle(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+
+	_, res, _, permService := publishArticle(t, pool)
+	auditRepo := postgresaudit.NewRepository(pool)
+	auditService := auditsvc.NewService(auditRepo)
+	workflowRepo := postgresworkflow.NewRepository(pool)
+	workflowService := workflowsvc.NewService(workflowRepo, permService, auditService)
+
+	ctx := context.Background()
+
+	principal, err := permService.CreatePrincipal(ctx, domainperm.Principal{Kind: domainperm.PrincipalKindUser, Name: "reviewer", Active: true})
+	if err != nil {
+		t.Fatalf("create principal: %v", err)
+	}
+	role, err := permService.CreateRole(ctx, domainperm.Role{Name: "reviewer"})
+	if err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	if err := permService.AssignRole(ctx, principal.ID, role.ID, "admin"); err != nil {
+		t.Fatalf("assign role: %v", err)
+	}
+	for _, action := range []string{"submit", "approve"} {
+		if _, err := permService.CreateGrant(ctx, domainperm.Grant{RoleID: role.ID, ResourceID: res.ID, Action: action, Effect: domainperm.EffectAllow}, "admin"); err != nil {
+			t.Fatalf("create grant %s: %v", action, err)
+		}
+	}
+
+	def, err := workflowService.RegisterDefinition(ctx, domainworkflow.Definition{
+		ResourceID:   res.ID,
+		LogicalID:    "article",
+		Name:         "Article approval",
+		InitialState: "draft",
+		States: []domainworkflow.State{
+			{Code: "draft", Name: "Draft"},
+			{Code: "review", Name: "In review"},
+			{Code: "approved", Name: "Approved", Final: true},
+		},
+		Transitions: []domainworkflow.Transition{
+			{Action: "submit", From: "draft", To: "review", Permission: "submit"},
+			{Action: "approve", From: "review", To: "approved", Permission: "approve"},
+		},
+	}, "admin")
+	if err != nil {
+		t.Fatalf("register workflow: %v", err)
+	}
+
+	const docID = "11111111-1111-1111-1111-111111111111"
+	instance, err := workflowService.Start(ctx, def.ID, docID, "admin")
+	if err != nil {
+		t.Fatalf("start instance: %v", err)
+	}
+	if instance.CurrentState != "draft" || instance.Version != 1 {
+		t.Fatalf("unexpected instance: %+v", instance)
+	}
+	// Starting the same document twice returns the same instance.
+	again, err := workflowService.Start(ctx, def.ID, docID, "admin")
+	if err != nil || again.ID != instance.ID {
+		t.Fatalf("idempotent start: %v %+v", err, again)
+	}
+
+	// Replay of the same idempotency key returns the recorded outcome.
+	first, history, err := workflowService.Transition(ctx, instance.ID, "submit", principal.ID, "submit-key-1")
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if first.CurrentState != "review" || first.Version != 2 {
+		t.Fatalf("unexpected state after submit: %+v", first)
+	}
+	replayInstance, replayHistory, err := workflowService.Transition(ctx, instance.ID, "submit", principal.ID, "submit-key-1")
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if replayHistory.ID != history.ID || replayInstance.CurrentState != "review" || replayInstance.Version != 2 {
+		t.Fatalf("replay changed outcome: %+v %+v", replayInstance, replayHistory)
+	}
+
+	// Final state is closed to further transitions.
+	approved, _, err := workflowService.Transition(ctx, instance.ID, "approve", principal.ID, "approve-key-1")
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if approved.CurrentState != "approved" || approved.Version != 3 {
+		t.Fatalf("unexpected state after approve: %+v", approved)
+	}
+	if _, _, err := workflowService.Transition(ctx, instance.ID, "approve", principal.ID, "approve-key-2"); !errors.Is(err, domainworkflow.ErrInvalidTransition) {
+		t.Fatalf("expected final state rejection, got %v", err)
+	}
+
+	items, err := workflowService.History(ctx, instance.ID)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("history: %v %+v", err, items)
+	}
+	if items[0].Action != "submit" || items[1].Action != "approve" {
+		t.Fatalf("unexpected history order: %+v", items)
+	}
+
+	// A principal without grants cannot submit.
+	outsider, err := permService.CreatePrincipal(ctx, domainperm.Principal{Kind: domainperm.PrincipalKindUser, Name: "outsider", Active: true})
+	if err != nil {
+		t.Fatalf("create outsider: %v", err)
+	}
+	other, err := workflowService.Start(ctx, def.ID, "22222222-2222-2222-2222-222222222222", "admin")
+	if err != nil {
+		t.Fatalf("start other: %v", err)
+	}
+	if _, _, err := workflowService.Transition(ctx, other.ID, "submit", outsider.ID, ""); !errors.Is(err, workflowsvc.ErrForbidden) {
+		t.Fatalf("expected forbidden, got %v", err)
+	}
+	unchanged, err := workflowService.GetInstance(ctx, other.ID)
+	if err != nil || unchanged.CurrentState != "draft" || unchanged.Version != 1 {
+		t.Fatalf("forbidden transition changed state: %v %+v", err, unchanged)
+	}
+
+	var auditCount int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM mw_audit WHERE action = 'workflow.transition'").Scan(&auditCount); err != nil {
+		t.Fatalf("count audit: %v", err)
+	}
+	if auditCount != 2 {
+		t.Fatalf("expected 2 workflow.transition audit records, got %d", auditCount)
+	}
+	var definitionAudit int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM mw_audit WHERE action = 'workflow.register'").Scan(&definitionAudit); err != nil {
+		t.Fatalf("count audit: %v", err)
+	}
+	if definitionAudit != 1 {
+		t.Fatalf("expected 1 workflow.register audit record, got %d", definitionAudit)
+	}
+}
+
+func assertDecimal(t *testing.T, value any, want int64) {
+	t.Helper()
+	var got decimal.Decimal
+	switch v := value.(type) {
+	case formula.DecimalValue:
+		got = decimal.Decimal(v)
+	case formula.IntValue:
+		got = decimal.New(int64(v), 0)
+	case int64:
+		got = decimal.New(v, 0)
+	case json.Number:
+		d, err := decimal.FromString(v.String())
+		if err != nil {
+			t.Fatalf("invalid number %q: %v", v.String(), err)
+		}
+		got = d
+	default:
+		t.Fatalf("expected numeric value, got %T (%v)", value, value)
+	}
+	if got.Cmp(decimal.New(want, 0)) != 0 {
+		t.Fatalf("expected %d, got %s", want, got.String())
+	}
+}
+
+func TestDocumentLifecycle(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+	ctx := context.Background()
+
+	_, res, docService, _ := publishArticle(t, pool)
+	docSchemaRepo := postgresdoc.NewSchemaRepository(pool)
+	table, err := docSchemaRepo.GetTable(ctx, res.ID, "")
+	if err != nil || table == nil {
+		t.Fatalf("get table: %v table=%+v", err, table)
+	}
+
+	rec, err := docService.Create(ctx, table, domaindoc.CreateInput{Data: map[string]any{"title": "Lifecycle"}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	submitted, err := docService.Submit(ctx, table, rec.ID, rec.Version, "admin")
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if submitted.DocStatus != domaindoc.DocStatusSubmitted {
+		t.Fatalf("expected submitted status, got %d", submitted.DocStatus)
+	}
+	if _, err := docService.Update(ctx, table, domaindoc.UpdateInput{ID: rec.ID, Data: map[string]any{"title": "X"}, Version: submitted.Version, Actor: "admin"}); !errors.Is(err, docsvc.ErrInvalidState) {
+		t.Fatalf("expected ErrInvalidState after submit, got %v", err)
+	}
+	if _, err := docService.Submit(ctx, table, rec.ID, submitted.Version, "admin"); !errors.Is(err, docsvc.ErrInvalidState) {
+		t.Fatalf("expected ErrInvalidState resubmitting, got %v", err)
+	}
+
+	archived, err := docService.Archive(ctx, table, rec.ID, submitted.Version, "admin")
+	if err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	if !archived.IsArchived() {
+		t.Fatal("expected archived record")
+	}
+	if _, err := docService.Update(ctx, table, domaindoc.UpdateInput{ID: rec.ID, Data: map[string]any{"title": "X"}, Version: archived.Version, Actor: "admin"}); !errors.Is(err, docsvc.ErrArchived) {
+		t.Fatalf("expected ErrArchived updating archived record, got %v", err)
+	}
+	if err := docService.Delete(ctx, table, rec.ID, "admin"); !errors.Is(err, docsvc.ErrArchived) {
+		t.Fatalf("expected ErrArchived deleting archived record, got %v", err)
+	}
+	if _, err := docService.Unarchive(ctx, table, rec.ID, archived.Version, "admin"); err != nil {
+		t.Fatalf("unarchive: %v", err)
+	}
+	if _, err := docService.Cancel(ctx, table, rec.ID, archived.Version+1, "admin"); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if err := docService.Delete(ctx, table, rec.ID, "admin"); err != nil {
+		t.Fatalf("delete cancelled record: %v", err)
+	}
+	if _, err := docService.Get(ctx, table, rec.ID); !errors.Is(err, docsvc.ErrRecordNotFound) {
+		t.Fatalf("expected ErrRecordNotFound after soft delete, got %v", err)
+	}
+
+	var docStatus int
+	var archivedAt, deletedAt *time.Time
+	var version int64
+	row := pool.QueryRow(ctx, fmt.Sprintf(`SELECT docstatus, archived_at, deleted_at, version FROM "%s" WHERE id=$1`, table.TableName), rec.ID)
+	if err := row.Scan(&docStatus, &archivedAt, &deletedAt, &version); err != nil {
+		t.Fatalf("scan lifecycle row: %v", err)
+	}
+	if docStatus != domaindoc.DocStatusCancelled || deletedAt == nil || archivedAt != nil {
+		t.Fatalf("unexpected persisted lifecycle: status=%d archived=%v deleted=%v", docStatus, archivedAt, deletedAt)
+	}
+
+	// Batch: per-item results, version conflict reported without aborting others.
+	first, err := docService.Create(ctx, table, domaindoc.CreateInput{Data: map[string]any{"title": "Batch A"}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create batch doc: %v", err)
+	}
+	second, err := docService.Create(ctx, table, domaindoc.CreateInput{Data: map[string]any{"title": "Batch B"}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create batch doc: %v", err)
+	}
+	results, err := docService.Batch(ctx, table, "submit", []domaindoc.BatchItem{
+		{ID: first.ID, Version: first.Version},
+		{ID: second.ID, Version: second.Version + 9},
+	}, "admin")
+	if err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	if len(results) != 2 || !results[0].OK || results[1].OK {
+		t.Fatalf("unexpected batch results: %+v", results)
+	}
+	if got, err := docService.Get(ctx, table, second.ID); err != nil || got.DocStatus != domaindoc.DocStatusDraft {
+		t.Fatalf("expected second document to stay draft, got %+v err=%v", got, err)
+	}
+
+	var auditCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mw_audit WHERE action LIKE 'document.%'`).Scan(&auditCount); err != nil {
+		t.Fatalf("count audit: %v", err)
+	}
+	if auditCount < 6 {
+		t.Fatalf("expected at least 6 document audit events, got %d", auditCount)
 	}
 }

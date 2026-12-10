@@ -9,15 +9,20 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	domain "metaweave/internal/domain/action"
 	"metaweave/internal/platform/dbtx"
+	"metaweave/internal/platform/pgerr"
 )
 
 // uniqueViolation is the PostgreSQL SQLSTATE for unique constraint violations.
-const uniqueViolation = "23505"
+const (
+	// executionKeyConstraint names the idempotency index on mw_action_execution.
+	executionKeyConstraint = "uq_mw_action_execution_key"
+	// actionNameConstraint names the unique action name constraint.
+	actionNameConstraint = "mw_action_name_key"
+)
 
 // Repository implements domain.Repository with PostgreSQL.
 type Repository struct {
@@ -37,6 +42,9 @@ func (r *Repository) CreateAction(ctx context.Context, a *domain.Action) error {
 		a.ID, a.Name, string(a.Kind), a.ResourceID, a.Permission, a.Description, a.Enabled, a.CreatedAt, a.UpdatedAt,
 	)
 	if err != nil {
+		if pgerr.IsUniqueViolation(err, actionNameConstraint) {
+			return domain.ErrAlreadyExists
+		}
 		return fmt.Errorf("create action: %w", err)
 	}
 	return nil
@@ -65,13 +73,17 @@ func (r *Repository) CreateExecution(ctx context.Context, e *domain.Execution) e
 	if err != nil {
 		return fmt.Errorf("marshal input: %w", err)
 	}
+	resultJSON, err := marshalObject(e.Result)
+	if err != nil {
+		return fmt.Errorf("marshal result: %w", err)
+	}
 	_, err = dbtx.From(ctx, r.pool).Exec(ctx,
 		`INSERT INTO mw_action_execution (id, action_id, idempotency_key, principal_id, input, status, result, error, created_at)
-		 VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,'{}'::jsonb,'',$7)`,
-		e.ID, e.ActionID, e.IdempotencyKey, e.PrincipalID, inputJSON, string(e.Status), e.CreatedAt,
+		 VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9)`,
+		e.ID, e.ActionID, e.IdempotencyKey, e.PrincipalID, inputJSON, string(e.Status), resultJSON, e.Error, e.CreatedAt,
 	)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err, executionKeyConstraint) {
 			return domain.ErrIdempotencyConflict
 		}
 		return fmt.Errorf("create execution: %w", err)
@@ -205,14 +217,6 @@ func scanExecution(row pgx.Row) (*domain.Execution, error) {
 		}
 	}
 	return &e, nil
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return pgErr.Code == uniqueViolation
-	}
-	return false
 }
 
 // marshalObject marshals a map to JSON, defaulting nil maps to an empty object

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	appsaction "metaweave/internal/app/action"
 	domainaction "metaweave/internal/domain/action"
@@ -30,8 +31,7 @@ func (h *Handler) registerAction(w http.ResponseWriter, r *http.Request) {
 		Permission  string `json:"permission"`
 		Description string `json:"description"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	a := domainaction.Action{
@@ -54,11 +54,14 @@ func (h *Handler) executeAction(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Input map[string]any `json:"input"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if strings.TrimSpace(idempotencyKey) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_input", "Idempotency-Key header is required")
+		return
+	}
 	execution, err := h.actions.Execute(r.Context(), name, idempotencyKey, actor(r), req.Input)
 	if err != nil {
 		mapActionError(w, err)
@@ -82,12 +85,16 @@ func mapActionError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "action not found")
 	case errors.Is(err, appsaction.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "action not permitted")
+	case errors.Is(err, appsaction.ErrAlreadyExists):
+		writeError(w, http.StatusConflict, "already_exists", "action already exists")
 	case errors.Is(err, appsaction.ErrIdempotencyConflict):
 		writeError(w, http.StatusConflict, "idempotency_conflict", "an execution with this key is in progress or failed")
 	case errors.Is(err, appsaction.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
 	case errors.Is(err, appsaction.ErrNoPhysicalTable):
 		writeError(w, http.StatusConflict, "not_published", "resource has no published physical table")
+	case errors.Is(err, appsaction.ErrActionTimeout):
+		writeError(w, http.StatusGatewayTimeout, "action_timeout", "action execution exceeded its deadline")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")
 	}

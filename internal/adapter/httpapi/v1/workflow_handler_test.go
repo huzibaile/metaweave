@@ -1,0 +1,138 @@
+package v1
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	appswf "metaweave/internal/app/workflow"
+	domainwf "metaweave/internal/domain/workflow"
+)
+
+type mockWorkflowService struct {
+	def       *domainwf.Definition
+	instance  *domainwf.Instance
+	history   *domainwf.History
+	items     []domainwf.History
+	err       error
+	lastActor string
+	lastKey   string
+	lastState string
+}
+
+func (m *mockWorkflowService) RegisterDefinition(ctx context.Context, def domainwf.Definition, actor string) (*domainwf.Definition, error) {
+	m.lastActor = actor
+	if m.err != nil {
+		return nil, m.err
+	}
+	if m.def != nil {
+		return m.def, nil
+	}
+	return &def, nil
+}
+
+func (m *mockWorkflowService) Start(ctx context.Context, workflowID, documentID, actor string) (*domainwf.Instance, error) {
+	m.lastActor = actor
+	return m.instance, m.err
+}
+
+func (m *mockWorkflowService) Transition(ctx context.Context, instanceID, action, actor, idempotencyKey string) (*domainwf.Instance, *domainwf.History, error) {
+	m.lastActor = actor
+	m.lastKey = idempotencyKey
+	return m.instance, m.history, m.err
+}
+
+func (m *mockWorkflowService) GetInstance(ctx context.Context, instanceID string) (*domainwf.Instance, error) {
+	return m.instance, m.err
+}
+
+func (m *mockWorkflowService) History(ctx context.Context, instanceID string) ([]domainwf.History, error) {
+	return m.items, m.err
+}
+
+func newWorkflowTestHandler(svc *mockWorkflowService) http.Handler {
+	return NewHandler(Services{
+		Metadata:   &mockMetadataService{},
+		Permission: &mockPermissionService{},
+		Actions:    &mockActionService{},
+		Workflows:  svc,
+	})
+}
+
+func TestRegisterWorkflowEndpoint(t *testing.T) {
+	svc := &mockWorkflowService{def: &domainwf.Definition{ID: "wf-1", LogicalID: "article", InitialState: "draft"}}
+	handler := newWorkflowTestHandler(svc)
+
+	body := `{
+		"resourceId":"res-1",
+		"logicalId":"article",
+		"name":"Article approval",
+		"initialState":"draft",
+		"states":[{"code":"draft","name":"Draft"},{"code":"review","name":"In review"},{"code":"approved","name":"Approved","final":true}],
+		"transitions":[{"action":"submit","from":"draft","to":"review","permission":"article.submit"}]
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/workflows", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Actor-ID", "admin")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if svc.lastActor != "admin" {
+		t.Fatalf("expected actor admin, got %q", svc.lastActor)
+	}
+}
+
+func TestTransitionWorkflowEndpoint(t *testing.T) {
+	svc := &mockWorkflowService{
+		instance: &domainwf.Instance{ID: "inst-1", CurrentState: "review", Version: 2},
+		history:  &domainwf.History{ID: "h-1", Action: "approve"},
+	}
+	handler := newWorkflowTestHandler(svc)
+
+	req := httptest.NewRequest(http.MethodPost, "/workflows/instances/inst-1/transitions", strings.NewReader(`{"action":"approve"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "key-1")
+	req.Header.Set("X-Actor-ID", "admin")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if svc.lastKey != "key-1" {
+		t.Fatalf("expected idempotency key forwarded, got %q", svc.lastKey)
+	}
+	if !strings.Contains(rr.Body.String(), `"currentState":"review"`) {
+		t.Fatalf("unexpected body: %s", rr.Body.String())
+	}
+}
+
+func TestTransitionWorkflowErrorMapping(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		code int
+	}{
+		{"invalid transition", domainwf.ErrInvalidTransition, http.StatusConflict},
+		{"concurrent update", domainwf.ErrConcurrentUpdate, http.StatusConflict},
+		{"forbidden", appswf.ErrForbidden, http.StatusForbidden},
+		{"not found", domainwf.ErrInstanceNotFound, http.StatusNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := newWorkflowTestHandler(&mockWorkflowService{err: tc.err})
+			req := httptest.NewRequest(http.MethodPost, "/workflows/instances/inst-1/transitions", strings.NewReader(`{"action":"approve"}`))
+			req.Header.Set("Content-Type", "application/json")
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+			if rr.Code != tc.code {
+				t.Fatalf("expected %d, got %d: %s", tc.code, rr.Code, rr.Body.String())
+			}
+		})
+	}
+}

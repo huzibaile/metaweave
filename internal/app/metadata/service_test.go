@@ -129,3 +129,74 @@ func TestServiceUsesProvidedClock(t *testing.T) {
 		t.Fatalf("expected createdAt %v, got %v", fixed, pkg.CreatedAt)
 	}
 }
+
+func TestRegisterPackageRejectsUnsafeNamespace(t *testing.T) {
+	svc := NewService(metadatatest.NewRepository(), audittest.NewRepository(), nil)
+	_, err := svc.RegisterPackage(context.Background(), domain.Package{
+		Namespace: `crm"; DROP TABLE mw_package; --`,
+		Name:      "CRM",
+	}, "tester")
+	if err == nil {
+		t.Fatal("expected invalid identifier error")
+	}
+}
+
+func TestRegisterFieldValidatesFormula(t *testing.T) {
+	repo := metadatatest.NewRepository()
+	svc := NewService(repo, audittest.NewRepository(), nil)
+	pkg, _ := svc.RegisterPackage(context.Background(), domain.Package{Namespace: "sales", Name: "Sales", Kind: domain.PackageKindIndustry}, "tester")
+	res, _ := svc.RegisterResource(context.Background(), domain.Resource{PackageID: pkg.ID, LogicalID: "order", Name: "Order", Kind: domain.ResourceKindEntity}, "tester")
+
+	if _, err := svc.RegisterField(context.Background(), domain.Field{
+		ResourceID: res.ID, LogicalID: "total", Name: "Total", FieldType: domain.FieldTypeFormula,
+	}, "tester"); err == nil {
+		t.Fatal("expected formula field without expression to fail")
+	}
+	if _, err := svc.RegisterField(context.Background(), domain.Field{
+		ResourceID: res.ID, LogicalID: "amount", Name: "Amount", FieldType: domain.FieldTypeDecimal, Formula: "1 + 1",
+	}, "tester"); err == nil {
+		t.Fatal("expected non-formula field with expression to fail")
+	}
+	if _, err := svc.RegisterField(context.Background(), domain.Field{
+		ResourceID: res.ID, LogicalID: "total", Name: "Total", FieldType: domain.FieldTypeFormula, Formula: "amount * 2",
+	}, "tester"); err != nil {
+		t.Fatalf("valid formula field: %v", err)
+	}
+}
+
+func TestValidateForPublishRejectsUnknownFormulaRef(t *testing.T) {
+	pkg := &domain.PublishedPackage{
+		Fields: []domain.Field{
+			{ResourceID: "r1", LogicalID: "total", FieldType: domain.FieldTypeFormula, Formula: "missing * 2"},
+			{ResourceID: "r1", LogicalID: "amount", FieldType: domain.FieldTypeDecimal},
+		},
+	}
+	if err := validateForPublish(pkg); err == nil {
+		t.Fatal("expected unknown reference to fail")
+	}
+}
+
+func TestValidateForPublishRejectsCycle(t *testing.T) {
+	pkg := &domain.PublishedPackage{
+		Fields: []domain.Field{
+			{ResourceID: "r1", LogicalID: "a", FieldType: domain.FieldTypeFormula, Formula: "b + 1"},
+			{ResourceID: "r1", LogicalID: "b", FieldType: domain.FieldTypeFormula, Formula: "a + 1"},
+		},
+	}
+	if err := validateForPublish(pkg); err == nil {
+		t.Fatal("expected cycle to fail")
+	}
+}
+
+func TestValidateForPublishAcceptsAcyclicFormulas(t *testing.T) {
+	pkg := &domain.PublishedPackage{
+		Fields: []domain.Field{
+			{ResourceID: "r1", LogicalID: "a", FieldType: domain.FieldTypeInteger},
+			{ResourceID: "r1", LogicalID: "b", FieldType: domain.FieldTypeFormula, Formula: "a + 1"},
+			{ResourceID: "r1", LogicalID: "c", FieldType: domain.FieldTypeFormula, Formula: "b * 2"},
+		},
+	}
+	if err := validateForPublish(pkg); err != nil {
+		t.Fatalf("expected valid formulas: %v", err)
+	}
+}

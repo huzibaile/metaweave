@@ -39,6 +39,20 @@ func InTx(ctx context.Context) bool {
 	return ok && tx != nil
 }
 
+// TxRunner is implemented by repositories that can open a transaction.
+type TxRunner interface {
+	RunInTx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// RunInTxOn runs fn inside a transaction owned by repo when repo supports it,
+// otherwise directly. Services use it so transaction handling stays optional.
+func RunInTxOn(ctx context.Context, repo any, fn func(ctx context.Context) error) error {
+	if tx, ok := repo.(TxRunner); ok {
+		return tx.RunInTx(ctx, fn)
+	}
+	return fn(ctx)
+}
+
 // RunInTx runs fn inside a transaction. When ctx already carries a transaction,
 // fn runs in that transaction without opening a nested one.
 func RunInTx(ctx context.Context, pool *pgxpool.Pool, fn func(ctx context.Context) error) error {

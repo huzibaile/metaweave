@@ -103,9 +103,14 @@ type fakeDocuments struct {
 	updated int
 	deleted int
 	err     error
+	block   bool
 }
 
 func (f *fakeDocuments) Create(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.CreateInput) (*domaindoc.Record, error) {
+	if f.block {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -121,7 +126,7 @@ func (f *fakeDocuments) Update(ctx context.Context, table *domaindoc.ResourceTab
 	return &domaindoc.Record{ID: input.ID, Version: input.Version + 1, Data: input.Data}, nil
 }
 
-func (f *fakeDocuments) Delete(ctx context.Context, table *domaindoc.ResourceTable, id string) error {
+func (f *fakeDocuments) Delete(ctx context.Context, table *domaindoc.ResourceTable, id, actor string) error {
 	if f.err != nil {
 		return f.err
 	}
@@ -149,6 +154,26 @@ type fakeAudit struct{ records []domainaudit.Record }
 func (f *fakeAudit) Write(ctx context.Context, record domainaudit.Record) error {
 	f.records = append(f.records, record)
 	return nil
+}
+
+func TestExecuteTimesOutBlockedAction(t *testing.T) {
+	repo := newFakeRepo()
+	seedAction(t, repo, domain.KindDocumentCreate)
+	audit := &fakeAudit{}
+	docs := &fakeDocuments{block: true}
+	svc := NewService(repo, nil, &fakePermission{allowed: true}, docs, &fakeSchema{table: &domaindoc.ResourceTable{ID: "tbl-1", TableName: "mw_doc_x"}}, audit, WithTimeout(20*time.Millisecond))
+	svc.runInTx = func(ctx context.Context, fn func(ctx context.Context) error) error { return fn(ctx) }
+
+	_, err := svc.Execute(context.Background(), "article.create", "", "user-1", map[string]any{"data": map[string]any{"title": "x"}})
+	if !errors.Is(err, ErrActionTimeout) {
+		t.Fatalf("expected ErrActionTimeout, got %v", err)
+	}
+	if len(repo.events) != 0 {
+		t.Fatalf("timed-out action must not enqueue outbox events, got %d", len(repo.events))
+	}
+	if len(audit.records) == 0 || audit.records[len(audit.records)-1].Effect != "timeout" {
+		t.Fatalf("expected timeout audit record, got %+v", audit.records)
+	}
 }
 
 func newTestService(repo *fakeRepo, perm *fakePermission, docs *fakeDocuments, audit *fakeAudit) *Service {

@@ -15,12 +15,15 @@ import (
 )
 
 type mockMetadataService struct {
-	packages  []*domainmeta.Package
-	resources []*domainmeta.Resource
-	fields    []*domainmeta.Field
-	published []*domainmeta.PublishRecord
-	schema    *appsvc.UISchema
-	schemaErr error
+	packages       []*domainmeta.Package
+	resources      []*domainmeta.Resource
+	fields         []*domainmeta.Field
+	published      []*domainmeta.PublishRecord
+	schema         *appsvc.UISchema
+	schemaErr      error
+	installRecord  *domainmeta.InstallRecord
+	installRecords []domainmeta.InstallRecord
+	installErr     error
 }
 
 func (m *mockMetadataService) RegisterPackage(ctx context.Context, p domainmeta.Package, actor string) (*domainmeta.Package, error) {
@@ -49,6 +52,26 @@ func (m *mockMetadataService) PublishPackage(ctx context.Context, packageID, ver
 
 func (m *mockMetadataService) GetPublishedResourceSchema(ctx context.Context, packageNamespace, resourceLogicalID string) (*appsvc.UISchema, error) {
 	return m.schema, m.schemaErr
+}
+
+func (m *mockMetadataService) InstallPackage(ctx context.Context, manifest []byte, actor string) (*domainmeta.InstallRecord, error) {
+	return m.installRecord, m.installErr
+}
+
+func (m *mockMetadataService) DeactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error) {
+	return m.installRecord, m.installErr
+}
+
+func (m *mockMetadataService) ReactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error) {
+	return m.installRecord, m.installErr
+}
+
+func (m *mockMetadataService) RollbackPackage(ctx context.Context, namespace, revisionID, actor string) (*domainmeta.InstallRecord, error) {
+	return m.installRecord, m.installErr
+}
+
+func (m *mockMetadataService) ListInstallRecords(ctx context.Context, namespace string) ([]domainmeta.InstallRecord, error) {
+	return m.installRecords, m.installErr
 }
 
 type mockPermissionService struct {
@@ -111,7 +134,12 @@ func (m *mockActionService) ListUnpublished(ctx context.Context, limit int) ([]d
 func TestRegisterPackageEndpoint(t *testing.T) {
 	meta := &mockMetadataService{}
 	perm := &mockPermissionService{}
-	handler := NewHandler(meta, perm, DocumentServices{}, &mockActionService{})
+	handler := NewHandler(Services{
+		Metadata:   meta,
+		Permission: perm,
+		Actions:    &mockActionService{},
+		Workflows:  &mockWorkflowService{},
+	})
 
 	body := `{"namespace":"core","name":"Core","kind":"kernel"}`
 	req := httptest.NewRequest(http.MethodPost, "/packages", strings.NewReader(body))
@@ -135,7 +163,12 @@ func TestGetSchemaEndpoint(t *testing.T) {
 		Fields:     []appsvc.UIField{{ID: "f1", Name: "title", Label: "Title", Type: "string"}},
 	}}
 	perm := &mockPermissionService{}
-	handler := NewHandler(meta, perm, DocumentServices{}, &mockActionService{})
+	handler := NewHandler(Services{
+		Metadata:   meta,
+		Permission: perm,
+		Actions:    &mockActionService{},
+		Workflows:  &mockWorkflowService{},
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "/schema/hr/employee", nil)
 	rr := httptest.NewRecorder()
@@ -156,7 +189,12 @@ func TestGetSchemaEndpoint(t *testing.T) {
 func TestDecisionEndpoint(t *testing.T) {
 	meta := &mockMetadataService{}
 	perm := &mockPermissionService{decision: domainperm.Decision{Allowed: true, Effect: domainperm.EffectAllow}}
-	handler := NewHandler(meta, perm, DocumentServices{}, &mockActionService{})
+	handler := NewHandler(Services{
+		Metadata:   meta,
+		Permission: perm,
+		Actions:    &mockActionService{},
+		Workflows:  &mockWorkflowService{},
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "/decisions?principalId=p1&resourceId=r1&action=read", nil)
 	rr := httptest.NewRecorder()

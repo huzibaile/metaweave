@@ -1,3 +1,4 @@
+// Command metaweave runs the MetaWeave HTTP API server.
 package main
 
 import (
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -20,11 +22,13 @@ import (
 	postgresdoc "metaweave/internal/adapter/postgres/document"
 	postgresmeta "metaweave/internal/adapter/postgres/metadata"
 	postgresperm "metaweave/internal/adapter/postgres/permission"
+	postgresworkflow "metaweave/internal/adapter/postgres/workflow"
 	actionsvc "metaweave/internal/app/action"
 	auditsvc "metaweave/internal/app/audit"
 	docsvc "metaweave/internal/app/document"
 	appsvc "metaweave/internal/app/metadata"
 	permsvc "metaweave/internal/app/permission"
+	workflowsvc "metaweave/internal/app/workflow"
 	"metaweave/internal/platform/config"
 )
 
@@ -81,17 +85,25 @@ func serve(ctx context.Context, cfg config.Config) error {
 	docSchemaRepo := postgresdoc.NewSchemaRepository(database)
 	docRecordRepo := postgresdoc.NewRecordRepository(database)
 	actionRepo := postgresaction.NewRepository(database)
+	workflowRepo := postgresworkflow.NewRepository(database)
 
 	auditService := auditsvc.NewService(auditRepo)
 	schemaApplier := docsvc.NewSchemaApplier(database, docSchemaRepo)
 	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
-	permService := permsvc.NewService(permRepo)
-	docService := docsvc.NewService(docSchemaRepo, docRecordRepo)
-	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService)
+	permService := permsvc.NewService(permRepo, permsvc.WithAudit(auditService))
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
+	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService, actionsvc.WithTimeout(cfg.ActionTimeout))
+	workflowService := workflowsvc.NewService(workflowRepo, permService, auditService)
 
 	relay := actionsvc.NewRelay(actionRepo, nil)
+	relayContext, stopRelay := context.WithCancel(ctx)
+	defer stopRelay()
+	var background sync.WaitGroup
+	defer background.Wait()
+	background.Add(1)
 	go func() {
-		if err := relay.Run(ctx); err != nil {
+		defer background.Done()
+		if err := relay.Run(relayContext); err != nil {
 			slog.Error("outbox relay stopped", "error", err)
 		}
 	}()
@@ -101,6 +113,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		Permission: permService,
 		Documents:  v1.DocumentServices{Schema: docSchemaRepo, Service: docService},
 		Actions:    actionService,
+		Workflows:  workflowService,
 	}
 
 	server := &http.Server{

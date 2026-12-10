@@ -6,6 +6,7 @@ import "time"
 // PrincipalKind identifies the type of principal.
 type PrincipalKind string
 
+// Principal kinds.
 const (
 	PrincipalKindUser           PrincipalKind = "user"
 	PrincipalKindServiceAccount PrincipalKind = "service_account"
@@ -14,6 +15,7 @@ const (
 // Effect is the outcome of a grant.
 type Effect string
 
+// Effect values.
 const (
 	EffectAllow Effect = "allow"
 	EffectDeny  Effect = "deny"

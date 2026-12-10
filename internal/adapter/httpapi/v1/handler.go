@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 
-	appsdoc "metaweave/internal/app/document"
 	appsvc "metaweave/internal/app/metadata"
 	permsvc "metaweave/internal/app/permission"
 	domaindoc "metaweave/internal/domain/document"
@@ -23,6 +22,11 @@ type MetadataService interface {
 	RegisterField(ctx context.Context, f domainmeta.Field, actor string) (*domainmeta.Field, error)
 	PublishPackage(ctx context.Context, packageID, version, actor string) (*domainmeta.PublishRecord, error)
 	GetPublishedResourceSchema(ctx context.Context, packageNamespace, resourceLogicalID string) (*appsvc.UISchema, error)
+	InstallPackage(ctx context.Context, manifest []byte, actor string) (*domainmeta.InstallRecord, error)
+	DeactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error)
+	ReactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error)
+	RollbackPackage(ctx context.Context, namespace, revisionID, actor string) (*domainmeta.InstallRecord, error)
+	ListInstallRecords(ctx context.Context, namespace string) ([]domainmeta.InstallRecord, error)
 }
 
 // PermissionService is the application service for permission operations.
@@ -37,7 +41,16 @@ type PermissionService interface {
 // DocumentServices groups document-layer dependencies for handlers.
 type DocumentServices struct {
 	Schema  domaindoc.SchemaRepository
-	Service *appsdoc.Service
+	Service DocumentService
+}
+
+// Services groups the application services the v1 API depends on.
+type Services struct {
+	Metadata   MetadataService
+	Permission PermissionService
+	Documents  DocumentServices
+	Actions    ActionService
+	Workflows  WorkflowService
 }
 
 // Handler is the v1 API handler.
@@ -47,16 +60,18 @@ type Handler struct {
 	permission PermissionService
 	documents  DocumentServices
 	actions    ActionService
+	workflows  WorkflowService
 }
 
 // NewHandler creates a v1 handler.
-func NewHandler(metadata MetadataService, permission PermissionService, documents DocumentServices, actions ActionService) http.Handler {
+func NewHandler(services Services) http.Handler {
 	h := &Handler{
 		router:     http.NewServeMux(),
-		metadata:   metadata,
-		permission: permission,
-		documents:  documents,
-		actions:    actions,
+		metadata:   services.Metadata,
+		permission: services.Permission,
+		documents:  services.Documents,
+		actions:    services.Actions,
+		workflows:  services.Workflows,
 	}
 
 	// Metadata endpoints
@@ -65,6 +80,9 @@ func NewHandler(metadata MetadataService, permission PermissionService, document
 	h.router.HandleFunc("POST /fields", h.registerField)
 	h.router.HandleFunc("POST /packages/{id}/publish", h.publishPackage)
 	h.router.HandleFunc("GET /schema/{namespace}/{resource}", h.getSchema)
+
+	// Package installation endpoints
+	h.registerInstallRoutes()
 
 	// Permission endpoints
 	h.router.HandleFunc("POST /principals", h.createPrincipal)
@@ -82,6 +100,9 @@ func NewHandler(metadata MetadataService, permission PermissionService, document
 	// Action endpoints
 	h.registerActionRoutes()
 
+	// Workflow endpoints
+	h.registerWorkflowRoutes()
+
 	return h.router
 }
 
@@ -91,8 +112,7 @@ func (h *Handler) registerPackage(w http.ResponseWriter, r *http.Request) {
 		Name      string `json:"name"`
 		Kind      string `json:"kind"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	p := domainmeta.Package{
@@ -117,8 +137,7 @@ func (h *Handler) registerResource(w http.ResponseWriter, r *http.Request) {
 		Label       string `json:"label"`
 		PluralLabel string `json:"pluralLabel"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	res := domainmeta.Resource{
@@ -139,24 +158,35 @@ func (h *Handler) registerResource(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) registerField(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ResourceID string `json:"resourceId"`
-		LogicalID  string `json:"logicalId"`
-		Name       string `json:"name"`
-		Label      string `json:"label"`
-		Type       string `json:"type"`
-		Required   bool   `json:"required"`
+		ResourceID          string `json:"resourceId"`
+		LogicalID           string `json:"logicalId"`
+		Name                string `json:"name"`
+		Label               string `json:"label"`
+		Type                string `json:"type"`
+		Required            bool   `json:"required"`
+		Unique              bool   `json:"unique"`
+		Indexed             bool   `json:"indexed"`
+		DefaultValue        string `json:"defaultValue"`
+		Formula             string `json:"formula"`
+		ReferenceResourceID string `json:"referenceResourceId"`
+		SortOrder           int    `json:"sortOrder"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	f := domainmeta.Field{
-		ResourceID: req.ResourceID,
-		LogicalID:  req.LogicalID,
-		Name:       req.Name,
-		Label:      req.Label,
-		FieldType:  domainmeta.FieldType(req.Type),
-		Required:   req.Required,
+		ResourceID:          req.ResourceID,
+		LogicalID:           req.LogicalID,
+		Name:                req.Name,
+		Label:               req.Label,
+		FieldType:           domainmeta.FieldType(req.Type),
+		Required:            req.Required,
+		Unique:              req.Unique,
+		Indexed:             req.Indexed,
+		DefaultValue:        req.DefaultValue,
+		Formula:             req.Formula,
+		ReferenceResourceID: req.ReferenceResourceID,
+		SortOrder:           req.SortOrder,
 	}
 	created, err := h.metadata.RegisterField(r.Context(), f, actor(r))
 	if err != nil {
@@ -171,8 +201,7 @@ func (h *Handler) publishPackage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Version string `json:"version"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	record, err := h.metadata.PublishPackage(r.Context(), id, req.Version, actor(r))
@@ -200,8 +229,7 @@ func (h *Handler) createPrincipal(w http.ResponseWriter, r *http.Request) {
 		Name  string `json:"name"`
 		Email string `json:"email"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	p := domainperm.Principal{
@@ -223,8 +251,7 @@ func (h *Handler) createRole(w http.ResponseWriter, r *http.Request) {
 		Name        string `json:"name"`
 		Description string `json:"description"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	role := domainperm.Role{Name: req.Name, Description: req.Description}
@@ -241,8 +268,7 @@ func (h *Handler) assignRole(w http.ResponseWriter, r *http.Request) {
 		PrincipalID string `json:"principalId"`
 		RoleID      string `json:"roleId"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	if err := h.permission.AssignRole(r.Context(), req.PrincipalID, req.RoleID, actor(r)); err != nil {
@@ -259,8 +285,7 @@ func (h *Handler) createGrant(w http.ResponseWriter, r *http.Request) {
 		Action     string `json:"action"`
 		Effect     string `json:"effect"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+	if !decodeOrFail(w, r, &req) {
 		return
 	}
 	g := domainperm.Grant{
@@ -287,7 +312,7 @@ func (h *Handler) getDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	decision, err := h.permission.Decide(r.Context(), principalID, resourceID, action)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "decision failed")
+		mapPermissionError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, decision)
@@ -304,8 +329,16 @@ func mapMetadataError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "resource not found")
 	case errors.Is(err, appsvc.ErrInvalidInput), errors.Is(err, appsvc.ErrValidation):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
+	case errors.Is(err, appsvc.ErrAlreadyExists):
+		writeError(w, http.StatusConflict, "already_exists", err.Error())
 	case errors.Is(err, appsvc.ErrNotPublished):
 		writeError(w, http.StatusNotFound, "not_published", "package has no published revision")
+	case errors.Is(err, appsvc.ErrPackageDisabled):
+		writeError(w, http.StatusConflict, "package_disabled", err.Error())
+	case errors.Is(err, appsvc.ErrInstallConflict):
+		writeError(w, http.StatusConflict, "install_conflict", err.Error())
+	case errors.Is(err, appsvc.ErrDependencyNotSatisfied):
+		writeError(w, http.StatusConflict, "dependency_not_satisfied", err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")
 	}
@@ -320,10 +353,20 @@ func mapPermissionError(w http.ResponseWriter, err error) {
 	}
 }
 
-func decodeJSON(r *http.Request, dst any) error {
+// decodeOrFail decodes the JSON request body, writing a 400 response on error.
+func decodeOrFail(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := decodeJSON(w, r, dst); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+		return false
+	}
+	return true
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	if !strings.Contains(r.Header.Get("Content-Type"), "application/json") {
 		return errors.New("content type must be application/json")
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	return json.NewDecoder(r.Body).Decode(dst)
 }
 

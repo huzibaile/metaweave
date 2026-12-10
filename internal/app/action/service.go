@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 var (
 	ErrActionNotFound      = errors.New("action not found")
 	ErrForbidden           = errors.New("action forbidden")
+	ErrAlreadyExists       = domain.ErrAlreadyExists
 	ErrInvalidInput        = errors.New("invalid action input")
 	ErrUnknownKind         = errors.New("unknown action kind")
 	ErrNoPhysicalTable     = errors.New("resource has no published physical table")
@@ -38,11 +40,22 @@ type AuditWriter interface {
 	Write(ctx context.Context, record domainaudit.Record) error
 }
 
+// ErrActionTimeout reports that an execution exceeded its server-side deadline.
+var ErrActionTimeout = errors.New("action execution timed out")
+
+// Option customizes the action service.
+type Option func(*Service)
+
+// WithTimeout bounds a single action execution. Zero disables the deadline.
+func WithTimeout(timeout time.Duration) Option {
+	return func(s *Service) { s.timeout = timeout }
+}
+
 // DocumentWriter performs controlled document writes.
 type DocumentWriter interface {
 	Create(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.CreateInput) (*domaindoc.Record, error)
 	Update(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.UpdateInput) (*domaindoc.Record, error)
-	Delete(ctx context.Context, table *domaindoc.ResourceTable, id string) error
+	Delete(ctx context.Context, table *domaindoc.ResourceTable, id, actor string) error
 }
 
 // Service registers and executes controlled business actions.
@@ -53,6 +66,7 @@ type Service struct {
 	documents  DocumentWriter
 	schema     domaindoc.SchemaRepository
 	audit      AuditWriter
+	timeout    time.Duration
 	now        func() time.Time
 	runInTx    func(ctx context.Context, fn func(ctx context.Context) error) error
 }
@@ -65,6 +79,7 @@ func NewService(
 	documents DocumentWriter,
 	schema domaindoc.SchemaRepository,
 	audit AuditWriter,
+	opts ...Option,
 ) *Service {
 	s := &Service{
 		repo:       repo,
@@ -73,7 +88,11 @@ func NewService(
 		documents:  documents,
 		schema:     schema,
 		audit:      audit,
+		timeout:    0,
 		now:        time.Now,
+	}
+	for _, opt := range opts {
+		opt(s)
 	}
 	s.runInTx = func(ctx context.Context, fn func(ctx context.Context) error) error {
 		return dbtx.RunInTx(ctx, s.pool, fn)
@@ -105,7 +124,7 @@ func (s *Service) RegisterAction(ctx context.Context, a domain.Action, actor str
 	if err := s.repo.CreateAction(ctx, &a); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, "action.register", a.ResourceID, "allow", "", map[string]any{"name": a.Name, "kind": string(a.Kind)})
+	s.writeAudit(ctx, actor, "action.register", a.ResourceID, domainaudit.EffectAllow, "", map[string]any{"name": a.Name, "kind": string(a.Kind)})
 	return &a, nil
 }
 
@@ -123,6 +142,11 @@ func (s *Service) GetAction(ctx context.Context, name string) (*domain.Action, e
 
 // Execute authorizes, de-duplicates and runs an action inside one transaction.
 func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID string, input map[string]any) (*domain.Execution, error) {
+	if s.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+	}
 	action, err := s.repo.GetActionByName(ctx, name)
 	if err != nil {
 		return nil, err
@@ -136,7 +160,7 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 		return nil, fmt.Errorf("authorize action: %w", err)
 	}
 	if !decision.Allowed {
-		s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, "deny", "forbidden", map[string]any{"name": action.Name})
+		s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, domainaudit.EffectDeny, "forbidden", map[string]any{"name": action.Name})
 		return nil, ErrForbidden
 	}
 
@@ -186,21 +210,32 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 		}); err != nil {
 			return err
 		}
-		return s.repo.CompleteExecution(txCtx, execution)
+		if err := s.repo.CompleteExecution(txCtx, execution); err != nil {
+			return err
+		}
+		// Commit the audit record with the execution so a successful action can
+		// never lack its audit trail.
+		s.writeAudit(txCtx, principalID, "action.execute", action.ResourceID, domainaudit.EffectAllow, "", map[string]any{"name": action.Name, "executionId": execution.ID})
+		return nil
 	})
 	if err != nil {
-		if errors.Is(err, domain.ErrIdempotencyConflict) {
+		if errors.Is(err, context.DeadlineExceeded) {
+			// The execution row is rolled back with the transaction, so the
+			// audit record must not reference it.
+			s.writeAudit(context.WithoutCancel(ctx), principalID, "action.execute", action.ResourceID, domainaudit.EffectTimeout, "deadline exceeded", map[string]any{"name": action.Name})
+			return nil, fmt.Errorf("%w: %w", ErrActionTimeout, context.DeadlineExceeded)
+		}
+		if errors.Is(err, domain.ErrIdempotencyConflict) && idempotencyKey != "" {
 			existing, gerr := s.repo.GetExecutionByKey(ctx, action.ID, idempotencyKey)
 			if gerr == nil && existing != nil && existing.Status == domain.StatusSucceeded {
 				return existing, nil
 			}
 			return nil, ErrIdempotencyConflict
 		}
-		s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, "error", err.Error(), map[string]any{"name": action.Name})
+		s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, domainaudit.EffectError, err.Error(), map[string]any{"name": action.Name})
 		return nil, err
 	}
 
-	s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, "allow", "", map[string]any{"name": action.Name, "executionId": execution.ID})
 	return execution, nil
 }
 
@@ -239,10 +274,17 @@ func (s *Service) dispatch(ctx context.Context, action *domain.Action, principal
 		if err != nil {
 			return nil, err
 		}
+		version, err := intField(input, "version")
+		if err != nil {
+			return nil, err
+		}
+		if version <= 0 {
+			return nil, fmt.Errorf("%w: version is required and must be positive", ErrInvalidInput)
+		}
 		rec, err := s.documents.Update(ctx, table, domaindoc.UpdateInput{
 			ID:      recordID,
 			Data:    data,
-			Version: intField(input, "version"),
+			Version: version,
 			Actor:   principalID,
 		})
 		if err != nil {
@@ -255,7 +297,7 @@ func (s *Service) dispatch(ctx context.Context, action *domain.Action, principal
 		if err != nil {
 			return nil, err
 		}
-		if err := s.documents.Delete(ctx, table, recordID); err != nil {
+		if err := s.documents.Delete(ctx, table, recordID, principalID); err != nil {
 			return nil, err
 		}
 		return map[string]any{"id": recordID, "deleted": true}, nil
@@ -270,7 +312,7 @@ func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceI
 	_ = s.audit.Write(ctx, domainaudit.Record{
 		PrincipalID:  principalID,
 		Action:       action,
-		ResourceKind: "action",
+		ResourceKind: domainaudit.ResourceKindAction,
 		ResourceID:   resourceID,
 		Effect:       effect,
 		After:        after,
@@ -304,15 +346,28 @@ func stringField(input map[string]any, key string) (string, error) {
 	return s, nil
 }
 
-func intField(input map[string]any, key string) int64 {
+// intField returns an integer input value. A malformed value is reported
+// instead of silently becoming zero, which would bypass optimistic locking.
+func intField(input map[string]any, key string) (int64, error) {
 	switch v := input[key].(type) {
+	case nil:
+		return 0, nil
 	case int64:
-		return v
+		return v, nil
 	case int:
-		return int64(v)
+		return int64(v), nil
 	case float64:
-		return int64(v)
+		if v != float64(int64(v)) {
+			return 0, fmt.Errorf("%w: %s must be an integer", ErrInvalidInput, key)
+		}
+		return int64(v), nil
+	case string:
+		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("%w: %s must be an integer", ErrInvalidInput, key)
+		}
+		return n, nil
 	default:
-		return 0
+		return 0, fmt.Errorf("%w: %s must be an integer", ErrInvalidInput, key)
 	}
 }

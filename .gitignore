@@ -15,6 +15,8 @@
 # Local Go cache used when default cache is not writable
 /.gocache/
 /.gopath/
+/.cache/
+/.tools/
 
 # CI log downloads
 logs*.zip

@@ -385,20 +385,34 @@ func compare(left, right any, op string) (any, error) {
 
 // CollectFieldRefs returns the field identifiers referenced by a formula.
 func CollectFieldRefs(node Node) []string {
+	// The parser produces value nodes, but dereference pointer variants so the
+	// collector also works for hand-built ASTs and older call sites.
+	switch p := node.(type) {
+	case *FieldRef:
+		node = *p
+	case *Call:
+		node = *p
+	case *BinaryOp:
+		node = *p
+	case *UnaryOp:
+		node = *p
+	case *Conditional:
+		node = *p
+	}
 	var refs []string
 	switch n := node.(type) {
-	case *FieldRef:
+	case FieldRef:
 		refs = append(refs, n.Name)
-	case *Call:
+	case Call:
 		for _, arg := range n.Args {
 			refs = append(refs, CollectFieldRefs(arg)...)
 		}
-	case *BinaryOp:
+	case BinaryOp:
 		refs = append(refs, CollectFieldRefs(n.Left)...)
 		refs = append(refs, CollectFieldRefs(n.Right)...)
-	case *UnaryOp:
+	case UnaryOp:
 		refs = append(refs, CollectFieldRefs(n.Expr)...)
-	case *Conditional:
+	case Conditional:
 		refs = append(refs, CollectFieldRefs(n.Cond)...)
 		refs = append(refs, CollectFieldRefs(n.Then)...)
 		refs = append(refs, CollectFieldRefs(n.Else)...)

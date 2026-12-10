@@ -21,7 +21,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.LogLevel != LogLevelInfo {
 		t.Fatalf("unexpected default log level: %q", cfg.LogLevel)
 	}
-	if cfg.ConnectTimeout != 5*time.Second || cfg.ShutdownTimeout != 10*time.Second || cfg.MigrationTimeout != 5*time.Minute {
+	if cfg.ConnectTimeout != 5*time.Second || cfg.ShutdownTimeout != 10*time.Second || cfg.MigrationTimeout != 5*time.Minute || cfg.ActionTimeout != 10*time.Second {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }
@@ -34,11 +34,12 @@ func TestLoadOverrides(t *testing.T) {
 		"METAWEAVE_DB_CONNECT_TIMEOUT": "2s",
 		"METAWEAVE_SHUTDOWN_TIMEOUT":   "3s",
 		"METAWEAVE_MIGRATION_TIMEOUT":  "1m",
+		"METAWEAVE_ACTION_TIMEOUT":     "5s",
 	}))
 	if err != nil {
 		t.Fatalf("load overrides: %v", err)
 	}
-	if cfg.HTTPAddr != "127.0.0.1:9090" || cfg.LogLevel != LogLevelDebug || cfg.ConnectTimeout != 2*time.Second || cfg.ShutdownTimeout != 3*time.Second || cfg.MigrationTimeout != time.Minute {
+	if cfg.HTTPAddr != "127.0.0.1:9090" || cfg.LogLevel != LogLevelDebug || cfg.ConnectTimeout != 2*time.Second || cfg.ShutdownTimeout != 3*time.Second || cfg.MigrationTimeout != time.Minute || cfg.ActionTimeout != 5*time.Second {
 		t.Fatalf("overrides not applied: %+v", cfg)
 	}
 }
@@ -70,6 +71,14 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 		"invalid shutdown timeout": {
 			"METAWEAVE_DATABASE_URL":     validDatabaseURL,
 			"METAWEAVE_SHUTDOWN_TIMEOUT": "soon",
+		},
+		"action timeout too small": {
+			"METAWEAVE_DATABASE_URL":   validDatabaseURL,
+			"METAWEAVE_ACTION_TIMEOUT": "100ms",
+		},
+		"action timeout too large": {
+			"METAWEAVE_DATABASE_URL":   validDatabaseURL,
+			"METAWEAVE_ACTION_TIMEOUT": "2m",
 		},
 		"zero migration timeout": {
 			"METAWEAVE_DATABASE_URL":      validDatabaseURL,
