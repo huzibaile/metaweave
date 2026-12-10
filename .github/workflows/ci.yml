@@ -37,6 +37,9 @@ jobs:
       - name: Vet
         run: make vet
 
+      - name: Comment language
+        run: make comment-check
+
       - name: Unit tests
         run: make test
 

@@ -1,0 +1,7 @@
+.git
+.cache
+.gocache
+.gopath
+.tools
+bin
+docs
