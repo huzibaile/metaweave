@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"metaweave/internal/adapter/httpapi/v1"
+	"metaweave/internal/platform/metrics"
 )
 
 //go:embed console.html
@@ -23,12 +24,35 @@ type Pinger interface {
 // Services 持有注入 HTTP 处理器的应用服务。
 type Services = v1.Services
 
-// NewHandler 返回包含健康检查、就绪检查和 API 路由的服务 HTTP 处理器。
-func NewHandler(database Pinger, services Services) http.Handler {
-	return newHandler(database, services, defaultReadinessTimeout)
+// Option 配置 HTTP 处理器的可选行为。
+type Option func(*handlerConfig)
+
+type handlerConfig struct {
+	collectors []func(*metrics.Registry)
 }
 
-func newHandler(database Pinger, services Services, readinessTimeout time.Duration) http.Handler {
+// WithCollectors 注册在抓取 /metrics 时求值的额外指标
+// （例如数据库连接池状态）。
+func WithCollectors(collectors ...func(*metrics.Registry)) Option {
+	return func(c *handlerConfig) {
+		c.collectors = append(c.collectors, collectors...)
+	}
+}
+
+// NewHandler 返回包含健康检查、就绪检查、指标与 API 路由的服务 HTTP 处理器。
+func NewHandler(database Pinger, services Services, opts ...Option) http.Handler {
+	return newHandler(database, services, defaultReadinessTimeout, opts...)
+}
+
+func newHandler(database Pinger, services Services, readinessTimeout time.Duration, opts ...Option) http.Handler {
+	cfg := handlerConfig{}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	registry := metrics.NewRegistry()
+	for _, collect := range cfg.collectors {
+		collect(registry)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, statusResponse{Status: "ok"})
@@ -58,8 +82,15 @@ func newHandler(database Pinger, services Services, readinessTimeout time.Durati
 		http.Redirect(w, r, "/console", http.StatusFound)
 	})
 
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		if err := registry.Write(w); err != nil {
+			http.Error(w, "metrics unavailable", http.StatusInternalServerError)
+		}
+	})
+
 	api := v1.NewHandler(services)
 	mux.Handle("/api/v1/", http.StripPrefix("/api/v1", api))
 
-	return mux
+	return withObservability(registry, mux)
 }

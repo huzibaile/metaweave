@@ -219,6 +219,22 @@ sudo ufw allow 443/tcp
 
 已验证：以 `metaweave_app` 执行 `CREATE TABLE` 返回 `ERROR: permission denied for schema public`。集成测试使用 `metaweave_migrate`，因为测试本身要建表和清理；不得让服务运行账号拥有建库、改 Schema 或超级用户权限。
 
+### 7.5 指标与访问日志
+
+服务在 `GET /metrics` 暴露 Prometheus 文本格式指标（ADR-028）：
+
+- `metaweave_http_requests_total{method,route,status}`：请求计数，`route` 为路由模板；
+- `metaweave_http_request_duration_seconds{method,route}`：延迟直方图；
+- `metaweave_db_pool_conns{state}` / `metaweave_db_pool_max_conns`：连接池状态。
+
+抓取应在服务器本机进行，避免经过公网代理：
+
+```bash
+curl -s http://127.0.0.1:8080/metrics | head
+```
+
+访问日志为 JSON 之外的 slog 文本，包含 `request_id`；调用方传入合法的 `X-Request-ID` 时会原样回显，便于与网关日志对齐。
+
 ## 9. 验收与限制
 
 本环境完成后可以声明：
