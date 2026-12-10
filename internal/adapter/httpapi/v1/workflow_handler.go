@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	appswf "metaweave/internal/app/workflow"
@@ -107,6 +108,7 @@ func (h *Handler) transitionWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	inst, history, err := h.workflows.Transition(r.Context(), r.PathValue("id"), req.Action, actor(r), r.Header.Get("Idempotency-Key"))
 	if err != nil {
+		slog.Error("workflow transition failed", "instance", r.PathValue("id"), "action", req.Action, "actor", actor(r), "error", err)
 		mapWorkflowError(w, err)
 		return
 	}
