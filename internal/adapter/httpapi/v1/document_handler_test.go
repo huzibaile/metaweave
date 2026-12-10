@@ -35,6 +35,10 @@ func (mockDocumentSchemaRepository) CreateTableRelation(ctx context.Context, rel
 	return nil
 }
 
+func (mockDocumentSchemaRepository) ListParentTables(ctx context.Context, childTableName string) ([]domaindoc.ResourceTable, error) {
+	return nil, nil
+}
+
 func (mockDocumentSchemaRepository) ListReferencesTo(ctx context.Context, targetResourceID string) ([]domaindoc.ReferenceColumn, error) {
 	return nil, nil
 }

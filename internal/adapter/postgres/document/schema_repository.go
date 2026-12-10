@@ -53,9 +53,20 @@ func (r *SchemaRepository) GetTable(ctx context.Context, resourceID, revisionID 
 		RevisionID: row.RevisionID,
 		CreatedAt:  row.CreatedAt,
 	}
+	if err := r.fillColumns(ctx, &t); err != nil {
+		return nil, err
+	}
+	if err := r.fillRelations(ctx, &t); err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// fillColumns 把物理列装载为列映射。
+func (r *SchemaRepository) fillColumns(ctx context.Context, t *domain.ResourceTable) error {
 	cols, err := r.ListColumns(ctx, t.ID)
 	if err != nil {
-		return nil, fmt.Errorf("list columns: %w", err)
+		return fmt.Errorf("list columns: %w", err)
 	}
 	for _, c := range cols {
 		t.Columns = append(t.Columns, domain.ColumnMapping{
@@ -68,26 +79,30 @@ func (r *SchemaRepository) GetTable(ctx context.Context, resourceID, revisionID 
 			ReferenceResourceID: c.ReferenceResourceID,
 		})
 	}
+	return nil
+}
 
+// fillRelations 加载表的明细关系。
+func (r *SchemaRepository) fillRelations(ctx context.Context, t *domain.ResourceTable) error {
 	relRows, err := dbtx.From(ctx, r.pool).Query(ctx,
 		`SELECT id, resource_table_id, name, target_resource_id, child_table_name, owner_field, created_at FROM mw_resource_table_relation WHERE resource_table_id=$1::uuid ORDER BY name`,
 		t.ID,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("list table relations: %w", err)
+		return fmt.Errorf("list table relations: %w", err)
 	}
 	defer relRows.Close()
 	for relRows.Next() {
 		var rel domain.TableRelation
 		if err := relRows.Scan(&rel.ID, &rel.ResourceTableID, &rel.Name, &rel.TargetResourceID, &rel.ChildTableName, &rel.OwnerField, &rel.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan table relation: %w", err)
+			return fmt.Errorf("scan table relation: %w", err)
 		}
 		t.Relations = append(t.Relations, rel)
 	}
 	if err := relRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate table relations: %w", err)
+		return fmt.Errorf("iterate table relations: %w", err)
 	}
-	return &t, nil
+	return nil
 }
 
 // CreateTable 持久化资源表映射。
@@ -169,6 +184,41 @@ func (r *SchemaRepository) CreateTableRelation(ctx context.Context, relation *do
 }
 
 // ListReferencesTo 返回引用目标为给定资源的物理列。
+// ListParentTables 返回以给定物理表为明细表的主表。
+func (r *SchemaRepository) ListParentTables(ctx context.Context, childTableName string) ([]domain.ResourceTable, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT DISTINCT rt.id, rt.resource_id, rt.table_name, rt.revision_id, rt.created_at
+		 FROM mw_resource_table_relation rel
+		 JOIN mw_resource_table rt ON rt.id = rel.resource_table_id
+		 WHERE rel.child_table_name = $1`,
+		childTableName,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list parent tables: %w", err)
+	}
+	defer rows.Close()
+	var tables []domain.ResourceTable
+	for rows.Next() {
+		var t domain.ResourceTable
+		if err := rows.Scan(&t.ID, &t.ResourceID, &t.TableName, &t.RevisionID, &t.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan parent table: %w", err)
+		}
+		tables = append(tables, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate parent tables: %w", err)
+	}
+	for i := range tables {
+		if err := r.fillRelations(ctx, &tables[i]); err != nil {
+			return nil, err
+		}
+		if err := r.fillColumns(ctx, &tables[i]); err != nil {
+			return nil, err
+		}
+	}
+	return tables, nil
+}
+
 func (r *SchemaRepository) ListReferencesTo(ctx context.Context, targetResourceID string) ([]domain.ReferenceColumn, error) {
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
 		`SELECT t.table_name, c.field_logical_id FROM mw_table_column c JOIN mw_resource_table t ON t.id = c.resource_table_id WHERE c.reference_resource_id = $1::uuid`,

@@ -31,6 +31,9 @@ type SchemaRepository interface {
 	// ListReferencesTo 返回引用目标为指定资源的物理列，
 	// 覆盖所有已发布修订。
 	ListReferencesTo(ctx context.Context, targetResourceID string) ([]ReferenceColumn, error)
+	// ListParentTables 返回以指定物理表为明细表的主表，
+	// 用于明细变更后重算主表聚合公式。
+	ListParentTables(ctx context.Context, childTableName string) ([]ResourceTable, error)
 }
 
 // RecordRepository 管理业务记录。
