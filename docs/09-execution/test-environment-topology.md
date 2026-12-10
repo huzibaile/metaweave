@@ -162,6 +162,25 @@ DOMAIN=metaweave.example.com bash deploy/test-env/deploy-proxy.sh
 - 后端服务**不要**再设 `BIND_ADDR=0.0.0.0`，避免绕过代理直接暴露 8080。
 - Basic Auth 只是临时门禁，不等于平台身份认证；接入 IAM（DEF-001）后应移除。
 
+### 7.4 SSH 连接被重置时的排查
+
+症状：`ping` 正常、10022 端口 TCP 可连，但 `ssh` 立即报
+`kex_exchange_identification: read: Connection reset by peer`，且多个客户端同时出现。
+
+常见原因是 fail2ban/sshguard 或云安全组按源 IP 临时封禁（短时间大量连接、认证失败或传输中断会触发）。
+处理顺序：
+
+1. 停止重试：每次失败都可能让封禁续期。
+2. 通过云控制台 VNC/远程连接登录，执行：
+   ```bash
+   systemctl status ssh --no-pager
+   sudo ss -ltnp | grep 10022
+   sudo fail2ban-client status sshd 2>/dev/null || true
+   sudo fail2ban-client set sshd unbanip <出口IP> 2>/dev/null || true
+   ```
+3. 仍无法恢复时重启实例（会清掉临时封禁与会话态），再验证 `ssh`。
+4. 恢复后避免密集重试：批量操作合并成一条 SSH 命令，传输使用可断点续传的方式。
+
 ## 8. 数据库账号分离
 
 | 账号 | 用途 | 权限 |
