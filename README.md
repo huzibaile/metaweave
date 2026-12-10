@@ -74,6 +74,7 @@
 - [S3-002 工作流与状态机](docs/09-execution/S3-002-workflow-and-state-machine.md)
 - [S3-003 文档生命周期与批量](docs/09-execution/S3-003-document-lifecycle-and-batch.md)
 - [S4-001 包清单与安装机制](docs/09-execution/S4-001-package-manifest-and-installation.md)
+- [S4-002 主子文档、引用完整性与聚合公式](docs/09-execution/S4-002-master-detail-and-reference-integrity.md)
 - [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
 - [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
 - [ADR-019 S1 元数据与权限内核](docs/02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)
@@ -82,6 +83,7 @@
 - [ADR-022 S3 工作流与状态机](docs/02-architecture/adr/ADR-022-s3-workflow-and-state-machine.md)
 - [ADR-023 S3 文档生命周期与批量](docs/02-architecture/adr/ADR-023-s3-document-lifecycle-and-batch.md)
 - [ADR-024 S4 包清单与安装机制](docs/02-architecture/adr/ADR-024-s4-package-manifest-and-installation.md)
+- [ADR-025 S4 主子文档与引用完整性](docs/02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 

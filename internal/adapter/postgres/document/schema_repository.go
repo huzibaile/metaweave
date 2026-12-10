@@ -59,12 +59,32 @@ func (r *SchemaRepository) GetTable(ctx context.Context, resourceID, revisionID 
 	}
 	for _, c := range cols {
 		t.Columns = append(t.Columns, domain.ColumnMapping{
-			FieldLogicalID: c.FieldLogicalID,
-			ColumnName:     c.ColumnName,
-			FieldType:      c.ColumnType,
-			Formula:        c.Formula,
-			Required:       c.Required,
+			FieldLogicalID:      c.FieldLogicalID,
+			ColumnName:          c.ColumnName,
+			FieldType:           c.ColumnType,
+			Formula:             c.Formula,
+			Required:            c.Required,
+			ReferenceResourceID: c.ReferenceResourceID,
 		})
+	}
+
+	relRows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT id, resource_table_id, name, target_resource_id, child_table_name, owner_field, created_at FROM mw_resource_table_relation WHERE resource_table_id=$1::uuid ORDER BY name`,
+		t.ID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list table relations: %w", err)
+	}
+	defer relRows.Close()
+	for relRows.Next() {
+		var rel domain.TableRelation
+		if err := relRows.Scan(&rel.ID, &rel.ResourceTableID, &rel.Name, &rel.TargetResourceID, &rel.ChildTableName, &rel.OwnerField, &rel.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan table relation: %w", err)
+		}
+		t.Relations = append(t.Relations, rel)
+	}
+	if err := relRows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate table relations: %w", err)
 	}
 	return &t, nil
 }
@@ -83,9 +103,13 @@ func (r *SchemaRepository) CreateTable(ctx context.Context, table *domain.Resour
 
 // CreateColumn persists a table column mapping.
 func (r *SchemaRepository) CreateColumn(ctx context.Context, column *domain.TableColumn) error {
+	var refID *string
+	if column.ReferenceResourceID != "" {
+		refID = &column.ReferenceResourceID
+	}
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
-		`INSERT INTO mw_table_column (id, resource_table_id, field_id, field_logical_id, column_name, column_type, formula, required, created_at) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7,$8,$9)`,
-		column.ID, column.ResourceTableID, column.FieldID, column.FieldLogicalID, column.ColumnName, column.ColumnType, column.Formula, column.Required, column.CreatedAt,
+		`INSERT INTO mw_table_column (id, resource_table_id, field_id, field_logical_id, column_name, column_type, formula, required, reference_resource_id, created_at) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7,$8,$9,$10)`,
+		column.ID, column.ResourceTableID, column.FieldID, column.FieldLogicalID, column.ColumnName, column.ColumnType, column.Formula, column.Required, refID, column.CreatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("create table column: %w", err)
@@ -96,7 +120,7 @@ func (r *SchemaRepository) CreateColumn(ctx context.Context, column *domain.Tabl
 // ListColumns returns columns for a resource table.
 func (r *SchemaRepository) ListColumns(ctx context.Context, resourceTableID string) ([]domain.TableColumn, error) {
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
-		`SELECT id, resource_table_id, field_id, field_logical_id, column_name, column_type, formula, required, created_at FROM mw_table_column WHERE resource_table_id=$1::uuid ORDER BY created_at`,
+		`SELECT id, resource_table_id, field_id, field_logical_id, column_name, column_type, formula, required, reference_resource_id, created_at FROM mw_table_column WHERE resource_table_id=$1::uuid ORDER BY created_at`,
 		resourceTableID,
 	)
 	if err != nil {
@@ -107,8 +131,12 @@ func (r *SchemaRepository) ListColumns(ctx context.Context, resourceTableID stri
 	var cols []domain.TableColumn
 	for rows.Next() {
 		var c domain.TableColumn
-		if err := rows.Scan(&c.ID, &c.ResourceTableID, &c.FieldID, &c.FieldLogicalID, &c.ColumnName, &c.ColumnType, &c.Formula, &c.Required, &c.CreatedAt); err != nil {
+		var refID *string
+		if err := rows.Scan(&c.ID, &c.ResourceTableID, &c.FieldID, &c.FieldLogicalID, &c.ColumnName, &c.ColumnType, &c.Formula, &c.Required, &refID, &c.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan column: %w", err)
+		}
+		if refID != nil {
+			c.ReferenceResourceID = *refID
 		}
 		cols = append(cols, c)
 	}
@@ -125,4 +153,41 @@ type domainTableRow struct {
 	TableName  string
 	RevisionID string
 	CreatedAt  time.Time
+}
+
+// CreateTableRelation records one materialized master_detail binding.
+func (r *SchemaRepository) CreateTableRelation(ctx context.Context, relation *domain.TableRelation) error {
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`INSERT INTO mw_resource_table_relation (id, resource_table_id, name, target_resource_id, child_table_name, owner_field, created_at) VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$5,$6,$7)`,
+		relation.ID, relation.ResourceTableID, relation.Name, relation.TargetResourceID, relation.ChildTableName, relation.OwnerField, relation.CreatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("create table relation: %w", err)
+	}
+	return nil
+}
+
+// ListReferencesTo returns physical columns whose reference target is the
+// given resource.
+func (r *SchemaRepository) ListReferencesTo(ctx context.Context, targetResourceID string) ([]domain.ReferenceColumn, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT t.table_name, c.field_logical_id FROM mw_table_column c JOIN mw_resource_table t ON t.id = c.resource_table_id WHERE c.reference_resource_id = $1::uuid`,
+		targetResourceID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list references: %w", err)
+	}
+	defer rows.Close()
+	var refs []domain.ReferenceColumn
+	for rows.Next() {
+		var ref domain.ReferenceColumn
+		if err := rows.Scan(&ref.TableName, &ref.ColumnLogicalID); err != nil {
+			return nil, fmt.Errorf("scan reference: %w", err)
+		}
+		refs = append(refs, ref)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate references: %w", err)
+	}
+	return refs, nil
 }

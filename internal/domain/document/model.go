@@ -7,11 +7,25 @@ import (
 
 // ColumnMapping describes one field-to-column mapping for a resource table.
 type ColumnMapping struct {
-	FieldLogicalID string
-	ColumnName     string
-	FieldType      string
-	Formula        string
-	Required       bool
+	FieldLogicalID      string
+	ColumnName          string
+	FieldType           string
+	Formula             string
+	Required            bool
+	ReferenceResourceID string
+}
+
+// TableRelation is a materialized master_detail binding: the table it belongs
+// to is the master, and ChildTableName is the detail table whose OwnerField
+// points back at the master record.
+type TableRelation struct {
+	ID               string
+	ResourceTableID  string
+	Name             string
+	TargetResourceID string
+	ChildTableName   string
+	OwnerField       string
+	CreatedAt        time.Time
 }
 
 // ResourceTable maps a published resource to a physical business table.
@@ -21,20 +35,22 @@ type ResourceTable struct {
 	TableName  string
 	RevisionID string
 	Columns    []ColumnMapping
+	Relations  []TableRelation
 	CreatedAt  time.Time
 }
 
 // TableColumn maps a published field to a physical column.
 type TableColumn struct {
-	ID              string
-	ResourceTableID string
-	FieldID         string
-	FieldLogicalID  string
-	ColumnName      string
-	ColumnType      string
-	Formula         string
-	Required        bool
-	CreatedAt       time.Time
+	ID                  string
+	ResourceTableID     string
+	FieldID             string
+	FieldLogicalID      string
+	ColumnName          string
+	ColumnType          string
+	Formula             string
+	Required            bool
+	ReferenceResourceID string
+	CreatedAt           time.Time
 }
 
 // Document lifecycle statuses. Draft documents are editable; submitted and

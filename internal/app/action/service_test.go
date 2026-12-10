@@ -149,6 +149,14 @@ func (f *fakeSchema) ListColumns(ctx context.Context, resourceTableID string) ([
 	return nil, nil
 }
 
+func (f *fakeSchema) CreateTableRelation(ctx context.Context, relation *domaindoc.TableRelation) error {
+	return nil
+}
+
+func (f *fakeSchema) ListReferencesTo(ctx context.Context, targetResourceID string) ([]domaindoc.ReferenceColumn, error) {
+	return nil, nil
+}
+
 type fakeAudit struct{ records []domainaudit.Record }
 
 func (f *fakeAudit) Write(ctx context.Context, record domainaudit.Record) error {

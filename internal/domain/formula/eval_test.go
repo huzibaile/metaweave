@@ -72,3 +72,92 @@ func TestEvalLimits(t *testing.T) {
 		t.Fatal("expected node limit error")
 	}
 }
+
+// collectionContext supplies scalar values and aggregate collections.
+type collectionContext struct {
+	values map[string]any
+	rows   map[string][]map[string]any
+}
+
+func (c collectionContext) Get(name string) (any, bool) {
+	v, ok := c.values[name]
+	return v, ok
+}
+
+func (c collectionContext) GetCollection(name string) ([]map[string]any, bool) {
+	rows, ok := c.rows[name]
+	return rows, ok
+}
+
+func aggregateContext() collectionContext {
+	return collectionContext{
+		values: map[string]any{"title": StringValue("PO-1")},
+		rows: map[string][]map[string]any{
+			"items": {
+				{"amount": decimal.New(10, 0)},
+				{"amount": decimal.New(20, 0)},
+				{"amount": decimal.New(30, 0)},
+			},
+		},
+	}
+}
+
+func TestEvalAggregates(t *testing.T) {
+	ctx := aggregateContext()
+	cases := []struct {
+		expr string
+		want string
+	}{
+		{`sum(items, "amount")`, "60"},
+		{`count(items)`, "3"},
+		{`min(items, "amount")`, "10"},
+		{`max(items, "amount")`, "30"},
+		{`avg(items, "amount")`, "20"},
+		{`sum(items, amount)`, "60"},
+	}
+	for _, tc := range cases {
+		got := evalExpr(t, tc.expr, ctx)
+		var text string
+		switch v := got.(type) {
+		case decimal.Decimal:
+			text = v.FloatString(0)
+		case IntValue:
+			text = decimal.New(int64(v), 0).FloatString(0)
+		default:
+			t.Fatalf("%s: unexpected result type %T", tc.expr, got)
+		}
+		if text != tc.want {
+			t.Fatalf("%s: expected %s, got %s", tc.expr, tc.want, text)
+		}
+	}
+}
+
+func TestEvalAggregateEmptyCollection(t *testing.T) {
+	ctx := collectionContext{rows: map[string][]map[string]any{"items": {}}}
+	if v := evalExpr(t, "count(items)", ctx); v != IntValue(0) {
+		t.Fatalf("expected count 0, got %v", v)
+	}
+	if v := evalExpr(t, `sum(items, "amount")`, ctx); !v.(decimal.Decimal).IsZero() {
+		t.Fatalf("expected sum 0, got %v", v)
+	}
+	if v := evalExpr(t, `avg(items, "amount")`, ctx); v != Null {
+		t.Fatalf("expected avg null on empty collection, got %v", v)
+	}
+}
+
+func TestEvalAggregateRejectsUnknownCollectionAndType(t *testing.T) {
+	ctx := aggregateContext()
+	node, _ := NewParser(`sum(missing, "amount")`).Parse()
+	if _, err := NewEvaluator().Eval(node, ctx); err == nil {
+		t.Fatal("expected unknown collection to fail")
+	}
+	textCtx := collectionContext{rows: map[string][]map[string]any{"items": {{"title": StringValue("x")}}}}
+	node, _ = NewParser(`sum(items, "title")`).Parse()
+	if _, err := NewEvaluator().Eval(node, textCtx); err == nil {
+		t.Fatal("expected non-numeric aggregate field to fail")
+	}
+	node, _ = NewParser(`sum(items, "amount")`).Parse()
+	if _, err := NewEvaluator().Eval(node, MapContext{}); err == nil {
+		t.Fatal("expected aggregate without collection context to fail")
+	}
+}

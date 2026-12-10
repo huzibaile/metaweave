@@ -937,3 +937,135 @@ func TestDocumentLifecycle(t *testing.T) {
 		t.Fatalf("expected at least 6 document audit events, got %d", auditCount)
 	}
 }
+
+func TestMasterDetailAndReferenceIntegrity(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+
+	metaRepo := postgresmeta.NewRepository(pool)
+	auditRepo := postgresaudit.NewRepository(pool)
+	docSchemaRepo := postgresdoc.NewSchemaRepository(pool)
+	docRecordRepo := postgresdoc.NewRecordRepository(pool)
+
+	auditService := auditsvc.NewService(auditRepo)
+	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
+	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
+	ctx := context.Background()
+
+	pkg, err := metaService.RegisterPackage(ctx, domainmeta.Package{Namespace: "md", Name: "Master Detail", Kind: domainmeta.PackageKindIndustry}, "admin")
+	if err != nil {
+		t.Fatalf("register package: %v", err)
+	}
+	master, err := metaService.RegisterResource(ctx, domainmeta.Resource{
+		PackageID: pkg.ID, LogicalID: "purchase_order", Name: "purchase_order",
+		Kind: domainmeta.ResourceKindEntity, Label: "Purchase Order",
+	}, "admin")
+	if err != nil {
+		t.Fatalf("register master: %v", err)
+	}
+	child, err := metaService.RegisterResource(ctx, domainmeta.Resource{
+		PackageID: pkg.ID, LogicalID: "purchase_order_line", Name: "purchase_order_line",
+		Kind: domainmeta.ResourceKindEntity, Label: "Purchase Order Line",
+	}, "admin")
+	if err != nil {
+		t.Fatalf("register child: %v", err)
+	}
+
+	for _, f := range []domainmeta.Field{
+		{ResourceID: master.ID, LogicalID: "title", Name: "title", Label: "Title", FieldType: domainmeta.FieldTypeString, Required: true},
+		{ResourceID: master.ID, LogicalID: "total", Name: "total", Label: "Total", FieldType: domainmeta.FieldTypeFormula, Formula: `sum(items, "line_total")`},
+		{ResourceID: child.ID, LogicalID: "vendor", Name: "vendor", Label: "Vendor", FieldType: domainmeta.FieldTypeString},
+		{ResourceID: child.ID, LogicalID: "amount", Name: "amount", Label: "Amount", FieldType: domainmeta.FieldTypeInteger, Required: true},
+		{ResourceID: child.ID, LogicalID: "qty", Name: "qty", Label: "Qty", FieldType: domainmeta.FieldTypeInteger, Required: true},
+		{ResourceID: child.ID, LogicalID: "line_total", Name: "line_total", Label: "Line Total", FieldType: domainmeta.FieldTypeFormula, Formula: "amount * qty"},
+		{ResourceID: child.ID, LogicalID: "parent_id", Name: "parent_id", Label: "Order", FieldType: domainmeta.FieldTypeReference, Required: true, ReferenceResourceID: master.ID},
+	} {
+		if _, err := metaService.RegisterField(ctx, f, "admin"); err != nil {
+			t.Fatalf("register field %q: %v", f.LogicalID, err)
+		}
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO mw_relation (package_id, name, source_resource_id, target_resource_id, kind, owner_field) VALUES ($1::uuid, 'items', $2::uuid, $3::uuid, 'master_detail', 'parent_id')`,
+		pkg.ID, master.ID, child.ID,
+	); err != nil {
+		t.Fatalf("insert relation: %v", err)
+	}
+	if _, err := metaService.PublishPackage(ctx, pkg.ID, "1.0.0", "admin"); err != nil {
+		t.Fatalf("publish package: %v", err)
+	}
+
+	table, err := docSchemaRepo.GetTable(ctx, master.ID, "")
+	if err != nil || table == nil {
+		t.Fatalf("master table: %v (%v)", err, table)
+	}
+	if len(table.Relations) != 1 {
+		t.Fatalf("expected 1 materialized relation, got %d", len(table.Relations))
+	}
+	rel := table.Relations[0]
+	if rel.Name != "items" || rel.OwnerField != "parent_id" || rel.ChildTableName != "mw_doc_md_purchase_order_line" {
+		t.Fatalf("unexpected relation: %+v", rel)
+	}
+
+	rec, err := docService.Create(ctx, table, domaindoc.CreateInput{
+		Actor: "admin",
+		Data: map[string]any{
+			"title": "PO-1",
+			"items": []any{
+				map[string]any{"vendor": "acme", "amount": 2, "qty": 10},
+				map[string]any{"vendor": "globex", "amount": 3, "qty": 5},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create master-detail: %v", err)
+	}
+
+	got, err := docService.Get(ctx, table, rec.ID)
+	if err != nil {
+		t.Fatalf("get master: %v", err)
+	}
+	if total, ok := got.Data["total"].(int64); !ok || total != 35 {
+		t.Fatalf("expected total 35 from line formulas (2*10+3*5), got %#v", got.Data["total"])
+	}
+	children, err := docRecordRepo.ListByOwner(ctx, rel.ChildTableName, rel.OwnerField, rec.ID)
+	if err != nil || len(children) != 2 {
+		t.Fatalf("expected 2 children, got %d (%v)", len(children), err)
+	}
+
+	// Replace: update the first row, add one row, delete the second.
+	keptID := children[0].ID
+	updated, err := docService.Update(ctx, table, domaindoc.UpdateInput{
+		ID: rec.ID, Version: rec.Version, Actor: "admin",
+		Data: map[string]any{
+			"items": []any{
+				map[string]any{"id": keptID, "vendor": "acme", "amount": 7, "qty": 1},
+				map[string]any{"vendor": "initech", "amount": 3, "qty": 1},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("update master-detail: %v", err)
+	}
+	if total, ok := updated.Data["total"].(formula.DecimalValue); !ok || total.Cmp(decimal.New(10, 0)) != 0 {
+		t.Fatalf("expected total 10 after replace, got %#v", updated.Data["total"])
+	}
+	liveChildren, err := docRecordRepo.ListByOwner(ctx, rel.ChildTableName, rel.OwnerField, rec.ID)
+	if err != nil || len(liveChildren) != 2 {
+		t.Fatalf("expected 2 live children after replace, got %d (%v)", len(liveChildren), err)
+	}
+
+	if err := docService.Delete(ctx, table, rec.ID, "admin"); !errors.Is(err, docsvc.ErrHasChildren) {
+		t.Fatalf("expected ErrHasChildren while children live, got %v", err)
+	}
+	if _, err := docService.Update(ctx, table, domaindoc.UpdateInput{
+		ID: rec.ID, Version: updated.Version, Actor: "admin",
+		Data: map[string]any{"items": []any{}},
+	}); err != nil {
+		t.Fatalf("clear children: %v", err)
+	}
+	if err := docService.Delete(ctx, table, rec.ID, "admin"); err != nil {
+		t.Fatalf("delete after clearing children: %v", err)
+	}
+}

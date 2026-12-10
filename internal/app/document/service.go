@@ -56,15 +56,28 @@ func NewService(schema domain.SchemaRepository, records domain.RecordRepository,
 	return s
 }
 
-// Create creates a business record.
+// Create creates a business record. When the resource has master_detail
+// relations, relation-keyed arrays in the payload are validated and written as
+// child documents in the same transaction: any invalid row rolls the whole
+// create back.
 func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input domain.CreateInput) (*domain.Record, error) {
-	data, err := s.prepareData(ctx, table, input.Data, nil)
+	now := s.now().UTC()
+	masterID := id.New()
+	scalars, children, err := splitRelations(table, input.Data)
 	if err != nil {
 		return nil, err
 	}
-	now := s.now().UTC()
+	prepared, err := s.prepareRelations(ctx, table, children, masterID, input.Actor, now)
+	if err != nil {
+		return nil, err
+	}
+	opts := &prepareOptions{collections: childCollections(table, prepared)}
+	data, err := s.prepareData(ctx, table, scalars, nil, opts)
+	if err != nil {
+		return nil, err
+	}
 	rec := &domain.Record{
-		ID:         id.New(),
+		ID:         masterID,
 		ResourceID: table.ResourceID,
 		Data:       data,
 		Version:    1,
@@ -73,14 +86,70 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 		CreatedBy:  input.Actor,
 		UpdatedBy:  input.Actor,
 	}
-	if err := s.records.Create(ctx, table.TableName, rec); err != nil {
-		return nil, fmt.Errorf("create record: %w", err)
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.records.Create(ctx, table.TableName, rec); err != nil {
+			return fmt.Errorf("create record: %w", err)
+		}
+		if err := s.insertChildren(ctx, table, prepared); err != nil {
+			return err
+		}
+		s.writeAudit(ctx, input.Actor, "document.create", table.ResourceID, rec.ID, nil, auditDataWithCounts(rec.Data, prepared))
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	s.writeAudit(ctx, input.Actor, "document.create", table.ResourceID, rec.ID, nil, rec.Data)
+	if err := s.attachChildren(ctx, table, rec); err != nil {
+		return nil, err
+	}
 	return rec, nil
 }
 
-func (s *Service) prepareData(ctx context.Context, table *domain.ResourceTable, input map[string]any, existing map[string]any) (map[string]any, error) {
+// prepareRelations prepares every relation-keyed collection in the payload.
+func (s *Service) prepareRelations(ctx context.Context, table *domain.ResourceTable, children map[string][]map[string]any, masterID, actor string, now time.Time) (map[string][]*domain.Record, error) {
+	prepared := make(map[string][]*domain.Record, len(children))
+	for name, rows := range children {
+		rel := relationsByKey(table)[name]
+		records, err := s.prepareChildren(ctx, table, rel, masterID, actor, now, rows)
+		if err != nil {
+			return nil, err
+		}
+		prepared[name] = records
+	}
+	return prepared, nil
+}
+
+// insertChildren inserts prepared child records inside the caller's transaction.
+func (s *Service) insertChildren(ctx context.Context, table *domain.ResourceTable, prepared map[string][]*domain.Record) error {
+	for name, records := range prepared {
+		rel := relationsByKey(table)[name]
+		childTable, err := s.childTable(ctx, rel)
+		if err != nil {
+			return err
+		}
+		for _, rec := range records {
+			if err := s.records.Create(ctx, childTable.TableName, rec); err != nil {
+				return fmt.Errorf("create child: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// auditDataWithCounts returns audit payload data plus per-relation child counts.
+func auditDataWithCounts(data map[string]any, prepared map[string][]*domain.Record) map[string]any {
+	out := make(map[string]any, len(data)+1)
+	for k, v := range data {
+		out[k] = v
+	}
+	counts := make(map[string]int, len(prepared))
+	for name, records := range prepared {
+		counts[name] = len(records)
+	}
+	out["_children"] = counts
+	return out
+}
+
+func (s *Service) prepareData(ctx context.Context, table *domain.ResourceTable, input map[string]any, existing map[string]any, opts *prepareOptions) (map[string]any, error) {
 	allowed := make(map[string]domain.ColumnMapping, len(table.Columns))
 	for _, c := range table.Columns {
 		allowed[c.FieldLogicalID] = c
@@ -112,7 +181,16 @@ func (s *Service) prepareData(ctx context.Context, table *domain.ResourceTable, 
 		}
 	}
 
-	if err := s.applyFormulas(table, data); err != nil {
+	var collections map[string][]map[string]any
+	var skipRefs map[string]struct{}
+	if opts != nil {
+		collections = opts.collections
+		skipRefs = opts.skipRefs
+	}
+	if err := s.validateReferences(ctx, table, data, skipRefs); err != nil {
+		return nil, err
+	}
+	if err := s.applyFormulas(table, data, collections); err != nil {
 		return nil, err
 	}
 	return data, nil
@@ -120,7 +198,7 @@ func (s *Service) prepareData(ctx context.Context, table *domain.ResourceTable, 
 
 // applyFormulas recomputes every formula column in dependency order and
 // overwrites any client-supplied value for computed fields.
-func (s *Service) applyFormulas(table *domain.ResourceTable, data map[string]any) error {
+func (s *Service) applyFormulas(table *domain.ResourceTable, data map[string]any, collections map[string][]map[string]any) error {
 	formulas := make(map[string]string)
 	columns := make(map[string]domain.ColumnMapping, len(table.Columns))
 	for _, c := range table.Columns {
@@ -146,7 +224,7 @@ func (s *Service) applyFormulas(table *domain.ResourceTable, data map[string]any
 	}
 
 	for _, logicalID := range order {
-		value, err := s.evaluateColumnFormula(columns[logicalID], fields, data)
+		value, err := s.evaluateColumnFormula(columns[logicalID], fields, data, collections)
 		if err != nil {
 			return fmt.Errorf("formula %q: %w", logicalID, err)
 		}
@@ -155,19 +233,22 @@ func (s *Service) applyFormulas(table *domain.ResourceTable, data map[string]any
 	return nil
 }
 
-func (s *Service) evaluateColumnFormula(col domain.ColumnMapping, fields []metadata.Field, data map[string]any) (any, error) {
+func (s *Service) evaluateColumnFormula(col domain.ColumnMapping, fields []metadata.Field, data map[string]any, collections map[string][]map[string]any) (any, error) {
 	node, err := formula.NewParser(col.Formula).Parse()
 	if err != nil {
 		return nil, fmt.Errorf("%w: parse: %w", ErrInvalidFormula, err)
 	}
-	if err := validateFormulaFields(node, fields); err != nil {
+	if err := validateFormulaFields(node, fields, collections); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidFormula, err)
 	}
 	ctxMap := make(formula.MapContext, len(data))
 	for k, v := range data {
+		if _, isCollection := collections[k]; isCollection {
+			continue
+		}
 		ctxMap[k] = toFormulaValue(v)
 	}
-	return formula.NewEvaluator().Eval(node, ctxMap)
+	return formula.NewEvaluator().Eval(node, documentContext{values: ctxMap, collections: collections})
 }
 
 func toFormulaValue(v any) any {
@@ -209,7 +290,7 @@ func toFormulaValue(v any) any {
 	}
 }
 
-// Get retrieves a record by ID.
+// Get retrieves a record by ID with its live child collections attached.
 func (s *Service) Get(ctx context.Context, table *domain.ResourceTable, id string) (*domain.Record, error) {
 	rec, err := s.records.GetByID(ctx, table.TableName, id)
 	if err != nil {
@@ -221,10 +302,17 @@ func (s *Service) Get(ctx context.Context, table *domain.ResourceTable, id strin
 	if rec == nil {
 		return nil, ErrRecordNotFound
 	}
+	if err := s.attachChildren(ctx, table, rec); err != nil {
+		return nil, err
+	}
 	return rec, nil
 }
 
-// Update updates a record.
+// Update updates a draft record. Relation-keyed arrays replace the children
+// of that relation as a whole: rows with an id are updated, rows without one
+// are created, and live rows missing from the payload are soft-deleted. Omitted
+// relations keep their children. The master and all child changes commit in one
+// transaction.
 func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input domain.UpdateInput) (*domain.Record, error) {
 	rec, err := s.records.GetByID(ctx, table.TableName, input.ID)
 	if err != nil {
@@ -245,7 +333,37 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 	if input.Version != 0 && rec.Version != input.Version {
 		return nil, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, input.Version)
 	}
-	data, err := s.prepareData(ctx, table, input.Data, rec.Data)
+
+	now := s.now().UTC()
+	scalars, children, err := splitRelations(table, input.Data)
+	if err != nil {
+		return nil, err
+	}
+	if len(children) > 0 && rec.DocStatus != domain.DocStatusDraft {
+		return nil, fmt.Errorf("%w: children can only change on drafts", ErrInvalidState)
+	}
+
+	existing := make(map[string][]domain.Record, len(table.Relations))
+	collections := make(map[string][]map[string]any, len(table.Relations))
+	syncs := make(map[string]*childSync, len(children))
+	for _, rel := range table.Relations {
+		rows, err := s.records.ListByOwner(ctx, rel.ChildTableName, rel.OwnerField, rec.ID)
+		if err != nil {
+			return nil, fmt.Errorf("load children of %q: %w", rel.Name, err)
+		}
+		existing[rel.Name] = rows
+		collections[rel.Name] = existingRowsData(rows)
+		if payload, ok := children[rel.Name]; ok {
+			sync, rows, err := s.prepareChildSync(ctx, table, rel, rec.ID, input.Actor, now, payload, rows)
+			if err != nil {
+				return nil, err
+			}
+			syncs[rel.Name] = sync
+			collections[rel.Name] = rows
+		}
+	}
+
+	data, err := s.prepareData(ctx, table, scalars, rec.Data, &prepareOptions{collections: collections})
 	if err != nil {
 		return nil, err
 	}
@@ -255,12 +373,25 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 	}
 	rec.Data = data
 	rec.Version = rec.Version + 1
-	rec.UpdatedAt = s.now().UTC()
+	rec.UpdatedAt = now
 	rec.UpdatedBy = input.Actor
-	if err := s.records.Update(ctx, table.TableName, rec); err != nil {
-		return nil, mapRecordError(err)
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.records.Update(ctx, table.TableName, rec); err != nil {
+			return mapRecordError(err)
+		}
+		for _, sync := range syncs {
+			if err := s.applyChildSync(ctx, sync, input.Actor, now); err != nil {
+				return err
+			}
+		}
+		s.writeAudit(ctx, input.Actor, "document.update", table.ResourceID, rec.ID, before, auditDataWithCounts(rec.Data, nil))
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	s.writeAudit(ctx, input.Actor, "document.update", table.ResourceID, rec.ID, before, rec.Data)
+	if err := s.attachChildren(ctx, table, rec); err != nil {
+		return nil, err
+	}
 	return rec, nil
 }
 
@@ -383,6 +514,28 @@ func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, a
 	if rec.DocStatus == domain.DocStatusSubmitted {
 		return fmt.Errorf("%w: submitted documents must be cancelled before deletion", ErrInvalidState)
 	}
+	for _, rel := range table.Relations {
+		rows, err := s.records.ListByOwner(ctx, rel.ChildTableName, rel.OwnerField, id)
+		if err != nil {
+			return fmt.Errorf("load children of %q: %w", rel.Name, err)
+		}
+		if len(rows) > 0 {
+			return fmt.Errorf("%w: relation %q has %d live rows", ErrHasChildren, rel.Name, len(rows))
+		}
+	}
+	refs, err := s.schema.ListReferencesTo(ctx, table.ResourceID)
+	if err != nil {
+		return fmt.Errorf("list references: %w", err)
+	}
+	for _, ref := range refs {
+		exists, err := s.records.ExistsReference(ctx, ref.TableName, ref.ColumnLogicalID, id)
+		if err != nil {
+			return fmt.Errorf("check reference: %w", err)
+		}
+		if exists {
+			return fmt.Errorf("%w: table %q column %q", ErrReferenced, ref.TableName, ref.ColumnLogicalID)
+		}
+	}
 	now := s.now().UTC()
 	if err := s.runInTx(ctx, func(ctx context.Context) error {
 		if err := s.records.SoftDelete(ctx, table.TableName, id, actor, now); err != nil {
@@ -476,7 +629,7 @@ func (s *Service) EvaluateFormula(ctx context.Context, table *domain.ResourceTab
 	if err != nil {
 		return nil, fmt.Errorf("parse formula: %w", err)
 	}
-	if err := validateFormulaFields(node, fields); err != nil {
+	if err := validateFormulaFields(node, fields, nil); err != nil {
 		return nil, fmt.Errorf("validate formula: %w", err)
 	}
 	ctxMap := formula.MapContext{}
@@ -486,11 +639,14 @@ func (s *Service) EvaluateFormula(ctx context.Context, table *domain.ResourceTab
 	return formula.NewEvaluator().Eval(node, ctxMap)
 }
 
-func validateFormulaFields(node formula.Node, fields []metadata.Field) error {
+func validateFormulaFields(node formula.Node, fields []metadata.Field, collections map[string][]map[string]any) error {
 	refs := formula.CollectFieldRefs(node)
 	allowed := make(map[string]bool)
 	for _, f := range fields {
 		allowed[f.LogicalID] = true
+	}
+	for name := range collections {
+		allowed[name] = true
 	}
 	for _, ref := range refs {
 		if !allowed[ref] {

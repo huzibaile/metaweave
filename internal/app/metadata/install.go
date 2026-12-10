@@ -607,7 +607,8 @@ func (s *Service) syncRelations(ctx context.Context, packageID string, manifest 
 		if cur, ok := byName[mr.Name]; ok {
 			delete(byName, mr.Name)
 			if cur.SourceResourceID == resourceIDs[mr.Source] &&
-				cur.TargetResourceID == resourceIDs[mr.Target] && cur.Kind == mr.Kind {
+				cur.TargetResourceID == resourceIDs[mr.Target] &&
+				cur.Kind == domain.RelationKind(mr.Kind) && cur.OwnerField == mr.OwnerField {
 				continue
 			}
 			// Relation identity is its name; endpoint or kind changes replace it.
@@ -621,7 +622,8 @@ func (s *Service) syncRelations(ctx context.Context, packageID string, manifest 
 			Name:             mr.Name,
 			SourceResourceID: resourceIDs[mr.Source],
 			TargetResourceID: resourceIDs[mr.Target],
-			Kind:             mr.Kind,
+			Kind:             domain.RelationKind(mr.Kind),
+			OwnerField:       mr.OwnerField,
 			CreatedAt:        now,
 			UpdatedAt:        now,
 		}

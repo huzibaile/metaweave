@@ -31,6 +31,14 @@ func (mockDocumentSchemaRepository) ListColumns(ctx context.Context, resourceTab
 	return nil, nil
 }
 
+func (mockDocumentSchemaRepository) CreateTableRelation(ctx context.Context, relation *domaindoc.TableRelation) error {
+	return nil
+}
+
+func (mockDocumentSchemaRepository) ListReferencesTo(ctx context.Context, targetResourceID string) ([]domaindoc.ReferenceColumn, error) {
+	return nil, nil
+}
+
 type mockDocumentService struct {
 	rec     *domaindoc.Record
 	results []domaindoc.BatchResult
