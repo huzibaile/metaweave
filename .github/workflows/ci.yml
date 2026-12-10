@@ -37,6 +37,9 @@ jobs:
       - name: Vet
         run: make vet
 
+      - name: Staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+
       - name: Comment language
         run: make comment-check
 
