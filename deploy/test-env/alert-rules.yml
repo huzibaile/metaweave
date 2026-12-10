@@ -1,0 +1,44 @@
+# 测试环境告警规则（Prometheus 兼容格式）。
+#
+# 说明：N100 测试环境默认不部署 Prometheus，使用 deploy/test-env/alert-check.sh
+# 做轻量探测；当接入 Prometheus 时加载本文件即可获得窗口化告警。
+# 抓取目标需包含 metaweave 服务的 /metrics 与 /readyz（blackbox 或 healthcheck 均可）。
+groups:
+  - name: metaweave-api
+    rules:
+      - alert: MetaweaveTargetDown
+        expr: up{job="metaweave"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Metaweave 服务抓取失败"
+          description: "Prometheus 连续 2 分钟无法抓取 {{ $labels.instance }} 的 /metrics。"
+
+      - alert: MetaweaveHighErrorRate
+        expr: |
+          sum(rate(metaweave_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(metaweave_http_requests_total[5m])), 0.001) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "5xx 错误率超过 5%"
+          description: "最近 5 分钟 5xx 占比 {{ $value | humanizePercentage }}。"
+
+      - alert: MetaweaveHighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(metaweave_http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "P95 延迟超过 1s"
+          description: "最近 5 分钟 P95 延迟 {{ $value }}s，持续 10 分钟。"
+
+      - alert: MetaweaveDBPoolExhausted
+        expr: metaweave_db_pool_conns{state="acquired"} >= metaweave_db_pool_max_conns and metaweave_db_pool_max_conns > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "数据库连接池耗尽"
+          description: "已借用连接达到上限 {{ $value }}，持续 5 分钟。"

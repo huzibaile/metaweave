@@ -280,6 +280,12 @@ bash ~/metaweave/app/deploy/test-env/verify-dependency-failure.sh
 `update-from-git.sh` 的构建、迁移与启动步骤；升级回主线直接运行
 `update-from-git.sh`。S5-006 结论：旧版本可在当前 Schema 上运行，回退不需要向下迁移。
 
+### 7.9 告警检查
+
+轻量告警每 2 分钟执行一次（`deploy/test-env/alert-check.sh`，由 `install-alert-cron.sh` 安装），
+覆盖就绪探针、5xx 比例、平均延迟、连接池、磁盘与备份新鲜度；告警写 `~/metaweave/state/alerts/alert.log`，
+可配置 `ALERT_WEBHOOK_URL` 外发。阈值与处置见 [S5-007](S5-007-alerting-and-runbook.md)。
+
 ## 10. 待补充
 
 - 二进制校验和与部署时间（发布流水线建立后自动记录）。
