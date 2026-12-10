@@ -142,6 +142,26 @@ go test -tags=integration -v ./internal/adapter/postgres/
 - 开启前必须知悉：当前 API 尚未接入正式身份认证（IAM 见 DEF-001），公网暴露意味着任何能访问该端口的人都可以调用接口。
 - 仅限短期测试演示。对外长期开放前，MUST 至少增加：反向代理 + TLS、IP 允许清单或认证网关、请求限流与日志审计。
 
+### 7.3 HTTPS + Basic Auth 反向代理
+
+推荐保持后端仅监听 `127.0.0.1:8080`，由 `deploy/test-env/deploy-proxy.sh` 启动 Nginx 容器对外提供 443：
+
+```bash
+# 服务器上执行；首次会生成密码、htpasswd 与自签名证书
+bash deploy/test-env/deploy-proxy.sh
+
+# 查看 Basic Auth 密码
+cat ~/metaweave/secrets/proxy.password
+
+# 有域名与证书后（证书放到 secrets/tls/{cert,key}.pem）：
+DOMAIN=metaweave.example.com bash deploy/test-env/deploy-proxy.sh
+```
+
+- 80 端口 301 跳转到 443；443 启用 TLS 1.2/1.3、Basic Auth，并反代到 `127.0.0.1:8080`。
+- 未提供域名时生成自签名证书，浏览器会告警；正式对外应换受信任证书。
+- 后端服务**不要**再设 `BIND_ADDR=0.0.0.0`，避免绕过代理直接暴露 8080。
+- Basic Auth 只是临时门禁，不等于平台身份认证；接入 IAM（DEF-001）后应移除。
+
 ## 8. 数据库账号分离
 
 | 账号 | 用途 | 权限 |
