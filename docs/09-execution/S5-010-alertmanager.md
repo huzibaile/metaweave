@@ -53,8 +53,10 @@ curl -s 127.0.0.1:19093/api/v2/alerts
 - webhook 由部署时环境变量决定，未接真实 IM/邮件渠道；生产应使用 HTTPS 且避免在命令历史中暴露 URL（可用临时环境文件）。
 - 单实例，无 HA；数据目录保留默认 120h。
 - 抑制规则只覆盖同 `alertname` 的 critical→warning，未定义业务级聚合。
+- Docker Hub 拉取受限时可用发布二进制构建本地镜像；注意二进制不要放在 `/alertmanager`（该路径是数据目录挂载点，会与文件冲突），放到 `/bin/alertmanager` 并在镜像内 `ENTRYPOINT` 指过去。
 
 ## 5. 验证记录（N100）
 
-- Alertmanager 就绪、`/api/v2/status` 正常；Prometheus target `alertmanager` up。
-- 测试告警注入后出现在 `/api/v2/alerts`；以临时本地接收器验证 webhook 收到 POST（JSON 含 `alertname=MetaweaveTest`），随后恢复默认 null receiver。
+- Alertmanager 就绪、`/-/ready` 返回 `OK`；Prometheus `activeAlertmanagers` 指向 `127.0.0.1:19093`，target `alertmanager` up。
+- 注入测试告警后出现在 `/api/v2/alerts`（state=active）。
+- 以临时本地接收器验证外发：`ALERT_WEBHOOK_URL=http://127.0.0.1:19099/hook` 重装后注入 `MetaweaveWebhookTest`，接收器收到 638 字节 JSON（`receiver=default`、`status=firing`、含 `labels.alertname`）；随后清空测试告警并以默认 null receiver 重装恢复。
