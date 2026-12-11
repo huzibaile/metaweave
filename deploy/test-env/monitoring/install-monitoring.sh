@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# 部署测试环境监控：Prometheus + Grafana（均只监听 127.0.0.1，经 Nginx 暴露）。
+#
+# 用法：bash deploy/test-env/monitoring/install-monitoring.sh
+# 可选环境变量：
+#   PUBLIC_URL   Grafana 对外根地址，默认 https://n100.itea.team:16230/grafana/
+#   PROM_PORT    Prometheus 本地端口，默认 19090（避开 clash 占用的 9090）
+#   GRAFANA_PORT Grafana 本地端口，默认 3000
+set -euo pipefail
+
+APP_DIR="${APP_DIR:-$HOME/metaweave/app}"
+MON_DIR="${MON_DIR:-$HOME/metaweave/monitoring}"
+SECRET_DIR="${SECRET_DIR:-$HOME/metaweave/secrets}"
+PUBLIC_URL="${PUBLIC_URL:-https://n100.itea.team:16230/grafana/}"
+PROM_PORT="${PROM_PORT:-19090}"
+GRAFANA_PORT="${GRAFANA_PORT:-3000}"
+PROM_IMAGE="${PROM_IMAGE:-prom/prometheus:v2.55.1}"
+GRAFANA_IMAGE="${GRAFANA_IMAGE:-grafana/grafana:11.2.3}"
+
+SRC="$APP_DIR/deploy/test-env/monitoring"
+mkdir -p "$MON_DIR/prometheus-data" "$MON_DIR/grafana-data" "$SECRET_DIR"
+
+if [ ! -s "$SECRET_DIR/grafana.admin.password" ]; then
+  openssl rand -base64 24 | tr -d '/+=' > "$SECRET_DIR/grafana.admin.password"
+  chmod 600 "$SECRET_DIR/grafana.admin.password"
+  echo "已生成 Grafana 管理员密码：$SECRET_DIR/grafana.admin.password"
+fi
+
+docker rm -f metaweave-prometheus metaweave-grafana >/dev/null 2>&1 || true
+
+docker run -d --name metaweave-prometheus \
+  --network host --restart unless-stopped \
+  --label metaweave.role=monitoring \
+  -v "$SRC/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+  -v "$APP_DIR/deploy/test-env/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro" \
+  -v "$MON_DIR/prometheus-data:/prometheus" \
+  "$PROM_IMAGE" \
+  --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.path=/prometheus \
+  --storage.tsdb.retention.time=15d \
+  --web.listen-address="127.0.0.1:$PROM_PORT" >/dev/null
+
+docker run -d --name metaweave-grafana \
+  --network host --restart unless-stopped \
+  --label metaweave.role=monitoring \
+  -v "$MON_DIR/grafana-data:/var/lib/grafana" \
+  -v "$SRC/grafana/provisioning:/etc/grafana/provisioning:ro" \
+  -v "$SRC/grafana/dashboards:/etc/grafana/dashboards:ro" \
+  -e GF_SERVER_HTTP_ADDR=127.0.0.1 \
+  -e GF_SERVER_HTTP_PORT="$GRAFANA_PORT" \
+  -e GF_SERVER_ROOT_URL="$PUBLIC_URL" \
+  -e GF_SERVER_SERVE_FROM_SUB_PATH=true \
+  -e GF_SECURITY_ADMIN_PASSWORD="$(cat "$SECRET_DIR/grafana.admin.password")" \
+  -e GF_USERS_ALLOW_SIGN_UP=false \
+  -e GF_ANALYTICS_REPORTING_ENABLED=false \
+  -e GF_ANALYTICS_CHECK_FOR_UPDATES=false \
+  "$GRAFANA_IMAGE" >/dev/null
+
+for i in $(seq 1 30); do
+  if curl -fsS -m 2 "http://127.0.0.1:$PROM_PORT/-/ready" >/dev/null 2>&1 \
+    && curl -fsS -m 2 "http://127.0.0.1:$GRAFANA_PORT/api/health" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+
+curl -fsS -m 3 "http://127.0.0.1:$PROM_PORT/-/ready" >/dev/null
+curl -fsS -m 3 "http://127.0.0.1:$GRAFANA_PORT/api/health" >/dev/null
+echo "monitoring ready: prometheus=127.0.0.1:$PROM_PORT grafana=127.0.0.1:$GRAFANA_PORT"

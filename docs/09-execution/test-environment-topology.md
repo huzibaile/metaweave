@@ -286,6 +286,13 @@ bash ~/metaweave/app/deploy/test-env/verify-dependency-failure.sh
 覆盖就绪探针、5xx 比例、平均延迟、连接池、磁盘与备份新鲜度；告警写 `~/metaweave/state/alerts/alert.log`，
 可配置 `ALERT_WEBHOOK_URL` 外发。阈值与处置见 [S5-007](S5-007-alerting-and-runbook.md)。
 
+### 7.10 监控仪表盘
+
+Prometheus（127.0.0.1:19090）与 Grafana（127.0.0.1:3000）由
+`deploy/test-env/monitoring/install-monitoring.sh` 幂等部署；Grafana 经 Nginx 以
+`/grafana/` 子路径暴露（Basic Auth 继承）。仪表盘与告警规则自动供给，详见
+[S5-008](S5-008-monitoring-dashboards.md)。管理员密码位于 `~/metaweave/secrets/grafana.admin.password`。
+
 ## 10. 待补充
 
 - 二进制校验和与部署时间（发布流水线建立后自动记录）。
