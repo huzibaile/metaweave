@@ -300,6 +300,12 @@ Prometheus（127.0.0.1:19090）与 Grafana（127.0.0.1:3000）由
 4317/4318 接收）由同一安装脚本部署，Grafana 预置 `tempo` 数据源；详见
 [S5-009](S5-009-tracing.md)。保留 24 小时、单实例、本地存储。
 
+### 7.12 告警外发
+
+Alertmanager（127.0.0.1:19093）由同一安装脚本部署，Prometheus 告警规则经其路由；
+默认 null receiver（仅本机 UI/API 可见），安装时传入 `ALERT_WEBHOOK_URL` 即外发，
+含恢复通知与 critical 抑制 warning。详见 [S5-010](S5-010-alertmanager.md)。
+
 
 ## 10. 待补充
 
