@@ -68,5 +68,5 @@
 ## 5. 边界
 
 - 轻量检查为单实例轮询，无历史存储与分页机制；生产建议接入 Prometheus/Alertmanager 并加载 `alert-rules.yml`。
-- 未部署 Prometheus、Grafana 仪表盘与 Tracing（DEF-025 剩余部分）。
+- 本文发布时未部署 Prometheus/Grafana/Tracing；后续 S5-008（仪表盘）、S5-009（追踪）、S5-010（Alertmanager 外发）已补齐。
 - 告警只覆盖可用性、错误率、延迟、连接池、磁盘、备份；不覆盖业务指标（如 Outbox 积压、任务失败率）。
