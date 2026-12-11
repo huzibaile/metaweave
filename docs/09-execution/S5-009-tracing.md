@@ -32,8 +32,17 @@
 2. `curl -s 127.0.0.1:3200/ready` → `ready`。
 3. Tempo 查询 API 能按 `service.name=metaweave` 检索到 trace（`/api/search?service.name=metaweave`）。
 4. Grafana Explore 选择 Tempo 数据源可看到 `GET /healthz` 等 span；上游带 `traceparent` 时 traceID 保持一致。
+5. 验收实测：`service.version=ed2c377`，span 名 `GET /healthz`，上游 traceID 命中；Grafana `tempo` 数据源经代理可检索到 trace。
 
-## 5. 边界
+## 5. 部署备注
+
+- Docker Hub 拉取 `grafana/tempo:2.6.1` 在当前网络极慢/受限时，可先用 Tempo 发布二进制
+  构建等价的本地镜像（`FROM scratch` + 二进制），再运行安装脚本（脚本检测到本地镜像
+  即直接使用）：`docker build -t grafana/tempo:2.6.1 <含 tempo 二进制的上下文>`。
+- native 部署模式通过 `git describe` 注入 `main.version`，Tempo 中 `service.version`
+  即为部署提交（如 `ed2c377`）；release 构建同样注入。
+
+## 6. 边界
 
 - 仅 HTTP 层有 span；pgx 查询、Outbox 中继、动作执行内部尚无子 span（后续增量）。
 - 采样为默认 parent-based/always-on（测试环境流量低）；生产需调整采样率。
