@@ -20,7 +20,7 @@ mkdir -p "$STAGE/$NAME/bin" "$STAGE/$NAME/migrations" "$STAGE/$NAME/scripts" "$D
 
 echo "构建二进制：$GOOS/$GOARCH ……"
 (cd "$ROOT" && CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
-  go build -trimpath -buildvcs=false -ldflags "-s -w" \
+  go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$VERSION" \
   -o "$STAGE/$NAME/bin/metaweave" ./cmd/metaweave)
 
 cp "$ROOT"/migrations/*.sql "$STAGE/$NAME/migrations/"

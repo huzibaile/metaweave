@@ -88,6 +88,7 @@
 - [S5-006 升级与回退演练](docs/09-execution/S5-006-upgrade-rollback-drill.md)
 - [S5-007 告警基线与运行手册](docs/09-execution/S5-007-alerting-and-runbook.md)
 - [S5-008 Prometheus + Grafana 监控仪表盘](docs/09-execution/S5-008-monitoring-dashboards.md)
+- [S5-009 OpenTelemetry 链路追踪](docs/09-execution/S5-009-tracing.md)
 - [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
 - [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
 - [ADR-019 S1 元数据与权限内核](docs/02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)

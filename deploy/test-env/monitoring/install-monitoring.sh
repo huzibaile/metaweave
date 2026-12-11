@@ -16,11 +16,12 @@ PROM_PORT="${PROM_PORT:-19090}"
 GRAFANA_PORT="${GRAFANA_PORT:-3000}"
 PROM_IMAGE="${PROM_IMAGE:-prom/prometheus:v2.55.1}"
 GRAFANA_IMAGE="${GRAFANA_IMAGE:-grafana/grafana:11.2.3}"
+TEMPO_IMAGE="${TEMPO_IMAGE:-grafana/tempo:2.6.1}"
 
 SRC="$APP_DIR/deploy/test-env/monitoring"
-mkdir -p "$MON_DIR/prometheus-data" "$MON_DIR/grafana-data" "$SECRET_DIR"
-# Prometheus 以 nobody(65534)、Grafana 以 uid 472 运行；数据目录需可写。
-chmod 0777 "$MON_DIR/prometheus-data" "$MON_DIR/grafana-data"
+mkdir -p "$MON_DIR/prometheus-data" "$MON_DIR/grafana-data" "$MON_DIR/tempo-data" "$SECRET_DIR"
+# Prometheus 以 nobody(65534)、Grafana 以 uid 472、Tempo 以 uid 10001 运行；数据目录需可写。
+chmod 0777 "$MON_DIR/prometheus-data" "$MON_DIR/grafana-data" "$MON_DIR/tempo-data"
 
 if [ ! -s "$SECRET_DIR/grafana.admin.password" ]; then
   openssl rand -base64 24 | tr -d '/+=' > "$SECRET_DIR/grafana.admin.password"
@@ -28,7 +29,7 @@ if [ ! -s "$SECRET_DIR/grafana.admin.password" ]; then
   echo "已生成 Grafana 管理员密码：$SECRET_DIR/grafana.admin.password"
 fi
 
-docker rm -f metaweave-prometheus metaweave-grafana >/dev/null 2>&1 || true
+docker rm -f metaweave-prometheus metaweave-grafana metaweave-tempo >/dev/null 2>&1 || true
 
 docker run -d --name metaweave-prometheus \
   --network host --restart unless-stopped \
@@ -58,9 +59,17 @@ docker run -d --name metaweave-grafana \
   -e GF_ANALYTICS_CHECK_FOR_UPDATES=false \
   "$GRAFANA_IMAGE" >/dev/null
 
+docker run -d --name metaweave-tempo \
+  --network host --restart unless-stopped \
+  --label metaweave.role=monitoring \
+  -v "$SRC/tempo.yml:/etc/tempo.yml:ro" \
+  -v "$MON_DIR/tempo-data:/var/tempo" \
+  "$TEMPO_IMAGE" -config.file=/etc/tempo.yml >/dev/null
+
 for i in $(seq 1 30); do
   if curl -fsS -m 2 "http://127.0.0.1:$PROM_PORT/-/ready" >/dev/null 2>&1 \
-    && curl -fsS -m 2 "http://127.0.0.1:$GRAFANA_PORT/api/health" >/dev/null 2>&1; then
+    && curl -fsS -m 2 "http://127.0.0.1:$GRAFANA_PORT/api/health" >/dev/null 2>&1 \
+    && curl -fsS -m 2 "http://127.0.0.1:3200/ready" >/dev/null 2>&1; then
     break
   fi
   sleep 1
@@ -68,4 +77,5 @@ done
 
 curl -fsS -m 3 "http://127.0.0.1:$PROM_PORT/-/ready" >/dev/null
 curl -fsS -m 3 "http://127.0.0.1:$GRAFANA_PORT/api/health" >/dev/null
-echo "monitoring ready: prometheus=127.0.0.1:$PROM_PORT grafana=127.0.0.1:$GRAFANA_PORT"
+curl -fsS -m 3 "http://127.0.0.1:3200/ready" >/dev/null
+echo "monitoring ready: prometheus=127.0.0.1:$PROM_PORT grafana=127.0.0.1:$GRAFANA_PORT tempo=127.0.0.1:3200"
