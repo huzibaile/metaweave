@@ -19,6 +19,8 @@ GRAFANA_IMAGE="${GRAFANA_IMAGE:-grafana/grafana:11.2.3}"
 
 SRC="$APP_DIR/deploy/test-env/monitoring"
 mkdir -p "$MON_DIR/prometheus-data" "$MON_DIR/grafana-data" "$SECRET_DIR"
+# Prometheus 以 nobody(65534)、Grafana 以 uid 472 运行；数据目录需可写。
+chmod 0777 "$MON_DIR/prometheus-data" "$MON_DIR/grafana-data"
 
 if [ ! -s "$SECRET_DIR/grafana.admin.password" ]; then
   openssl rand -base64 24 | tr -d '/+=' > "$SECRET_DIR/grafana.admin.password"
