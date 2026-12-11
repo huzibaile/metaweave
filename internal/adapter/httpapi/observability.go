@@ -58,7 +58,11 @@ func withObservability(reg *metrics.Registry, next http.Handler) http.Handler {
 		}
 		method := r.Method
 		status := strconv.Itoa(sw.status)
-		span.SetName(method + " " + route)
+		spanName := route
+		if route == "unmatched" {
+			spanName = method + " unmatched"
+		}
+		span.SetName(spanName)
 		span.SetAttributes(
 			attribute.String("http.route", route),
 			attribute.Int("http.response.status_code", sw.status),

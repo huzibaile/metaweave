@@ -12,7 +12,7 @@
 ## 2. 应用侧
 
 - `internal/platform/telemetry`：`Setup(ctx, endpoint, version, insecure)` 初始化全局 TracerProvider 与 W3C（traceparent/baggage）传播；`endpoint` 为空时保持 noop。
-- HTTP 中间件：每请求一个 server span（`http.request`，最终名为 `METHOD 路由模板`），属性含 `http.request.method`、`url.path`、`http.route`、`http.response.status_code`；上游 `traceparent` 会被提取并续接；5xx 标记 Error。
+- HTTP 中间件：每请求一个 server span（`http.request`，最终名为路由模板，如 `GET /metrics`），属性含 `http.request.method`、`url.path`、`http.route`、`http.response.status_code`；上游 `traceparent` 会被提取并续接；5xx 标记 Error。
 - 进程版本：`main.version` 由发布构建 `-ldflags "-X main.version=..."` 注入，作为 `service.version` 资源属性。
 - 配置：
   - `METAWEAVE_OTEL_ENDPOINT`（host:port，空=关闭）

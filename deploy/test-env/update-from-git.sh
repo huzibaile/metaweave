@@ -66,9 +66,10 @@ if [[ "$BUILD_MODE" == "native" ]]; then
   GO_BIN="${METAWEAVE_GO_BIN:-go}"
   CTX="$APP_DIR/.native-context"
   rm -rf "$CTX" && mkdir -p "$CTX"
-  echo "building binary with $GO_BIN (native mode)"
+  APP_VERSION="$(git -C "$APP_DIR" describe --tags --always --dirty 2>/dev/null || echo dev)"
+  echo "building binary with $GO_BIN (native mode, version $APP_VERSION)"
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY="${METAWEAVE_GOPROXY:-https://goproxy.cn,direct}" \
-    "$GO_BIN" build -trimpath -ldflags='-s -w' -o "$CTX/metaweave" ./cmd/metaweave
+    "$GO_BIN" build -trimpath -ldflags="-s -w -X main.version=$APP_VERSION" -o "$CTX/metaweave" ./cmd/metaweave
   docker build --tag "$IMAGE" --file deploy/test-env/Dockerfile "$CTX"
 else
   # 国内网络默认走镜像源；可用环境变量覆盖。
