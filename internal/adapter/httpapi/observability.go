@@ -7,6 +7,12 @@ import (
 	"strconv"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+
 	"metaweave/internal/platform/id"
 	"metaweave/internal/platform/metrics"
 )
@@ -24,13 +30,23 @@ func RequestID(ctx context.Context) string {
 // Prometheus 指标。指标标签只使用路由模板与状态码，
 // 避免把路径参数写入高基数标签。
 func withObservability(reg *metrics.Registry, next http.Handler) http.Handler {
+	tracer := otel.Tracer("metaweave/http")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		requestID := r.Header.Get("X-Request-ID")
 		if !validRequestID(requestID) {
 			requestID = id.New()
 		}
-		r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, requestID))
+		ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+		ctx = context.WithValue(ctx, requestIDKey{}, requestID)
+		ctx, span := tracer.Start(ctx, "http.request",
+			trace.WithSpanKind(trace.SpanKindServer),
+			trace.WithAttributes(
+				attribute.String("http.request.method", r.Method),
+				attribute.String("url.path", r.URL.Path),
+			))
+		defer span.End()
+		r = r.WithContext(ctx)
 		w.Header().Set("X-Request-ID", requestID)
 
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
@@ -42,6 +58,14 @@ func withObservability(reg *metrics.Registry, next http.Handler) http.Handler {
 		}
 		method := r.Method
 		status := strconv.Itoa(sw.status)
+		span.SetName(method + " " + route)
+		span.SetAttributes(
+			attribute.String("http.route", route),
+			attribute.Int("http.response.status_code", sw.status),
+		)
+		if sw.status >= http.StatusInternalServerError {
+			span.SetStatus(codes.Error, "server error")
+		}
 		duration := time.Since(start).Seconds()
 		reg.Inc("metaweave_http_requests_total", "HTTP 请求总数",
 			map[string]string{"method": method, "route": route, "status": status})

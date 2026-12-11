@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -41,6 +42,10 @@ type Config struct {
 	MigrationTimeout time.Duration
 	// ActionTimeout 限定单次同步动作执行的时长。
 	ActionTimeout time.Duration
+	// OTELEndpoint 是 OTLP/gRPC 追踪导出地址（host:port）；为空时关闭追踪。
+	OTELEndpoint string
+	// OTELInsecure 表示 OTLP 连接不带 TLS，测试环境默认开启。
+	OTELInsecure bool
 }
 
 // Load 从进程环境读取配置。
@@ -56,6 +61,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		ShutdownTimeout:  defaultShutdownTimeout,
 		MigrationTimeout: defaultMigrationTimeout,
 		ActionTimeout:    defaultActionTimeout,
+		OTELInsecure:     true,
 	}
 
 	if value, ok := lookup("METAWEAVE_HTTP_ADDR"); ok && value != "" {
@@ -96,6 +102,23 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if cfg.ActionTimeout < time.Second || cfg.ActionTimeout > time.Minute {
 		return Config{}, errors.New("METAWEAVE_ACTION_TIMEOUT must be between 1s and 1m")
+	}
+
+	if value, ok := lookup("METAWEAVE_OTEL_ENDPOINT"); ok {
+		value = strings.TrimSpace(value)
+		if value != "" {
+			if _, _, err := net.SplitHostPort(value); err != nil {
+				return Config{}, fmt.Errorf("METAWEAVE_OTEL_ENDPOINT must be host:port: %w", err)
+			}
+		}
+		cfg.OTELEndpoint = value
+	}
+	if value, ok := lookup("METAWEAVE_OTEL_INSECURE"); ok && value != "" {
+		parsed, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("METAWEAVE_OTEL_INSECURE must be a boolean: %w", err)
+		}
+		cfg.OTELInsecure = parsed
 	}
 
 	return cfg, nil

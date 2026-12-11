@@ -32,7 +32,11 @@ import (
 	workflowsvc "metaweave/internal/app/workflow"
 	"metaweave/internal/platform/config"
 	"metaweave/internal/platform/metrics"
+	"metaweave/internal/platform/telemetry"
 )
+
+// version 是进程版本；发布构建通过 -ldflags "-X main.version=..." 覆盖。
+var version = "dev"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -108,6 +112,18 @@ func serve(ctx context.Context, cfg config.Config) error {
 		defer background.Done()
 		if err := relay.Run(relayContext); err != nil {
 			slog.Error("outbox relay stopped", "error", err)
+		}
+	}()
+
+	shutdownTracing, err := telemetry.Setup(ctx, cfg.OTELEndpoint, version, cfg.OTELInsecure)
+	if err != nil {
+		return fmt.Errorf("set up tracing: %w", err)
+	}
+	defer func() {
+		shutdownContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(shutdownContext); err != nil {
+			slog.Warn("shutdown tracing", "error", err)
 		}
 	}()
 

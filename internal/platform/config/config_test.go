@@ -24,6 +24,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ConnectTimeout != 5*time.Second || cfg.ShutdownTimeout != 10*time.Second || cfg.MigrationTimeout != 5*time.Minute || cfg.ActionTimeout != 10*time.Second {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
+	if cfg.OTELEndpoint != "" || !cfg.OTELInsecure {
+		t.Fatalf("unexpected tracing defaults: %+v", cfg)
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -35,6 +38,8 @@ func TestLoadOverrides(t *testing.T) {
 		"METAWEAVE_SHUTDOWN_TIMEOUT":   "3s",
 		"METAWEAVE_MIGRATION_TIMEOUT":  "1m",
 		"METAWEAVE_ACTION_TIMEOUT":     "5s",
+		"METAWEAVE_OTEL_ENDPOINT":      "127.0.0.1:4317",
+		"METAWEAVE_OTEL_INSECURE":      "false",
 	}))
 	if err != nil {
 		t.Fatalf("load overrides: %v", err)
@@ -79,6 +84,14 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 		"action timeout too large": {
 			"METAWEAVE_DATABASE_URL":   validDatabaseURL,
 			"METAWEAVE_ACTION_TIMEOUT": "2m",
+		},
+		"invalid otel endpoint": {
+			"METAWEAVE_DATABASE_URL":  validDatabaseURL,
+			"METAWEAVE_OTEL_ENDPOINT": "localhost",
+		},
+		"invalid otel insecure": {
+			"METAWEAVE_DATABASE_URL":  validDatabaseURL,
+			"METAWEAVE_OTEL_INSECURE": "maybe",
 		},
 		"zero migration timeout": {
 			"METAWEAVE_DATABASE_URL":      validDatabaseURL,

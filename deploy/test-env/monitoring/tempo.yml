@@ -1,0 +1,28 @@
+# Grafana Tempo（测试环境单实例）。只监听 127.0.0.1，由 install-monitoring.sh 启动。
+server:
+  http_listen_address: 127.0.0.1
+  http_listen_port: 3200
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 127.0.0.1:4317
+        http:
+          endpoint: 127.0.0.1:4318
+
+storage:
+  trace:
+    backend: local
+    local:
+      path: /var/tempo/traces
+    wal:
+      path: /var/tempo/wal
+
+compactor:
+  compaction:
+    block_retention: 24h
+
+usage_report:
+  reporting_enabled: false

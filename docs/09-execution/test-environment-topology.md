@@ -293,6 +293,14 @@ Prometheus（127.0.0.1:19090）与 Grafana（127.0.0.1:3000）由
 `/grafana/` 子路径暴露（Basic Auth 继承）。仪表盘与告警规则自动供给，详见
 [S5-008](S5-008-monitoring-dashboards.md)。管理员密码位于 `~/metaweave/secrets/grafana.admin.password`。
 
+### 7.11 链路追踪
+
+应用通过 OTLP/gRPC 导出 OpenTelemetry span：`METAWEAVE_OTEL_ENDPOINT=127.0.0.1:4317`
+启用（留空关闭），`METAWEAVE_OTEL_INSECURE=true` 明文连接。Tempo（127.0.0.1:3200 查询、
+4317/4318 接收）由同一安装脚本部署，Grafana 预置 `tempo` 数据源；详见
+[S5-009](S5-009-tracing.md)。保留 24 小时、单实例、本地存储。
+
+
 ## 10. 待补充
 
 - 二进制校验和与部署时间（发布流水线建立后自动记录）。
