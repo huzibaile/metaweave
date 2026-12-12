@@ -466,7 +466,7 @@
 - **代码证据**：`internal/app/metadata/install.go`（`checkExpandOnly`）。
 - **复查时机**：出现首个确需删除已发布字段/资源的包演进需求时。
 - **完成判据**：ADR 冻结删除语义（含数据迁移、依赖包影响、回滚和废弃期）；实现对删除做显式声明与数据校验；单元与集成测试覆盖删除、迁移和回滚；追踪矩阵同步。
-- **关闭证据**：[ADR-042](../02-architecture/adr/ADR-042-package-contract-deprecation-and-removal.md)、[S7-003](../09-execution/S7-003-package-structure-deprecation-and-removal.md)；`deprecation_test.go` 与 `deprecation_integration_test.go`。
+- **关闭证据**：[ADR-042](../02-architecture/adr/ADR-042-package-contract-deprecation-and-removal.md)、[S7-003](../09-execution/S7-003-package-structure-deprecation-and-removal.md)；`deprecation_test.go` 与 `deprecation_integration_test.go`；`000020` 迁移使用 `ADD COLUMN IF NOT EXISTS`，并发迁移测试通过（提交 `f58c4d6`）。
 
 #### DEF-037：包内权限与工作流种子分发
 

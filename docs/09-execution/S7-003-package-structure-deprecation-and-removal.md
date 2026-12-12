@@ -55,6 +55,7 @@
 | `TestPackageFieldRemovalAndRollback` | `internal/adapter/postgres/integration/deprecation_integration_test.go` | 真库 JSONB 清理、CASCADE、回滚恢复 |
 | `TestPackageResourceRemovalAndRollback` | 同上 | 真库资源删除、物理表映射清理、回滚 |
 | 既有安装/回滚集成套件 | 同上 | 扩展式升级无回归 |
+| `TestMigrateIsRepeatableAndSerialized` | `internal/adapter/postgres/integration_test.go` | 迁移并发/重复执行；000020 的 `ADD COLUMN IF NOT EXISTS` 幂等 |
 
 命令：
 
