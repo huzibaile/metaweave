@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/huzibaile/metaweave/actions/workflows/ci.yml/badge.svg)](https://github.com/huzibaile/metaweave/actions/workflows/ci.yml)
 
-> 通用低代码应用平台　文档基线：v0.1.0　状态：草案　更新日期：2026-12-11
+> 通用低代码应用平台　文档基线：v0.1.0　状态：草案　更新日期：2026-12-13
 
 本项目拟使用 Go 构建一个**行业无关、元数据驱动、AI 原生、支持信创部署、原生使用 PostgreSQL** 的低代码应用平台。平台借鉴 Frappe 的设计思想，但不以完整复刻 Frappe 为目标；医院管理软件是重要的行业应用方向，而不是平台内核的唯一用途。
 
@@ -14,8 +14,11 @@
 - S3 受控业务动作与事务性 Outbox、工作流状态机、文档生命周期与批量操作
 - S4 应用包安装/升级/停用/恢复、主子文档与引用完整性、聚合公式、包内角色/授权/工作流种子
 - S5 可观测性基线、备份与恢复演练、每日备份调度、优雅停机、依赖故障演练、离线制品与升级回退演练
+- S6 AI 网关、签名 Webhook 投递、Outbox 多实例租约/死信、审计失败语义、HTTP 认证、保留期清理
+- S7 字段级读写权限与脱敏、元数据快照 DTO、包结构弃用/删除、包停用/启用审计
+- S8 已交付高风险切片独立评审与整改（S8-001）
 
-详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)。AI 网关与死信处理已有受控实现；设计器、多租户、Webhook 真实投递、告警与仪表盘、AI 运营闭环仍未实现，本文档不代表已通过任何认证或生产就绪。
+详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)、[S6-001](docs/09-execution/S6-001-ai-gateway.md)、[S7-001](docs/09-execution/S7-001-field-level-permissions.md)、[S8-001](docs/09-execution/S8-001-independent-review-and-remediation.md)。设计器、多租户、真实 IdP、数据范围权限、包签名/SBOM、AI 运营闭环仍未实现；本文档不代表已通过任何认证或生产就绪。
 
 ## 1. 阅读顺序
 
