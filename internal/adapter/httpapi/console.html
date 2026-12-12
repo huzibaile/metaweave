@@ -351,6 +351,16 @@ async function showHistory() {
 }
 
 
+async function restoreDoc(ns, res, id, version) {
+  try {
+    const rec = await call("POST", `/data/${encodeURIComponent(ns)}/${encodeURIComponent(res)}/${encodeURIComponent(id)}/restore`, { version });
+    log(`已恢复 ${rec.id.slice(0, 8)}…（版本 ${rec.version}）`);
+    listDocs();
+  } catch (e) {
+    log("恢复失败：" + e.message);
+  }
+}
+
 async function listDocs() {
   const ns = $("listNs").value.trim();
   const res = $("listRes").value.trim();
@@ -374,8 +384,18 @@ async function listDocs() {
         td.textContent = value;
         tr.appendChild(td);
       }
-      tr.style.cursor = "pointer";
-      tr.onclick = () => { $("docIdInput").value = item.id; openDoc(); };
+      if (item.deletedAt) {
+        const action = document.createElement("button");
+        action.textContent = "恢复";
+        action.onclick = (ev) => {
+          ev.stopPropagation();
+          restoreDoc(ns, res, item.id, item.version);
+        };
+        tr.appendChild(Object.assign(document.createElement("td"), { textContent: "" })).appendChild(action);
+      } else {
+        tr.style.cursor = "pointer";
+        tr.onclick = () => { $("docIdInput").value = item.id; openDoc(); };
+      }
       tbody.appendChild(tr);
     }
     log(`共 ${data.total} 条，当前显示 ${(data.items || []).length} 条`);

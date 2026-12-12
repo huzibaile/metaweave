@@ -51,6 +51,34 @@ func (r *RecordRepository) Create(ctx context.Context, tableName string, record 
 	return nil
 }
 
+// GetIncludingDeleted 按 ID 获取记录，包含已软删除的记录。
+func (r *RecordRepository) GetIncludingDeleted(ctx context.Context, tableName, id string) (*domain.Record, error) {
+	rec, err := r.getRecord(ctx, tableName, id, true)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return nil, domain.ErrRecordNotFound
+	}
+	return rec, nil
+}
+
+// Restore 清除软删除标记并递增版本。守卫要求记录仍处于删除
+// 状态且版本匹配；并发变化返回版本冲突。
+func (r *RecordRepository) Restore(ctx context.Context, tableName, id string, version int64, actor string, at time.Time) error {
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		fmt.Sprintf(`UPDATE %s SET deleted_at=NULL, version=version+1, updated_at=$3, updated_by=$4 WHERE id=$1 AND version=$2 AND deleted_at IS NOT NULL`,
+			pgx.Identifier{tableName}.Sanitize()),
+		id, version, at, actor)
+	if err != nil {
+		return fmt.Errorf("restore record: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrVersionConflict
+	}
+	return nil
+}
+
 // GetByID 按 ID 获取未删除的记录。软删除的记录会被隐藏。
 func (r *RecordRepository) GetByID(ctx context.Context, tableName, id string) (*domain.Record, error) {
 	rec, err := r.getRecord(ctx, tableName, id, false)

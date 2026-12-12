@@ -32,6 +32,7 @@ var (
 	ErrBatchTooLarge      = errors.New("batch size exceeds limit")
 	ErrInvalidBatchAction = errors.New("invalid batch action")
 	ErrInvalidQuery       = errors.New("invalid list query")
+	ErrActorRequired      = errors.New("actor required")
 )
 
 // MaxBatchSize 限制单次批量请求的大小。
@@ -519,6 +520,42 @@ func (s *Service) Unarchive(ctx context.Context, table *domain.ResourceTable, id
 		return nil, fmt.Errorf("%w: document is not archived", ErrInvalidState)
 	}
 	return s.setArchived(ctx, table, rec, false, expected, actor, "document.unarchive")
+}
+
+// Restore 恢复一条已软删除的记录。恢复需要操作者身份用于审计，
+// 可选 version 提供乐观锁（0 表示按当前版本恢复）。
+func (s *Service) Restore(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) (*domain.Record, error) {
+	if strings.TrimSpace(actor) == "" {
+		return nil, ErrActorRequired
+	}
+	rec, err := s.records.GetIncludingDeleted(ctx, table.TableName, id)
+	if err != nil {
+		return nil, err
+	}
+	if !rec.IsDeleted() {
+		return nil, fmt.Errorf("%w: document is not deleted", ErrInvalidState)
+	}
+	if version != 0 && rec.Version != version {
+		return nil, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, version)
+	}
+	expected := rec.Version
+	now := s.now().UTC()
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.records.Restore(ctx, table.TableName, id, expected, actor, now); err != nil {
+			return err
+		}
+		s.writeAudit(ctx, actor, "document.restore", table.ResourceID, id,
+			map[string]any{"docStatus": rec.DocStatus, "deletedAt": rec.DeletedAt},
+			map[string]any{"docStatus": rec.DocStatus})
+		return nil
+	}); err != nil {
+		return nil, mapRecordError(err)
+	}
+	restored, err := s.Get(ctx, table, id)
+	if err != nil {
+		return nil, fmt.Errorf("reload restored record: %w", err)
+	}
+	return restored, nil
 }
 
 // loadForLifecycle 加载存活记录并校验可选的预期

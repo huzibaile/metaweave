@@ -26,6 +26,7 @@ type DocumentService interface {
 	Cancel(ctx context.Context, table *domaindoc.ResourceTable, id string, version int64, actor string) (*domaindoc.Record, error)
 	Archive(ctx context.Context, table *domaindoc.ResourceTable, id string, version int64, actor string) (*domaindoc.Record, error)
 	Unarchive(ctx context.Context, table *domaindoc.ResourceTable, id string, version int64, actor string) (*domaindoc.Record, error)
+	Restore(ctx context.Context, table *domaindoc.ResourceTable, id string, version int64, actor string) (*domaindoc.Record, error)
 	Batch(ctx context.Context, table *domaindoc.ResourceTable, action string, items []domaindoc.BatchItem, actor string) ([]domaindoc.BatchResult, error)
 	List(ctx context.Context, table *domaindoc.ResourceTable, query domaindoc.ListQuery) (*domaindoc.ListResult, error)
 }
@@ -40,6 +41,7 @@ func (h *Handler) registerDocumentRoutes() {
 	h.router.HandleFunc("POST /data/{namespace}/{resource}/{id}/cancel", h.lifecycleDocument("cancel"))
 	h.router.HandleFunc("POST /data/{namespace}/{resource}/{id}/archive", h.lifecycleDocument("archive"))
 	h.router.HandleFunc("POST /data/{namespace}/{resource}/{id}/unarchive", h.lifecycleDocument("unarchive"))
+	h.router.HandleFunc("POST /data/{namespace}/{resource}/{id}/restore", h.lifecycleDocument("restore"))
 	h.router.HandleFunc("POST /data/{namespace}/{resource}/batch", h.batchDocument)
 }
 
@@ -205,6 +207,8 @@ func (h *Handler) lifecycleDocument(action string) http.HandlerFunc {
 			rec, err = h.documents.Service.Archive(ctx, table, id, req.Version, act)
 		case "unarchive":
 			rec, err = h.documents.Service.Unarchive(ctx, table, id, req.Version, act)
+		case "restore":
+			rec, err = h.documents.Service.Restore(ctx, table, id, req.Version, act)
 		default:
 			writeError(w, http.StatusNotFound, "not_found", "unknown lifecycle action")
 			return
@@ -275,7 +279,8 @@ func mapDocumentError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "archived", "document is archived")
 	case errors.Is(err, appsdoc.ErrBatchTooLarge),
 		errors.Is(err, appsdoc.ErrInvalidBatchAction),
-		errors.Is(err, appsdoc.ErrInvalidQuery):
+		errors.Is(err, appsdoc.ErrInvalidQuery),
+		errors.Is(err, appsdoc.ErrActorRequired):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
 	case errors.Is(err, appsdoc.ErrHasChildren):
 		writeError(w, http.StatusConflict, "has_children", "document has live child documents")
