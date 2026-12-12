@@ -1,10 +1,10 @@
 GO := go
 BINARY := bin/metaweave
 
-.PHONY: help fmt-check vet comment-check link-check test test-integration race build cross-build check serve migrate release sbom
+.PHONY: help fmt-check vet comment-check link-check vuln test test-integration race build cross-build check serve migrate release sbom
 
 help:
-	@printf '%s\n' 'Available targets:' '  make fmt-check' '  make vet' '  make comment-check' '  make link-check' '  make test' '  make test-integration  # requires METAWEAVE_TEST_DATABASE_URL' '  make race' '  make build' '  make cross-build' '  make check' '  make migrate' '  make serve' '  make release VERSION=0.1.0' '  make sbom'
+	@printf '%s\n' 'Available targets:' '  make fmt-check' '  make vet' '  make comment-check' '  make link-check' '  make vuln' '  make test' '  make test-integration  # requires METAWEAVE_TEST_DATABASE_URL' '  make race' '  make build' '  make cross-build' '  make check' '  make migrate' '  make serve' '  make release VERSION=0.1.0' '  make sbom'
 
 fmt-check:
 	@unformatted="$$(gofmt -l cmd internal migrations)"; if [ -n "$$unformatted" ]; then printf 'Files need gofmt:\n%s\n' "$$unformatted"; exit 1; fi
@@ -17,6 +17,10 @@ comment-check:
 
 link-check:
 	$(GO) run ./scripts/linkcheck
+
+# 需要网络拉取 govulncheck；CI 与发布前执行。
+vuln:
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
 test:
 	$(GO) test ./...
