@@ -91,6 +91,27 @@ func (f *fakeRepo) GetInstanceByDocument(ctx context.Context, workflowID, docume
 	return nil, nil
 }
 
+func (f *fakeRepo) ListInstancesByDocument(ctx context.Context, documentID string) ([]domain.Instance, error) {
+	var out []domain.Instance
+	for _, i := range f.instances {
+		if i.DocumentID == documentID {
+			out = append(out, *i)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) SetInstanceDisposed(ctx context.Context, id string, version int, disposedAt *time.Time, reason string) error {
+	i, ok := f.instances[id]
+	if !ok || i.Version != version {
+		return domain.ErrConcurrentUpdate
+	}
+	i.DisposedAt = disposedAt
+	i.DisposeReason = reason
+	i.Version++
+	return nil
+}
+
 func (f *fakeRepo) UpdateInstanceState(ctx context.Context, id, fromState, toState string, version int, updatedAt time.Time) error {
 	if f.failUpdate {
 		return domain.ErrConcurrentUpdate
@@ -379,5 +400,49 @@ func TestHistoryMissingInstance(t *testing.T) {
 	svc, _, _, _ := newTestService(t)
 	if _, err := svc.History(context.Background(), "missing"); !errors.Is(err, domain.ErrInstanceNotFound) {
 		t.Fatalf("expected ErrInstanceNotFound, got %v", err)
+	}
+}
+
+func TestDisposeDocumentBlocksAndRestoreReopens(t *testing.T) {
+	svc, repo, _, _ := newTestService(t)
+	ctx := context.Background()
+	def := testDefinition()
+	registered, err := svc.RegisterDefinition(ctx, def, "admin")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	inst, err := svc.Start(ctx, registered.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := svc.DisposeDocument(ctx, "doc-1", "admin", "document deleted"); err != nil {
+		t.Fatalf("dispose: %v", err)
+	}
+	if err := svc.DisposeDocument(ctx, "doc-1", "admin", "document deleted"); err != nil {
+		t.Fatalf("idempotent dispose: %v", err)
+	}
+	if repo.instances[inst.ID].DisposedAt == nil {
+		t.Fatal("instance not disposed")
+	}
+	if _, _, err := svc.Transition(ctx, inst.ID, "submit", "reviewer", ""); !errors.Is(err, domain.ErrInstanceDisposed) {
+		t.Fatalf("transition error = %v, want ErrInstanceDisposed", err)
+	}
+	if err := svc.RestoreDocument(ctx, "doc-1", "admin"); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if repo.instances[inst.ID].DisposedAt != nil {
+		t.Fatal("instance still disposed")
+	}
+	if _, _, err := svc.Transition(ctx, inst.ID, "submit", "reviewer", ""); err != nil {
+		t.Fatalf("transition after restore: %v", err)
+	}
+	disposeHistory := 0
+	for _, h := range repo.histories[inst.ID] {
+		if h.Action == "dispose" {
+			disposeHistory++
+		}
+	}
+	if disposeHistory != 1 {
+		t.Fatalf("dispose history = %d, want 1", disposeHistory)
 	}
 }

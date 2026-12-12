@@ -60,12 +60,20 @@ type AuditWriter interface {
 	Write(ctx context.Context, record audit.Record) error
 }
 
+// LifecycleListener 接收文档删除/恢复事件，用于同步外部生命周期状态。
+// 实现必须使用调用方 context 中的事务，以保证与文档变更原子提交。
+type LifecycleListener interface {
+	DisposeDocument(ctx context.Context, documentID, actor, reason string) error
+	RestoreDocument(ctx context.Context, documentID, actor string) error
+}
+
 // Service 处理业务文档的 CRUD 与生命周期。
 type Service struct {
-	schema  domain.SchemaRepository
-	records domain.RecordRepository
-	audit   AuditWriter
-	now     func() time.Time
+	schema    domain.SchemaRepository
+	records   domain.RecordRepository
+	audit     AuditWriter
+	lifecycle LifecycleListener
+	now       func() time.Time
 }
 
 // NewService 返回一个新的文档服务。可选的审计写入器会记录
@@ -76,6 +84,12 @@ func NewService(schema domain.SchemaRepository, records domain.RecordRepository,
 		s.audit = auditWriter[0]
 	}
 	return s
+}
+
+// SetLifecycleListener 注册文档生命周期监听器。必须在服务
+// 开始处理请求前调用。
+func (s *Service) SetLifecycleListener(l LifecycleListener) {
+	s.lifecycle = l
 }
 
 // Create 创建一条业务记录。当资源具有 master_detail
@@ -543,7 +557,13 @@ func (s *Service) Restore(ctx context.Context, table *domain.ResourceTable, id s
 		map[string]any{"docStatus": rec.DocStatus, "deletedAt": rec.DeletedAt},
 		map[string]any{"docStatus": rec.DocStatus},
 		func(ctx context.Context) error {
-			return wrapRecordWriteError(s.records.Restore(ctx, table.TableName, id, expected, actor, now))
+			if err := wrapRecordWriteError(s.records.Restore(ctx, table.TableName, id, expected, actor, now)); err != nil {
+				return err
+			}
+			if s.lifecycle != nil {
+				return s.lifecycle.RestoreDocument(ctx, id, actor)
+			}
+			return nil
 		}); err != nil {
 		return nil, err
 	}
@@ -633,7 +653,13 @@ func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, a
 			if err := s.records.SoftDelete(ctx, table.TableName, id, actor, now); err != nil {
 				return err
 			}
-			return s.refreshParentAggregates(ctx, table, rec.Data, now, actor)
+			if err := s.refreshParentAggregates(ctx, table, rec.Data, now, actor); err != nil {
+				return err
+			}
+			if s.lifecycle != nil {
+				return s.lifecycle.DisposeDocument(ctx, id, actor, "document deleted")
+			}
+			return nil
 		}); err != nil {
 		return err
 	}

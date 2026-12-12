@@ -86,6 +86,7 @@
 - [S3-005 软删除恢复与回收站处置](docs/09-execution/S3-005-document-restore.md)
 - [S3-006 文档受控聚合](docs/09-execution/S3-006-document-aggregation.md)
 - [S3-007 字段默认值契约](docs/09-execution/S3-007-field-defaults.md)
+- [S3-008 文档删除/恢复联动流程实例](docs/09-execution/S3-008-workflow-instance-disposal.md)
 - [S4-001 包清单与安装机制](docs/09-execution/S4-001-package-manifest-and-installation.md)
 - [S4-002 主子文档、引用完整性与聚合公式](docs/09-execution/S4-002-master-detail-and-reference-integrity.md)
 - [S4-003 包内权限与工作流种子分发](docs/09-execution/S4-003-package-seeds.md)
@@ -128,7 +129,9 @@
 - [ADR-034 文档受控聚合](docs/02-architecture/adr/ADR-034-controlled-document-aggregation.md)
 - [ADR-035 数据保留期与清理](docs/02-architecture/adr/ADR-035-data-retention-and-purge.md)
 - [ADR-036 JSONB 唯一与索引约束](docs/02-architecture/adr/ADR-036-jsonb-unique-and-index-constraints.md)
+- [ADR-037 流程实例处置](docs/02-architecture/adr/ADR-037-workflow-instance-disposal.md)
 - [ADR-036 JSONB 唯一与索引约束](docs/02-architecture/adr/ADR-036-jsonb-unique-and-index-constraints.md)
+- [ADR-037 流程实例处置](docs/02-architecture/adr/ADR-037-workflow-instance-disposal.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 

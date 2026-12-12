@@ -170,6 +170,10 @@ func (s *Service) Transition(ctx context.Context, instanceID, action, actor, ide
 		}
 	}
 
+	if inst.DisposedAt != nil {
+		return nil, nil, fmt.Errorf("%w: document %s is deleted", domain.ErrInstanceDisposed, inst.DocumentID)
+	}
+
 	if def.IsFinal(inst.CurrentState) {
 		return nil, nil, fmt.Errorf("%w: state %q is final", domain.ErrInvalidTransition, inst.CurrentState)
 	}
@@ -222,6 +226,71 @@ func (s *Service) Transition(ctx context.Context, instanceID, action, actor, ide
 	inst.Version++
 	inst.UpdatedAt = now
 	return inst, &history, nil
+}
+
+// DisposeDocument 处置文档关联的所有流程实例。它由文档软删除
+// 在同一事务中调用，失败会使删除回滚。
+func (s *Service) DisposeDocument(ctx context.Context, documentID, actor, reason string) error {
+	instances, err := s.repo.ListInstancesByDocument(ctx, documentID)
+	if err != nil {
+		return err
+	}
+	now := s.now().UTC()
+	return s.runInTx(ctx, func(ctx context.Context) error {
+		for i := range instances {
+			inst := &instances[i]
+			if inst.DisposedAt != nil {
+				continue
+			}
+			if err := s.repo.SetInstanceDisposed(ctx, inst.ID, inst.Version, &now, reason); err != nil {
+				return err
+			}
+			if err := s.repo.AppendHistory(ctx, &domain.History{
+				ID:         id.New(),
+				InstanceID: inst.ID,
+				Action:     "dispose",
+				FromState:  inst.CurrentState,
+				ToState:    inst.CurrentState,
+				Actor:      actor,
+				CreatedAt:  now,
+			}, ""); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// RestoreDocument 在文档恢复时重新开放其流程实例。
+func (s *Service) RestoreDocument(ctx context.Context, documentID, actor string) error {
+	instances, err := s.repo.ListInstancesByDocument(ctx, documentID)
+	if err != nil {
+		return err
+	}
+	now := s.now().UTC()
+	return s.runInTx(ctx, func(ctx context.Context) error {
+		for i := range instances {
+			inst := &instances[i]
+			if inst.DisposedAt == nil {
+				continue
+			}
+			if err := s.repo.SetInstanceDisposed(ctx, inst.ID, inst.Version, nil, ""); err != nil {
+				return err
+			}
+			if err := s.repo.AppendHistory(ctx, &domain.History{
+				ID:         id.New(),
+				InstanceID: inst.ID,
+				Action:     "restore",
+				FromState:  inst.CurrentState,
+				ToState:    inst.CurrentState,
+				Actor:      actor,
+				CreatedAt:  now,
+			}, ""); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // GetInstance 返回一个实例。

@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-006、DEF-007、DEF-008、DEF-011、DEF-014、DEF-015、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 28 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 11 项、P2 15 项（含 1 项部分完成计入 P1）。
+当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-006、DEF-007、DEF-008、DEF-011、DEF-014、DEF-015、DEF-018、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 27 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 10 项、P2 15 项（含 1 项部分完成计入 P1）。
 
 ## 2. 统一管理规则
 
@@ -76,7 +76,7 @@
 | DEF-015 | 审计、执行记录与 Outbox 保留策略 | 数据治理 | P2 | 已关闭（S6-006） |
 | DEF-016 | 工作流定义的包版本化与跨环境同步 | 工作流 | P2 | 待决策 |
 | DEF-017 | 流程任务分配、审批路由与超时升级 | 工作流 | P2 | 待决策 |
-| DEF-018 | 文档删除后的流程实例处置 | 工作流/生命周期 | P1 | 待决策 |
+| DEF-018 | 文档删除后的流程实例处置 | 工作流/生命周期 | P1 | 已关闭（S3-008） |
 | DEF-019 | 文档列表、查询、排序、分页与聚合 | 查询能力 | P1 | 部分完成（S3-004：列表/查询/排序/分页；聚合、字段与数据范围权限待补） |
 | DEF-020 | 关系、主子文档与引用完整性 | 数据模型 | P1 | 已关闭（S4-002） |
 | DEF-021 | 完整公式函数与双端 golden cases | 公式 | P2 | 待排期 |
@@ -552,6 +552,7 @@
 | 2026-12-13 | 关闭 DEF-003（JSONB 唯一/索引）；剩余 31 项，P1 降为 14 项。 | [S4-006](../09-execution/S4-006-jsonb-unique-indexes.md) 与 [ADR-036](../02-architecture/adr/ADR-036-jsonb-unique-and-index-constraints.md)；真库唯一/索引验证。 |
 | 2026-12-13 | 关闭 DEF-006（metadata 扫描去重）；剩余 30 项，P1 降为 13 项。 | [S1-002](../09-execution/S1-002-metadata-scan-deduplication.md)；泛型 collectRows 收敛扫描逻辑。 |
 | 2026-12-13 | 关闭 DEF-004、DEF-007；剩余 28 项，P1 降为 11 项。 | [S2-002](../09-execution/S2-002-lifecycle-and-batch-convergence.md)；生命周期唯一流程与批处理动作表。 |
+| 2026-12-13 | 关闭 DEF-018；剩余 27 项，P1 降为 10 项。 | [ADR-037](../02-architecture/adr/ADR-037-workflow-instance-disposal.md) 与 [S3-008](../09-execution/S3-008-workflow-instance-disposal.md)；删除/恢复与流程实例原子联动。 |
 | 2026-12-12 | 关闭 DEF-002（Outbox 死信隔离与人工重放）；剩余 34 项，P1 降为 16 项。 | [S6-005](../09-execution/S6-005-outbox-dead-letter.md) 与 [ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md) 交付；毒事件隔离、重放与指标集成测试通过。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |

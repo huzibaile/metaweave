@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	instanceColumns = "id, workflow_id, document_id, current_state, version, created_at, updated_at, created_by"
+	instanceColumns = "id, workflow_id, document_id, current_state, version, created_at, updated_at, created_by, disposed_at, dispose_reason"
 	historyColumns  = "id, instance_id, action, from_state, to_state, actor, created_at"
 )
 
@@ -201,9 +201,9 @@ func (r *Repository) GetDefinition(ctx context.Context, id string) (*domain.Defi
 // CreateInstance 插入一个工作流实例。
 func (r *Repository) CreateInstance(ctx context.Context, i *domain.Instance) error {
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, `
-		INSERT INTO mw_workflow_instance (id, workflow_id, document_id, current_state, version, created_at, updated_at, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		i.ID, i.WorkflowID, i.DocumentID, i.CurrentState, i.Version, i.CreatedAt, i.UpdatedAt, i.CreatedBy,
+		INSERT INTO mw_workflow_instance (id, workflow_id, document_id, current_state, version, created_at, updated_at, created_by, disposed_at, dispose_reason)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		i.ID, i.WorkflowID, i.DocumentID, i.CurrentState, i.Version, i.CreatedAt, i.UpdatedAt, i.CreatedBy, i.DisposedAt, i.DisposeReason,
 	)
 	if err != nil {
 		if pgerr.IsUniqueViolation(err, "mw_workflow_instance_workflow_id_document_id_key") {
@@ -226,10 +226,59 @@ func (r *Repository) GetInstanceByDocument(ctx context.Context, workflowID, docu
 		FROM mw_workflow_instance WHERE workflow_id=$1 AND document_id=$2`, workflowID, documentID)
 }
 
+// ListInstancesByDocument 返回文档关联的全部实例（含已处置）。
+func (r *Repository) ListInstancesByDocument(ctx context.Context, documentID string) ([]domain.Instance, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx, `SELECT `+instanceColumns+`
+		FROM mw_workflow_instance WHERE document_id=$1 ORDER BY created_at`, documentID)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow instances: %w", err)
+	}
+	defer rows.Close()
+	items, err := collectInstances(rows)
+	if err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func collectInstances(rows pgx.Rows) ([]domain.Instance, error) {
+	var items []domain.Instance
+	for rows.Next() {
+		var i domain.Instance
+		if err := rows.Scan(
+			&i.ID, &i.WorkflowID, &i.DocumentID, &i.CurrentState, &i.Version, &i.CreatedAt, &i.UpdatedAt, &i.CreatedBy, &i.DisposedAt, &i.DisposeReason,
+		); err != nil {
+			return nil, fmt.Errorf("scan workflow instance: %w", err)
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate workflow instances: %w", err)
+	}
+	return items, nil
+}
+
+// SetInstanceDisposed 以乐观锁设置或清除实例处置标记。
+func (r *Repository) SetInstanceDisposed(ctx context.Context, id string, version int, disposedAt *time.Time, reason string) error {
+	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx, `
+		UPDATE mw_workflow_instance
+		SET disposed_at=$1, dispose_reason=$2, version=version+1, updated_at=now()
+		WHERE id=$3 AND version=$4`,
+		disposedAt, reason, id, version,
+	)
+	if err != nil {
+		return fmt.Errorf("set workflow instance disposed: %w", err)
+	}
+	if cmd.RowsAffected() == 0 {
+		return domain.ErrConcurrentUpdate
+	}
+	return nil
+}
+
 func (r *Repository) instanceBy(ctx context.Context, query string, args ...any) (*domain.Instance, error) {
 	var i domain.Instance
 	err := dbtx.From(ctx, r.pool).QueryRow(ctx, query, args...).Scan(
-		&i.ID, &i.WorkflowID, &i.DocumentID, &i.CurrentState, &i.Version, &i.CreatedAt, &i.UpdatedAt, &i.CreatedBy,
+		&i.ID, &i.WorkflowID, &i.DocumentID, &i.CurrentState, &i.Version, &i.CreatedAt, &i.UpdatedAt, &i.CreatedBy, &i.DisposedAt, &i.DisposeReason,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

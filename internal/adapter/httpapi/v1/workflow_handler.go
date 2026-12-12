@@ -131,6 +131,8 @@ func mapWorkflowError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "conflict", "workflow definition already exists")
 	case errors.Is(err, domainwf.ErrInvalidTransition):
 		writeError(w, http.StatusConflict, "invalid_transition", "transition not allowed from current state")
+	case errors.Is(err, domainwf.ErrInstanceDisposed):
+		writeError(w, http.StatusConflict, "instance_disposed", "workflow instance is disposed because the document is deleted")
 	case errors.Is(err, domainwf.ErrConcurrentUpdate):
 		writeError(w, http.StatusConflict, "version_conflict", "instance was updated concurrently")
 	case errors.Is(err, appswf.ErrForbidden):

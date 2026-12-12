@@ -111,6 +111,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
 	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService, actionsvc.WithTimeout(cfg.ActionTimeout))
 	workflowService := workflowsvc.NewService(workflowRepo, permService, auditService)
+	docService.SetLifecycleListener(workflowService)
 
 	aiGateway := aigateway.New(aiProviderSpecs(cfg.AIProviders),
 		aigateway.WithMetrics(registry),

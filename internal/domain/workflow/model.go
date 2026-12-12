@@ -16,6 +16,7 @@ var (
 	ErrInstanceExists      = errors.New("workflow instance already exists")
 	ErrInvalidTransition   = errors.New("transition not allowed from current state")
 	ErrConcurrentUpdate    = errors.New("workflow instance was updated concurrently")
+	ErrInstanceDisposed    = errors.New("workflow instance is disposed")
 	ErrDuplicateTransition = errors.New("transition already applied with this idempotency key")
 )
 
@@ -49,14 +50,16 @@ type Definition struct {
 
 // Instance 是流经某个工作流定义的一个文档。
 type Instance struct {
-	ID           string    `json:"id"`
-	WorkflowID   string    `json:"workflowId"`
-	DocumentID   string    `json:"documentId"`
-	CurrentState string    `json:"currentState"`
-	Version      int       `json:"version"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
-	CreatedBy    string    `json:"createdBy"`
+	ID            string     `json:"id"`
+	WorkflowID    string     `json:"workflowId"`
+	DocumentID    string     `json:"documentId"`
+	CurrentState  string     `json:"currentState"`
+	Version       int        `json:"version"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
+	CreatedBy     string     `json:"createdBy"`
+	DisposedAt    *time.Time `json:"disposedAt,omitempty"`
+	DisposeReason string     `json:"disposeReason,omitempty"`
 }
 
 // History 记录一次已应用的转换。
