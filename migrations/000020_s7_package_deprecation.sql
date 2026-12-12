@@ -1,8 +1,8 @@
 -- +goose Up
 -- 已发布结构进入删除流程前先标记 deprecated，至少保留一个版本；
 -- 删除仅在升级清单显式声明且数据校验通过后执行。
-ALTER TABLE mw_resource ADD COLUMN deprecated BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE mw_field ADD COLUMN deprecated BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE mw_resource ADD COLUMN IF NOT EXISTS deprecated BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE mw_field ADD COLUMN IF NOT EXISTS deprecated BOOLEAN NOT NULL DEFAULT false;
 
 -- 字段删除时同步清理物理列映射（物理表与 JSONB 数据保留，
 -- 供回滚与审计使用）；否则 RESTRICT 外键会阻止元数据删除。
