@@ -55,6 +55,15 @@ jobs:
       - name: Build for Linux
         run: make cross-build
 
+      - name: Generate SBOM
+        run: make sbom
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: dist/sbom.cdx.json
+
   integration:
     name: integration (real PostgreSQL 17)
     runs-on: ubuntu-latest

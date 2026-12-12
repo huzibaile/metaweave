@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **43 项**（已关闭 25 项，余 18 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 5 项、P2 11 项（含 3 项部分完成，分别计入 P1 与 P2）。
+当前基线共 **44 项**（已关闭 26 项，余 18 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 4 项、P2 12 项（含 2 项部分完成，计入 P1 与 P2）。
 
 ## 2. 统一管理规则
 
@@ -93,10 +93,11 @@
 | DEF-032 | 元数据发布校验范围澄清 | 元数据 | P2 | 已关闭（S1-003） |
 | DEF-033 | Go module 路径复审 | 发布工程 | P2 | 已关闭（S0-003） |
 | DEF-034 | 前端运行时与可视化设计器边界 | 产品/前端 | P2 | 待决策 |
-| DEF-035 | 包签名、SBOM 与包仓库 | 发布工程/安全 | P1 | 部分完成（S4-009 签名/验签；SBOM/仓库待办） |
+| DEF-035 | 包签名与 SBOM | 发布工程/安全 | P1 | 已关闭（S4-009 签名、S4-010 SBOM） |
 | DEF-036 | 包 Contract 结构删除机制 | 数据模型 | P1 | 已关闭（S7-003） |
 | DEF-037 | 包内权限与工作流种子分发 | 包管理 | P2 | 已关闭（S4-003） |
 | DEF-038 | 多文件目录制品安装 | 包管理 | P2 | 待排期 |
+| DEF-046 | 包仓库与签名制品分发 | 发布工程/安全 | P2 | 待决策 |
 | DEF-039 | 公式计算结果的存储精度 | 数据模型 | P2 | 待决策 |
 | DEF-040 | 公式语言缺少日期时间函数 | 数据模型 | P2 | 已关闭（S4-007） |
 | DEF-041 | 设计态 AI 生成与人工审批流 | AI | P1 | 待排期 |
@@ -359,6 +360,16 @@
 - **完成判据**：脚本沙箱、权限、资源限制、幂等、取消、进度、重试和审计经 ADR 冻结；外部调用不占用核心事务；安全、并发和故障恢复测试通过。
 - **关闭证据**：待补。
 
+#### DEF-046：包仓库与签名制品分发
+
+- **责任角色**：架构负责人、发布工程、运维负责人。
+- **来源**：原 DEF-035 拆分（S4-009/S4-010 已交付签名与 SBOM）。
+- **现状与暂缓原因**：安装入口只接受直接提交的清单 JSON；没有远程包仓库的推送、拉取、版本列表、签名制品存储、时间戳与吊销。仓库涉及制品分发基础设施与信任服务，需独立设计。
+- **代码证据**：`internal/adapter/httpapi/v1/install_handler.go`；签名格式见 ADR-043。
+- **复查时机**：对外开放第三方包安装、建立制品分发渠道或需要吊销/时间戳时。
+- **完成判据**：包仓库推送/拉取/版本列表有契约测试；签名制品与公钥分发、吊销和时间戳方案冻结；发布脚本可发布到仓库；安全基线与追踪矩阵同步。
+- **关闭证据**：待补。
+
 ### 4.4 工程、运维与治理遗留
 
 #### DEF-023：测试环境托管、资源隔离与进程管理
@@ -437,15 +448,15 @@
 
 ### 4.5 S4 包安装遗留
 
-#### DEF-035：包签名、SBOM 与包仓库
+#### DEF-035：包签名与 SBOM
 
 - **责任角色**：架构负责人、开发负责人、运维负责人。
 - **来源**：[ADR-024](../02-architecture/adr/ADR-024-s4-package-manifest-and-installation.md) 与 [S4-001](../09-execution/S4-001-package-manifest-and-installation.md) 非目标。
-- **现状与暂缓原因**：S4-009 已按 ADR-043 交付 Ed25519 清单签名、安装端静态信任公钥验签、可选强制签名与签名命令行；SBOM、远程包仓库、签名制品分发、时间戳与吊销仍未实现。
-- **代码证据**：`internal/app/metadata/install.go`（`verifyManifestSignature`）、`internal/domain/metadata/manifest.go`（`Sign`/`CanonicalBytes`）、`cmd/metaweave-sign/main.go`。
+- **现状与暂缓原因**：S4-009 已按 ADR-043 交付 Ed25519 清单签名、安装端静态信任公钥验签、可选强制签名与签名命令行；S4-010 在发布制品中生成 CycloneDX 1.5 SBOM 并记录摘要。远程包仓库、签名制品分发、时间戳与吊销拆分为 DEF-046。
+- **代码证据**：`internal/app/metadata/install.go`（`verifyManifestSignature`）、`internal/domain/metadata/manifest.go`（`Sign`/`CanonicalBytes`）、`cmd/metaweave-sign/main.go`、`internal/platform/sbom/sbom.go`、`cmd/metaweave-sbom/main.go`、`deploy/release/build-release.sh`。
 - **复查时机**：对外开放第三方包安装或建立制品分发渠道前。
-- **完成判据**：冻结签名算法、密钥管理和信任链方案；安装入口强制验签并留审计证据；SBOM 随发布产物生成；包仓库的推送/拉取/版本列表有契约测试；安全基线与追踪矩阵同步。当前签名方案、验签与测试已完成；强制验签是可配置项，SBOM/仓库未交付。
-- **关闭证据（部分）**：[ADR-043](../02-architecture/adr/ADR-043-package-manifest-signature.md)、[S4-009](../09-execution/S4-009-package-manifest-signature.md)；`TestInstallPackage*Signature*`、`TestLoadPackageTrust`、`TestRunSignsManifest`。
+- **完成判据**：冻结签名算法、密钥管理和信任链方案；安装入口验签并可强制；SBOM 随发布产物生成。已完成；包仓库/制品分发拆分为 DEF-046。
+- **关闭证据**：[ADR-043](../02-architecture/adr/ADR-043-package-manifest-signature.md)、[S4-009](../09-execution/S4-009-package-manifest-signature.md)、[S4-010](../09-execution/S4-010-release-sbom.md)；`TestInstallPackage*Signature*`、`TestLoadPackageTrust`、`TestRunSignsManifest`、`TestParseAndGenerateDeterministicSBOM`。
 
 #### DEF-036：包 Contract 结构删除机制
 
@@ -567,6 +578,7 @@
 | 2026-12-13 | 关闭 DEF-032；剩余 26 项，P2 降为 14 项。 | [S1-003](../09-execution/S1-003-publish-validation-scope.md)；发布校验 V1–V11 清单与测试对应。 |
 | 2026-12-13 | 关闭 DEF-033；剩余 25 项，P2 降为 13 项。 | [S0-003](../09-execution/S0-003-go-module-path.md)；模块路径对齐公开仓库。 |
 | 2026-12-13 | 关闭 DEF-013；剩余 24 项，P1 降为 9 项。 | [ADR-038](../02-architecture/adr/ADR-038-outbox-webhook-delivery.md) 与 [S5-011](../09-execution/S5-011-outbox-webhook-delivery.md)；签名 Webhook 通道。 |
+| 2026-12-13 | 关闭 DEF-035（包签名+SBOM）；拆分 DEF-046（包仓库/制品分发）；余 18 项（P0 2、P1 4、P2 12）。 | [ADR-043](../02-architecture/adr/ADR-043-package-manifest-signature.md)、[S4-009](../09-execution/S4-009-package-manifest-signature.md)、[S4-010](../09-execution/S4-010-release-sbom.md)。 |
 | 2026-12-13 | 关闭 DEF-025（可观测性/告警）；余 18 项（P0 2、P1 5、P2 11）。 | [S5-010](../09-execution/S5-010-alertmanager.md) 外发验证、[S5-005](../09-execution/S5-005-dependency-failure-drill.md) 故障演练；新增 AI 降级告警。 |
 | 2026-12-13 | 关闭 DEF-027（独立评审）与 DEF-013、DEF-040 状态同步；余 19 项（P0 2、P1 6、P2 11）。 | [S8-001](../09-execution/S8-001-independent-review-and-remediation.md)；总览表与变更记录对齐。 |
 | 2026-12-13 | 关闭 DEF-044（独立评审整改）；基线更新为 43 项，剩余 21 项。 | 3 项 P1 + 6 项 P2 修复，新增回归测试与运维令牌文档。 |

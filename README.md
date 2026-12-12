@@ -18,7 +18,7 @@
 - S7 字段级读写权限与脱敏、元数据快照 DTO、包结构弃用/删除、包停用/启用审计
 - S8 已交付高风险切片独立评审与整改（S8-001）
 
-详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)、[S6-001](docs/09-execution/S6-001-ai-gateway.md)、[S7-001](docs/09-execution/S7-001-field-level-permissions.md)、[S8-001](docs/09-execution/S8-001-independent-review-and-remediation.md)。设计器、多租户、真实 IdP、数据范围权限、SBOM/包仓库、AI 运营闭环仍未实现；本文档不代表已通过任何认证或生产就绪。
+详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)、[S6-001](docs/09-execution/S6-001-ai-gateway.md)、[S7-001](docs/09-execution/S7-001-field-level-permissions.md)、[S8-001](docs/09-execution/S8-001-independent-review-and-remediation.md)。设计器、多租户、真实 IdP、数据范围权限、包仓库、AI 运营闭环仍未实现；本文档不代表已通过任何认证或生产就绪。
 
 ## 1. 阅读顺序
 
@@ -97,6 +97,10 @@
 - [S4-004 采购申请样板包](docs/09-execution/S4-004-purchase-request-sample.md)
 - [S4-005 设备维修工单样板包](docs/09-execution/S4-005-repair-ticket-sample.md)
 - [S4-006 JSONB 字段唯一与索引约束](docs/09-execution/S4-006-jsonb-unique-indexes.md)
+- [S4-007 公式日期时间函数](docs/09-execution/S4-007-formula-datetime.md)
+- [S4-008 公式字符串与数值函数](docs/09-execution/S4-008-formula-string-and-math-functions.md)
+- [S4-009 包清单签名验证](docs/09-execution/S4-009-package-manifest-signature.md)
+- [S4-010 发布制品 SBOM 生成](docs/09-execution/S4-010-release-sbom.md)
 - [S5-001 可观测性基线](docs/09-execution/S5-001-observability-baseline.md)
 - [S5-002 备份与恢复演练](docs/09-execution/S5-002-backup-restore-drill.md)
 - [S5-003 优雅停机与备份调度](docs/09-execution/S5-003-graceful-stop-and-backup-schedule.md)
