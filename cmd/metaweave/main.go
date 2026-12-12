@@ -110,6 +110,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier, appsvc.WithSeedSink(seedSink))
 	permService := permsvc.NewService(permRepo, permsvc.WithAudit(auditService))
 	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
+	docService.SetFieldAuthorizer(permService)
 	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService, actionsvc.WithTimeout(cfg.ActionTimeout))
 	workflowService := workflowsvc.NewService(workflowRepo, permService, auditService)
 	docService.SetLifecycleListener(workflowService)

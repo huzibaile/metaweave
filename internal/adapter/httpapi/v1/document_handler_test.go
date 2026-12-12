@@ -327,3 +327,25 @@ func TestAggregateDocumentsEndpoint(t *testing.T) {
 		t.Fatalf("expected 400, got %d: %s", badRec.Code, badRec.Body.String())
 	}
 }
+
+func TestDocumentFieldForbiddenMapping(t *testing.T) {
+	svc := &mockDocumentService{err: appsdoc.ErrFieldForbidden}
+	handler := newDocumentTestHandler(svc)
+
+	req := httptest.NewRequest(http.MethodPost, "/data/ns/article", strings.NewReader(`{"data":{"title":"x"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Actor-ID", "alice")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var body errorResponse
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Code != "field_forbidden" {
+		t.Fatalf("expected field_forbidden, got %s", body.Code)
+	}
+}

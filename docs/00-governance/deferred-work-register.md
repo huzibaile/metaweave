@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-006、DEF-007、DEF-008、DEF-011、DEF-013、DEF-014、DEF-015、DEF-018、DEF-020、DEF-024、DEF-028、DEF-032、DEF-033、DEF-037、DEF-040 已关闭，余 23 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 9 项、P2 12 项（含 1 项部分完成计入 P1）。
+当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-006、DEF-007、DEF-008、DEF-011、DEF-013、DEF-014、DEF-015、DEF-018、DEF-020、DEF-024、DEF-028、DEF-030、DEF-032、DEF-033、DEF-037、DEF-040 已关闭，余 22 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 8 项、P2 12 项（含 1 项部分完成计入 P1）。
 
 ## 2. 统一管理规则
 
@@ -88,7 +88,7 @@
 | DEF-027 | 已交付高风险的独立评审 | 治理 | P1 | 待排期 |
 | DEF-028 | README 与需求追踪矩阵现状漂移 | 文档治理 | P1 | 已关闭（2026-12-11 同步 S3–S5 与执行文档索引） |
 | DEF-029 | 多租户、组织树、ABAC 与字段脱敏 | 权限演进 | P2 | 待决策 |
-| DEF-030 | 业务数据字段级读写权限与脱敏 | 安全 | P1 | 待决策 |
+| DEF-030 | 业务数据字段级读写权限与脱敏 | 安全 | P1 | 已关闭（S7-001） |
 | DEF-031 | 组织级批量权限校验 | 安全 | P1 | 待决策 |
 | DEF-032 | 元数据发布校验范围澄清 | 元数据 | P2 | 已关闭（S1-003） |
 | DEF-033 | Go module 路径复审 | 发布工程 | P2 | 已关闭（S0-003） |
@@ -267,11 +267,11 @@
 
 - **责任角色**：安全负责人、架构负责人、开发负责人。
 - **来源**：[S2-001](../09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](../09-execution/S3-001-controlled-actions-and-outbox.md)、[S3-003](../09-execution/S3-003-document-lifecycle-and-batch.md)、[ADR-021](../02-architecture/adr/ADR-021-s3-controlled-actions-and-outbox.md)。
-- **现状与暂缓原因**：S2 明确不做业务记录的字段级读写权限，S3 各阶段继续排除；Outbox 载荷也未做字段级脱敏。现有权限只能到动作级，无法阻止有动作权限的主体读写敏感字段。
-- **代码证据**：`internal/app/document/service.go`、`internal/app/action/service.go`。
-- **复查时机**：真实业务数据含敏感字段、开放多角色用户或上线前；与 DEF-010、DEF-029 协调。
+- **现状与暂缓原因**：S7-001 已交付字段级读/写策略：`mw_field`/`mw_table_column` 保存 `read_permission`/`write_permission`，文档服务在 CRUD、列表/聚合查询、受控动作路径统一判定；写越权整体拒绝并审计，读越权字段置空且依赖公式一并脱敏，审计与 Outbox 载荷使用脱敏副本。
+- **代码证据**：`internal/app/document/field_policy.go`、`internal/app/document/service.go`、`migrations/000019_s7_field_permissions.sql`。
+- **复查时机**：需要组织级/数据范围组合策略（DEF-010、DEF-029、DEF-031）或元数据管理 API 字段级授权时。
 - **完成判据**：字段级读/写/脱敏规则经 ADR 冻结；CRUD、查询、动作和 Outbox 载荷一致施加；越权读写被拒绝且有审计；测试覆盖允许、拒绝与脱敏场景。
-- **关闭证据**：待补。
+- **关闭证据**：[ADR-040](../02-architecture/adr/ADR-040-field-level-permissions.md)、[S7-001](../09-execution/S7-001-field-level-permissions.md)；单元、HTTP 契约与真库集成测试通过。
 
 #### DEF-031：组织级批量权限校验
 

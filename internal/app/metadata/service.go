@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -229,12 +230,14 @@ type UISchema struct {
 
 // UIField 是 UI schema 中的单个字段。
 type UIField struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Label    string `json:"label"`
-	Type     string `json:"type"`
-	Required bool   `json:"required"`
-	Formula  string `json:"formula,omitempty"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Label           string `json:"label"`
+	Type            string `json:"type"`
+	Required        bool   `json:"required"`
+	Formula         string `json:"formula,omitempty"`
+	ReadPermission  string `json:"readPermission,omitempty"`
+	WritePermission string `json:"writePermission,omitempty"`
 }
 
 func validatePackage(p domain.Package) error {
@@ -288,6 +291,12 @@ func validateField(f domain.Field) error {
 	if !f.FieldType.Valid() {
 		return fmt.Errorf("%w: unsupported field type %q", ErrInvalidInput, f.FieldType)
 	}
+	if err := validatePermissionName(f.ReadPermission); err != nil {
+		return fmt.Errorf("%w: field readPermission: %v", ErrInvalidInput, err)
+	}
+	if err := validatePermissionName(f.WritePermission); err != nil {
+		return fmt.Errorf("%w: field writePermission: %v", ErrInvalidInput, err)
+	}
 	if f.FieldType == domain.FieldTypeFormula {
 		if strings.TrimSpace(f.Formula) == "" {
 			return fmt.Errorf("%w: formula fields require an expression", ErrInvalidInput)
@@ -297,6 +306,19 @@ func validateField(f domain.Field) error {
 		}
 	} else if strings.TrimSpace(f.Formula) != "" {
 		return fmt.Errorf("%w: only formula fields may define an expression (%q)", ErrInvalidInput, f.LogicalID)
+	}
+	return nil
+}
+
+var permissionNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]{0,63}$`)
+
+// validatePermissionName 校验字段级权限动作名；空表示不限。
+func validatePermissionName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if len(name) > 64 || !permissionNamePattern.MatchString(name) {
+		return fmt.Errorf("must match %s", permissionNamePattern)
 	}
 	return nil
 }
@@ -488,12 +510,14 @@ func extractResourceUISchema(snapshot map[string]any, resourceLogicalID string) 
 			continue
 		}
 		schema.Fields = append(schema.Fields, UIField{
-			ID:       asString(f["id"]),
-			Name:     asString(f["name"]),
-			Label:    asString(f["label"]),
-			Type:     asString(f["fieldType"]),
-			Required: asBool(f["required"]),
-			Formula:  asString(f["formula"]),
+			ID:              asString(f["id"]),
+			Name:            asString(f["name"]),
+			Label:           asString(f["label"]),
+			Type:            asString(f["fieldType"]),
+			Required:        asBool(f["required"]),
+			Formula:         asString(f["formula"]),
+			ReadPermission:  asString(f["readPermission"]),
+			WritePermission: asString(f["writePermission"]),
 		})
 	}
 	return schema, nil
@@ -565,6 +589,8 @@ func fieldToMap(f domain.Field) map[string]any {
 		"defaultValue":        f.DefaultValue,
 		"formula":             f.Formula,
 		"referenceResourceId": f.ReferenceResourceID,
+		"readPermission":      f.ReadPermission,
+		"writePermission":     f.WritePermission,
 	}
 }
 

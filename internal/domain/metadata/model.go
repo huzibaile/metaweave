@@ -146,9 +146,13 @@ type Field struct {
 	DefaultValue        string
 	Formula             string
 	ReferenceResourceID string
-	SortOrder           int
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
+	// ReadPermission/WritePermission 是字段级动作名；为空表示
+	// 不附加字段级限制。非空时由文档服务按主体授权判定。
+	ReadPermission  string
+	WritePermission string
+	SortOrder       int
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // Relation 定义两个资源之间的关联。OwnerField 仅对

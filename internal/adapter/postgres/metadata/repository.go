@@ -17,7 +17,7 @@ import (
 const (
 	packageColumns  = "id, namespace, name, kind, description, version, disabled_at, created_at, updated_at"
 	resourceColumns = "id, package_id, logical_id, name, kind, description, label, plural_label, created_at, updated_at"
-	fieldColumns    = "id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, sort_order, created_at, updated_at"
+	fieldColumns    = "id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, read_permission, write_permission, sort_order, created_at, updated_at"
 	relationColumns = "id, package_id, name, source_resource_id, target_resource_id, kind, owner_field, created_at, updated_at"
 	installColumns  = "id, package_id, operation, from_version, to_version, revision_id, outcome, message, created_at"
 )
@@ -118,12 +118,12 @@ func (r *Repository) ListResourcesByPackage(ctx context.Context, packageID strin
 
 // CreateField 插入一个字段；资源内逻辑 ID 重复时返回 domain.ErrAlreadyExists。
 func (r *Repository) CreateField(ctx context.Context, f *domain.Field) error {
-	query := `INSERT INTO mw_field (id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, sort_order, created_at, updated_at)
-			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`
+	query := `INSERT INTO mw_field (id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, read_permission, write_permission, sort_order, created_at, updated_at)
+			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query,
 		f.ID, f.ResourceID, f.LogicalID, f.Name, f.Label, f.FieldType,
 		f.Required, f.Unique, f.Indexed, f.DefaultValue, f.Formula,
-		nullString(f.ReferenceResourceID), f.SortOrder, f.CreatedAt, f.UpdatedAt)
+		nullString(f.ReferenceResourceID), f.ReadPermission, f.WritePermission, f.SortOrder, f.CreatedAt, f.UpdatedAt)
 	if err != nil {
 		if pgerr.IsUniqueViolation(err, "mw_field_resource_id_logical_id_key") {
 			return domain.ErrAlreadyExists
@@ -278,7 +278,7 @@ func scanResources(rows pgx.Rows) ([]domain.Resource, error) {
 func scanFields(rows pgx.Rows) ([]domain.Field, error) {
 	return collectRows(rows, "field", "fields", func(f *domain.Field) error {
 		var refID *string
-		if err := rows.Scan(&f.ID, &f.ResourceID, &f.LogicalID, &f.Name, &f.Label, &f.FieldType, &f.Required, &f.Unique, &f.Indexed, &f.DefaultValue, &f.Formula, &refID, &f.SortOrder, &f.CreatedAt, &f.UpdatedAt); err != nil {
+		if err := rows.Scan(&f.ID, &f.ResourceID, &f.LogicalID, &f.Name, &f.Label, &f.FieldType, &f.Required, &f.Unique, &f.Indexed, &f.DefaultValue, &f.Formula, &refID, &f.ReadPermission, &f.WritePermission, &f.SortOrder, &f.CreatedAt, &f.UpdatedAt); err != nil {
 			return err
 		}
 		if refID != nil {

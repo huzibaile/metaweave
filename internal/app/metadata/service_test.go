@@ -164,6 +164,16 @@ func TestRegisterFieldValidatesFormula(t *testing.T) {
 	}, "tester"); err != nil {
 		t.Fatalf("valid formula field: %v", err)
 	}
+	if _, err := svc.RegisterField(context.Background(), domain.Field{
+		ResourceID: res.ID, LogicalID: "secret", Name: "Secret", FieldType: domain.FieldTypeString, ReadPermission: "bad permission",
+	}, "tester"); err == nil {
+		t.Fatal("expected invalid read permission to fail")
+	}
+	if _, err := svc.RegisterField(context.Background(), domain.Field{
+		ResourceID: res.ID, LogicalID: "secret", Name: "Secret", FieldType: domain.FieldTypeString, WritePermission: "secret.write",
+	}, "tester"); err != nil {
+		t.Fatalf("valid write permission: %v", err)
+	}
 }
 
 func TestValidateForPublishRejectsUnknownFormulaRef(t *testing.T) {

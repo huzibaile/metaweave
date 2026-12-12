@@ -270,6 +270,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, id string) error {
 }
 
 func (s *Service) dispatch(ctx context.Context, action *domain.Action, principalID string, input map[string]any) (map[string]any, error) {
+	ctx = domaindoc.WithPrincipal(ctx, principalID)
 	table, err := s.schema.GetTable(ctx, action.ResourceID, "")
 	if err != nil {
 		return nil, fmt.Errorf("resolve physical table: %w", err)

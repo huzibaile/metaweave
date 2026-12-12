@@ -482,6 +482,7 @@ type fakeAuditWriter struct {
 	records []struct {
 		action string
 		target string
+		after  map[string]any
 	}
 	failWith error
 }
@@ -493,7 +494,8 @@ func (w *fakeAuditWriter) Write(ctx context.Context, rec audit.Record) error {
 	w.records = append(w.records, struct {
 		action string
 		target string
-	}{action: rec.Action, target: rec.ResourceID})
+		after  map[string]any
+	}{action: rec.Action, target: rec.ResourceID, after: rec.After})
 	return nil
 }
 

@@ -34,6 +34,7 @@ var (
 	ErrInvalidQuery       = errors.New("invalid list query")
 	ErrActorRequired      = errors.New("actor required")
 	ErrDuplicateValue     = errors.New("duplicate field value")
+	ErrFieldForbidden     = errors.New("field access denied")
 )
 
 // MaxBatchSize 限制单次批量请求的大小。
@@ -73,6 +74,7 @@ type Service struct {
 	records   domain.RecordRepository
 	audit     AuditWriter
 	lifecycle LifecycleListener
+	fields    FieldAuthorizer
 	now       func() time.Time
 }
 
@@ -98,6 +100,9 @@ func (s *Service) SetLifecycleListener(l LifecycleListener) {
 // 创建回滚。
 func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input domain.CreateInput) (*domain.Record, error) {
 	now := s.now().UTC()
+	if err := s.checkFieldWrites(ctx, table, input.Data); err != nil {
+		return nil, err
+	}
 	masterID := id.New()
 	scalars, children, err := splitRelations(table, input.Data)
 	if err != nil {
@@ -133,6 +138,7 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 		if err := s.refreshParentAggregates(ctx, table, scalars, now, input.Actor); err != nil {
 			return err
 		}
+		s.sanitizeRecord(ctx, table, rec)
 		return s.writeAudit(ctx, input.Actor, "document.create", table.ResourceID, rec.ID, nil, auditDataWithCounts(rec.Data, prepared))
 	}); err != nil {
 		return nil, err
@@ -140,6 +146,7 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 	if err := s.attachChildren(ctx, table, rec); err != nil {
 		return nil, err
 	}
+	s.sanitizeRecord(ctx, table, rec)
 	return rec, nil
 }
 
@@ -379,6 +386,7 @@ func (s *Service) Get(ctx context.Context, table *domain.ResourceTable, id strin
 	if err := s.attachChildren(ctx, table, rec); err != nil {
 		return nil, err
 	}
+	s.sanitizeRecord(ctx, table, rec)
 	return rec, nil
 }
 
@@ -388,6 +396,9 @@ func (s *Service) Get(ctx context.Context, table *domain.ResourceTable, id strin
 // 关系保留其子行。主表及所有子行变更在同一个
 // 事务中提交。
 func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input domain.UpdateInput) (*domain.Record, error) {
+	if err := s.checkFieldWrites(ctx, table, input.Data); err != nil {
+		return nil, err
+	}
 	rec, err := s.records.GetByID(ctx, table.TableName, input.ID)
 	if err != nil {
 		if errors.Is(err, domain.ErrRecordNotFound) {
@@ -462,13 +473,16 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 		if err := s.refreshParentAggregates(ctx, table, rec.Data, now, input.Actor); err != nil {
 			return err
 		}
-		return s.writeAudit(ctx, input.Actor, "document.update", table.ResourceID, rec.ID, before, auditDataWithCounts(rec.Data, nil))
+		s.sanitizeRecord(ctx, table, rec)
+		auditBefore := s.sanitizedCopy(ctx, table, before)
+		return s.writeAudit(ctx, input.Actor, "document.update", table.ResourceID, rec.ID, auditBefore, auditDataWithCounts(rec.Data, nil))
 	}); err != nil {
 		return nil, err
 	}
 	if err := s.attachChildren(ctx, table, rec); err != nil {
 		return nil, err
 	}
+	s.sanitizeRecord(ctx, table, rec)
 	return rec, nil
 }
 
@@ -505,6 +519,7 @@ func (s *Service) transition(ctx context.Context, table *domain.ResourceTable, i
 	rec.Version++
 	rec.UpdatedAt = now
 	rec.UpdatedBy = actor
+	s.sanitizeRecord(ctx, table, rec)
 	return rec, nil
 }
 
@@ -608,6 +623,7 @@ func (s *Service) setArchived(ctx context.Context, table *domain.ResourceTable, 
 	rec.Version++
 	rec.UpdatedAt = now
 	rec.UpdatedBy = actor
+	s.sanitizeRecord(ctx, table, rec)
 	return rec, nil
 }
 
@@ -749,6 +765,9 @@ func formulaFieldsChanged(table *domain.ResourceTable, before, after map[string]
 // List 返回一页记录及匹配总数。分页、排序与过滤参数在服务层
 // 校验，仓储只执行已白名单化的查询。
 func (s *Service) List(ctx context.Context, table *domain.ResourceTable, query domain.ListQuery) (*domain.ListResult, error) {
+	if err := s.checkFieldReads(ctx, table, queryFilterKeys(query.Filters)...); err != nil {
+		return nil, err
+	}
 	opts, err := normaliseListQuery(table, query)
 	if err != nil {
 		return nil, err
@@ -760,12 +779,18 @@ func (s *Service) List(ctx context.Context, table *domain.ResourceTable, query d
 	if items == nil {
 		items = []domain.Record{}
 	}
-	return &domain.ListResult{Items: items, Total: total}, nil
+	result := &domain.ListResult{Items: items, Total: total}
+	s.sanitizeList(ctx, table, result)
+	return result, nil
 }
 
 // Aggregate 执行受控聚合。聚合函数、字段类型、分组字段和过滤字段
 // 都按发布快照白名单校验，SQL 只拼接白名单列名，值和过滤键参数化。
 func (s *Service) Aggregate(ctx context.Context, table *domain.ResourceTable, query domain.AggregateQuery) (*domain.AggregateResult, error) {
+	reads := append(queryFilterKeys(query.Filters), query.Field, query.GroupBy)
+	if err := s.checkFieldReads(ctx, table, reads...); err != nil {
+		return nil, err
+	}
 	opts, err := normaliseAggregateQuery(table, query)
 	if err != nil {
 		return nil, err

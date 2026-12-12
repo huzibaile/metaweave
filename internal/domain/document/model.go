@@ -14,6 +14,8 @@ type ColumnMapping struct {
 	Required            bool
 	DefaultValue        string
 	ReferenceResourceID string
+	ReadPermission      string
+	WritePermission     string
 }
 
 // TableRelation 是一个已物化的 master_detail 绑定：其所属表为主表，
@@ -52,6 +54,8 @@ type TableColumn struct {
 	Required            bool
 	DefaultValue        string
 	ReferenceResourceID string
+	ReadPermission      string
+	WritePermission     string
 	CreatedAt           time.Time
 }
 

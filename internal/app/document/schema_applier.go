@@ -103,6 +103,8 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 			Required:            f.Required,
 			DefaultValue:        f.DefaultValue,
 			ReferenceResourceID: f.ReferenceResourceID,
+			ReadPermission:      f.ReadPermission,
+			WritePermission:     f.WritePermission,
 			CreatedAt:           time.Now().UTC(),
 		}); err != nil {
 			return fmt.Errorf("record table column: %w", err)
@@ -115,6 +117,8 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 			Required:            f.Required,
 			DefaultValue:        f.DefaultValue,
 			ReferenceResourceID: f.ReferenceResourceID,
+			ReadPermission:      f.ReadPermission,
+			WritePermission:     f.WritePermission,
 		})
 	}
 
@@ -312,6 +316,8 @@ func fieldFromMap(m map[string]any) (metadata.Field, error) {
 		Formula:             stringValue(m["formula"]),
 		ReferenceResourceID: stringValue(m["referenceResourceId"]),
 		DefaultValue:        stringValue(m["defaultValue"]),
+		ReadPermission:      stringValue(m["readPermission"]),
+		WritePermission:     stringValue(m["writePermission"]),
 	}
 	if v, ok := m["required"].(bool); ok {
 		f.Required = v

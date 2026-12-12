@@ -214,6 +214,8 @@ func (h *Handler) registerField(w http.ResponseWriter, r *http.Request) {
 		DefaultValue        string `json:"defaultValue"`
 		Formula             string `json:"formula"`
 		ReferenceResourceID string `json:"referenceResourceId"`
+		ReadPermission      string `json:"readPermission"`
+		WritePermission     string `json:"writePermission"`
 		SortOrder           int    `json:"sortOrder"`
 	}
 	if !decodeOrFail(w, r, &req) {
@@ -231,6 +233,8 @@ func (h *Handler) registerField(w http.ResponseWriter, r *http.Request) {
 		DefaultValue:        req.DefaultValue,
 		Formula:             req.Formula,
 		ReferenceResourceID: req.ReferenceResourceID,
+		ReadPermission:      req.ReadPermission,
+		WritePermission:     req.WritePermission,
 		SortOrder:           req.SortOrder,
 	}
 	created, err := h.metadata.RegisterField(r.Context(), f, actor(r))

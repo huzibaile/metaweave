@@ -62,7 +62,7 @@ func (h *Handler) createDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rec, err := h.documents.Service.Create(r.Context(), table, domaindoc.CreateInput{
+	rec, err := h.documents.Service.Create(documentContext(r), table, domaindoc.CreateInput{
 		Data:  req.Data,
 		Actor: actor(r),
 	})
@@ -102,7 +102,7 @@ func (h *Handler) aggregateDocuments(w http.ResponseWriter, r *http.Request) {
 		}
 		query.Filters[strings.TrimPrefix(key, "filter.")] = vals[len(vals)-1]
 	}
-	result, err := h.documents.Service.Aggregate(r.Context(), table, query)
+	result, err := h.documents.Service.Aggregate(documentContext(r), table, query)
 	if err != nil {
 		mapDocumentError(w, err)
 		return
@@ -154,7 +154,7 @@ func (h *Handler) listDocuments(w http.ResponseWriter, r *http.Request) {
 		query.Filters[strings.TrimPrefix(key, "filter.")] = vals[len(vals)-1]
 	}
 
-	result, err := h.documents.Service.List(r.Context(), table, query)
+	result, err := h.documents.Service.List(documentContext(r), table, query)
 	if err != nil {
 		mapDocumentError(w, err)
 		return
@@ -167,7 +167,7 @@ func (h *Handler) getDocument(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rec, err := h.documents.Service.Get(r.Context(), table, r.PathValue("id"))
+	rec, err := h.documents.Service.Get(documentContext(r), table, r.PathValue("id"))
 	if err != nil {
 		mapDocumentError(w, err)
 		return
@@ -191,7 +191,7 @@ func (h *Handler) updateDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rec, err := h.documents.Service.Update(r.Context(), table, domaindoc.UpdateInput{
+	rec, err := h.documents.Service.Update(documentContext(r), table, domaindoc.UpdateInput{
 		ID:      r.PathValue("id"),
 		Data:    req.Data,
 		Version: req.Version,
@@ -209,7 +209,7 @@ func (h *Handler) deleteDocument(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.documents.Service.Delete(r.Context(), table, r.PathValue("id"), actor(r)); err != nil {
+	if err := h.documents.Service.Delete(documentContext(r), table, r.PathValue("id"), actor(r)); err != nil {
 		mapDocumentError(w, err)
 		return
 	}
@@ -222,7 +222,7 @@ type lifecycleDocumentRequest struct {
 
 func (h *Handler) lifecycleDocument(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
+		ctx := documentContext(r)
 		table, ok := h.documentTable(w, r)
 		if !ok {
 			return
@@ -270,7 +270,7 @@ type batchDocumentResponse struct {
 }
 
 func (h *Handler) batchDocument(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	ctx := documentContext(r)
 	table, ok := h.documentTable(w, r)
 	if !ok {
 		return
@@ -287,8 +287,13 @@ func (h *Handler) batchDocument(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, batchDocumentResponse{Results: results})
 }
 
+// documentContext 把已认证主体注入上下文，供字段级权限判定。
+func documentContext(r *http.Request) context.Context {
+	return domaindoc.WithPrincipal(r.Context(), actor(r))
+}
+
 func (h *Handler) documentTable(w http.ResponseWriter, r *http.Request) (*domaindoc.ResourceTable, bool) {
-	ctx := r.Context()
+	ctx := documentContext(r)
 	schema, err := h.metadata.GetPublishedResourceSchema(ctx, r.PathValue("namespace"), r.PathValue("resource"))
 	if err != nil {
 		mapMetadataError(w, err)
@@ -318,6 +323,8 @@ func mapDocumentError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "duplicate_value", "a unique field value already exists")
 	case errors.Is(err, appsdoc.ErrArchived):
 		writeError(w, http.StatusConflict, "archived", "document is archived")
+	case errors.Is(err, appsdoc.ErrFieldForbidden):
+		writeError(w, http.StatusForbidden, "field_forbidden", "field access denied by policy")
 	case errors.Is(err, appsdoc.ErrBatchTooLarge),
 		errors.Is(err, appsdoc.ErrInvalidBatchAction),
 		errors.Is(err, appsdoc.ErrInvalidQuery),
