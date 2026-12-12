@@ -486,7 +486,7 @@
 - **关闭结论**：ZIP 目录制品（根 `manifest.json` + `assets/**`）已支持；压缩包/文件数/单文件/总量限额、安全解压、资产按版本存储与回滚、同版本资产冲突检测均已实现。
 - **代码证据**：`internal/adapter/httpapi/v1/package_archive.go`、`internal/app/metadata/install.go`、`internal/adapter/postgres/metadata/repository.go`、`migrations/000021_s4_package_assets.sql`。
 - **关闭证据**：[ADR-045](../02-architecture/adr/ADR-045-package-directory-artifacts.md)、[S4-011](../09-execution/S4-011-package-directory-artifacts.md)；单测 6 组、真库测试 2 组；`make check` 与全量集成测试通过；资产签名缺口登记为 DEF-045。
-- **剩余限制**：资产未单独签名、无容量配额与删除回收（见 DEF-045）。
+- **剩余限制**：资产签名依赖清单信任公钥配置（DEF-043）；无容量配额与删除回收。
 
 #### DEF-039：公式计算结果的存储精度
 
