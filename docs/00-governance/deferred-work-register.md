@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **42 项**（DEF-002、DEF-008、DEF-011、DEF-014、DEF-015、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 33 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 16 项、P2 15 项（含 1 项部分完成计入 P1）。
+当前基线共 **42 项**（DEF-001、DEF-002、DEF-008、DEF-011、DEF-014、DEF-015、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 32 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 15 项、P2 15 项（含 1 项部分完成计入 P1）。
 
 ## 2. 统一管理规则
 
@@ -59,7 +59,7 @@
 
 | ID | 暂缓工作 | 类别 | 优先级 | 状态 |
 | --- | --- | --- | --- | --- |
-| DEF-001 | 创建记录时应用字段默认值 | 行为一致性 | P1 | 待决策 |
+| DEF-001 | 创建记录时应用字段默认值 | 行为一致性 | P1 | 已关闭（S3-007） |
 | DEF-002 | Outbox 毒事件隔离与死信处理 | 可靠性 | P1 | 已关闭（S6-005） |
 | DEF-003 | JSONB 模式下 Unique/Indexed 落地 | 数据完整性 | P1 | 待决策 |
 | DEF-004 | 收敛文档生命周期 mutate 流程 | 可维护性 | P1 | 待排期 |
@@ -110,11 +110,11 @@
 
 - **责任角色**：产品负责人、架构负责人、开发负责人。
 - **来源**：提交 `e1cc98a` 的重构暂缓记录，本次补登记。
-- **现状与暂缓原因**：`defaultValue` 已存入元数据并进入发布快照，但当前 UI Schema 未输出该属性，物理列映射也未保留它；`prepareData` 创建记录时不填充默认值。直接补齐会改变写入结果，并牵涉省略、`null`、零值、必填校验和公式计算顺序，因此先冻结行为。
+- **现状与暂缓原因**：S3-007 已冻结并验证默认值语义：创建/更新省略或显式 `null` 使用默认值，显式值优先，更新省略保留现有值，必填在默认值之后校验，公式字段不套用默认值；UI Schema 与发布快照输出同一 `defaultValue`。运行时行为在 S4-002 前后已存在，本项补齐契约、测试与文档，不改语义。
 - **代码证据**：`internal/app/metadata/service.go`、`internal/app/document/schema_applier.go`、`internal/app/document/service.go`。
-- **复查时机**：启用默认值能力或修改 CRUD/UI Schema 契约前。
+- **复查时机**：修改 CRUD/UI Schema 契约或引入“显式 null 清空”语义时。
 - **完成判据**：明确创建、更新、显式 `null`、零值、必填与公式的语义；UI Schema、快照和运行时行为一致；单元及 PostgreSQL 集成测试覆盖省略值和显式值；相关文档与追踪矩阵同步。
-- **关闭证据**：S4-002 交付记录（[执行文档](../09-execution/S4-002-master-detail-and-reference-integrity.md)）；单元/集成用例 `TestMasterDetailAndReferenceIntegrity`、`TestCreateWithChildren*`、`TestUpdateReplacesChildren`、`TestDeleteMasterWithChildrenRejected`、`TestReferenceFieldRejectsMissingTarget`；`go vet`、全量单元、`-race` 与真库集成通过。
+- **关闭证据**：[S3-007](../09-execution/S3-007-field-defaults.md)；测试 `TestFieldDefaultSemantics`、`TestCreateAppliesFieldDefaults`、`TestFieldToMapExposesDefaultValue`；全量单测、`go vet`、`make check` 通过。
 
 #### DEF-002：Outbox 毒事件隔离与死信处理
 
@@ -548,6 +548,7 @@
 | 2026-12-12 | 关闭 DEF-008（统一审计失败语义）；剩余 35 项，P0 降为 2 项。 | [S6-003](../09-execution/S6-003-audit-failure-semantics.md) 与 [ADR-031](../02-architecture/adr/ADR-031-audit-failure-semantics.md) 交付；故障注入测试通过。 |
 | 2026-12-13 | DEF-019 补齐受控聚合（S3-006）；列表/查询/排序/分页/聚合已满足，字段级与数据范围权限仍待补。 | [S3-006](../09-execution/S3-006-document-aggregation.md) 与 [ADR-034](../02-architecture/adr/ADR-034-controlled-document-aggregation.md)。 |
 | 2026-12-13 | 关闭 DEF-015（保留期清理）；剩余 33 项，P2 降为 15 项。 | [S6-006](../09-execution/S6-006-data-retention.md) 与 [ADR-035](../02-architecture/adr/ADR-035-data-retention-and-purge.md) 交付；默认关闭、有界删除、真库验证与运行手册。 |
+| 2026-12-13 | 关闭 DEF-001（字段默认值）；剩余 32 项，P1 降为 15 项。 | [S3-007](../09-execution/S3-007-field-defaults.md) 冻结语义并补测试；UI Schema 暴露验证。 |
 | 2026-12-12 | 关闭 DEF-002（Outbox 死信隔离与人工重放）；剩余 34 项，P1 降为 16 项。 | [S6-005](../09-execution/S6-005-outbox-dead-letter.md) 与 [ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md) 交付；毒事件隔离、重放与指标集成测试通过。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |

@@ -200,3 +200,10 @@ func TestValidateForPublishAcceptsAcyclicFormulas(t *testing.T) {
 		t.Fatalf("expected valid formulas: %v", err)
 	}
 }
+
+func TestFieldToMapExposesDefaultValue(t *testing.T) {
+	mapped := fieldToMap(domain.Field{LogicalID: "qty", FieldType: domain.FieldTypeInteger, DefaultValue: "5"})
+	if mapped["defaultValue"] != "5" {
+		t.Fatalf("defaultValue = %#v", mapped["defaultValue"])
+	}
+}

@@ -15,7 +15,7 @@
 - S4 应用包安装/升级/停用/恢复、主子文档与引用完整性、聚合公式、包内角色/授权/工作流种子
 - S5 可观测性基线、备份与恢复演练、每日备份调度、优雅停机、依赖故障演练、离线制品与升级回退演练
 
-详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)。其余能力（设计器、多租户、Webhook 真实投递、告警与仪表盘、AI）尚未实现，本文档不代表已通过任何认证或生产就绪。
+详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)。AI 网关与死信处理已有受控实现；设计器、多租户、Webhook 真实投递、告警与仪表盘、AI 运营闭环仍未实现，本文档不代表已通过任何认证或生产就绪。
 
 ## 1. 阅读顺序
 
@@ -83,6 +83,8 @@
 - [S3-003 文档生命周期与批量](docs/09-execution/S3-003-document-lifecycle-and-batch.md)
 - [S3-004 文档列表、查询、排序与分页](docs/09-execution/S3-004-document-list-query.md)
 - [S3-005 软删除恢复与回收站处置](docs/09-execution/S3-005-document-restore.md)
+- [S3-006 文档受控聚合](docs/09-execution/S3-006-document-aggregation.md)
+- [S3-007 字段默认值契约](docs/09-execution/S3-007-field-defaults.md)
 - [S4-001 包清单与安装机制](docs/09-execution/S4-001-package-manifest-and-installation.md)
 - [S4-002 主子文档、引用完整性与聚合公式](docs/09-execution/S4-002-master-detail-and-reference-integrity.md)
 - [S4-003 包内权限与工作流种子分发](docs/09-execution/S4-003-package-seeds.md)

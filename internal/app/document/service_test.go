@@ -1213,3 +1213,79 @@ func TestAggregateValidatesAndMapsFields(t *testing.T) {
 }
 
 func intPtr(v int) *int { return &v }
+
+func TestFieldDefaultSemantics(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	table := &domain.ResourceTable{
+		ResourceID: "res-1",
+		TableName:  "t1",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "title", ColumnName: "title", FieldType: "string", Required: true, DefaultValue: "untitled"},
+			{FieldLogicalID: "qty", ColumnName: "qty", FieldType: "integer", DefaultValue: "5"},
+			{FieldLogicalID: "rate", ColumnName: "rate", FieldType: "decimal", DefaultValue: "0.13"},
+			{FieldLogicalID: "active", ColumnName: "active", FieldType: "boolean", DefaultValue: "true"},
+			{FieldLogicalID: "total", ColumnName: "total", FieldType: "integer", Formula: "qty * 2", DefaultValue: "999"},
+		},
+	}
+	ctx := context.Background()
+
+	explicit, err := svc.Create(ctx, table, domain.CreateInput{Data: map[string]any{"qty": int64(9)}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create explicit: %v", err)
+	}
+	if explicit.Data["qty"] != int64(9) {
+		t.Fatalf("explicit qty = %#v", explicit.Data["qty"])
+	}
+	if explicit.Data["title"] != "untitled" || explicit.Data["active"] != true || explicit.Data["rate"] != "0.13" {
+		t.Fatalf("defaults not applied: %+v", explicit.Data)
+	}
+	if total, ok := explicit.Data["total"].(formula.DecimalValue); !ok || total.Cmp(decimal.New(18, 0)) != 0 {
+		t.Fatalf("formula must win over default: %#v", explicit.Data["total"])
+	}
+
+	nullValue, err := svc.Create(ctx, table, domain.CreateInput{Data: map[string]any{"qty": nil}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create null: %v", err)
+	}
+	if nullValue.Data["qty"] != int64(5) {
+		t.Fatalf("null qty should fall back to default: %#v", nullValue.Data["qty"])
+	}
+
+	requiredDefault, err := svc.Create(ctx, table, domain.CreateInput{Data: map[string]any{}, Actor: "admin"})
+	if err != nil || requiredDefault.Data["title"] != "untitled" {
+		t.Fatalf("required default create: rec=%+v err=%v", requiredDefault, err)
+	}
+
+	updated, err := svc.Update(ctx, table, domain.UpdateInput{
+		ID:      explicit.ID,
+		Data:    map[string]any{"qty": nil},
+		Version: explicit.Version,
+		Actor:   "admin",
+	})
+	if err != nil {
+		t.Fatalf("update null: %v", err)
+	}
+	if updated.Data["qty"] != int64(5) {
+		t.Fatalf("update null qty should reset to default: %#v", updated.Data["qty"])
+	}
+
+	kept, err := svc.Update(ctx, table, domain.UpdateInput{
+		ID:      explicit.ID,
+		Data:    map[string]any{"qty": int64(7)},
+		Version: updated.Version,
+		Actor:   "admin",
+	})
+	if err != nil {
+		t.Fatalf("update explicit: %v", err)
+	}
+	if kept.Data["qty"] != int64(7) {
+		t.Fatalf("explicit update qty = %#v", kept.Data["qty"])
+	}
+	omitted, err := svc.Update(ctx, table, domain.UpdateInput{ID: explicit.ID, Data: map[string]any{}, Version: kept.Version, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("update omit: %v", err)
+	}
+	if omitted.Data["qty"] != int64(7) {
+		t.Fatalf("omitted update must preserve qty: %#v", omitted.Data["qty"])
+	}
+}
