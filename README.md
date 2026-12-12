@@ -90,6 +90,7 @@
 - [S4-003 包内权限与工作流种子分发](docs/09-execution/S4-003-package-seeds.md)
 - [S4-004 采购申请样板包](docs/09-execution/S4-004-purchase-request-sample.md)
 - [S4-005 设备维修工单样板包](docs/09-execution/S4-005-repair-ticket-sample.md)
+- [S4-006 JSONB 字段唯一与索引约束](docs/09-execution/S4-006-jsonb-unique-indexes.md)
 - [S5-001 可观测性基线](docs/09-execution/S5-001-observability-baseline.md)
 - [S5-002 备份与恢复演练](docs/09-execution/S5-002-backup-restore-drill.md)
 - [S5-003 优雅停机与备份调度](docs/09-execution/S5-003-graceful-stop-and-backup-schedule.md)
@@ -125,6 +126,8 @@
 - [ADR-033 Outbox 死信隔离与重放](docs/02-architecture/adr/ADR-033-outbox-dead-letter.md)
 - [ADR-034 文档受控聚合](docs/02-architecture/adr/ADR-034-controlled-document-aggregation.md)
 - [ADR-035 数据保留期与清理](docs/02-architecture/adr/ADR-035-data-retention-and-purge.md)
+- [ADR-036 JSONB 唯一与索引约束](docs/02-architecture/adr/ADR-036-jsonb-unique-and-index-constraints.md)
+- [ADR-036 JSONB 唯一与索引约束](docs/02-architecture/adr/ADR-036-jsonb-unique-and-index-constraints.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 

@@ -3,6 +3,8 @@ package document
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -192,8 +194,58 @@ func (a *SchemaApplier) createPhysicalTable(ctx context.Context, tableName strin
 	sb.WriteString("updated_by TEXT NOT NULL DEFAULT ''")
 	sb.WriteString(")")
 
-	_, err := dbtx.From(ctx, a.pool).Exec(ctx, sb.String())
-	return err
+	if _, err := dbtx.From(ctx, a.pool).Exec(ctx, sb.String()); err != nil {
+		return err
+	}
+
+	// JSONB 模式下唯一与索引约束通过表达式索引落地；
+	// 软删除记录不参与唯一性判断，避免删除后无法复用值。
+	for _, f := range fields {
+		if f.Formula != "" || (!f.Unique && !f.Indexed) {
+			continue
+		}
+		expr, err := jsonColumnExpr(f)
+		if err != nil {
+			return err
+		}
+		indexName := jsonIndexName(f.LogicalID, f.Unique)
+		statement := fmt.Sprintf(`CREATE INDEX IF NOT EXISTS "%s" ON "%s" ((%s)) WHERE deleted_at IS NULL`,
+			indexName, tableName, expr)
+		if f.Unique {
+			statement = fmt.Sprintf(`CREATE UNIQUE INDEX IF NOT EXISTS "%s" ON "%s" ((%s)) WHERE deleted_at IS NULL AND data ? '%s' AND (data->>'%s') IS NOT NULL`,
+				indexName, tableName, expr, f.LogicalID, f.LogicalID)
+		}
+		if _, err := dbtx.From(ctx, a.pool).Exec(ctx, statement); err != nil {
+			return fmt.Errorf("create index %s: %w", indexName, err)
+		}
+	}
+	return nil
+}
+
+// jsonColumnExpr 返回按字段类型比较的 JSONB 表达式，
+// 使数值与布尔值按语义而不是文本字面量判重。
+func jsonColumnExpr(f metadata.Field) (string, error) {
+	key := fmt.Sprintf("data->>'%s'", f.LogicalID)
+	switch f.FieldType {
+	case metadata.FieldTypeInteger:
+		return "(" + key + ")::bigint", nil
+	case metadata.FieldTypeDecimal:
+		return "(" + key + ")::numeric", nil
+	case metadata.FieldTypeBoolean:
+		return "(" + key + ")::boolean", nil
+	default:
+		return key, nil
+	}
+}
+
+// jsonIndexName 生成确定性索引名，避免超长表名与字段名的 63 字节限制。
+func jsonIndexName(fieldLogicalID string, unique bool) string {
+	sum := sha1.Sum([]byte(fieldLogicalID))
+	prefix := "ix_mw_"
+	if unique {
+		prefix = "uq_mw_"
+	}
+	return prefix + hex.EncodeToString(sum[:8])
 }
 
 func extractFields(snapshot map[string]any, resourceLogicalID string) ([]metadata.Field, error) {

@@ -314,6 +314,8 @@ func mapDocumentError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "version_conflict", "record was modified by another request")
 	case errors.Is(err, appsdoc.ErrInvalidState):
 		writeError(w, http.StatusConflict, "invalid_state", "document lifecycle state does not allow this operation")
+	case errors.Is(err, appsdoc.ErrDuplicateValue):
+		writeError(w, http.StatusConflict, "duplicate_value", "a unique field value already exists")
 	case errors.Is(err, appsdoc.ErrArchived):
 		writeError(w, http.StatusConflict, "archived", "document is archived")
 	case errors.Is(err, appsdoc.ErrBatchTooLarge),

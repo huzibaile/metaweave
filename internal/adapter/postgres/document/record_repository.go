@@ -16,6 +16,7 @@ import (
 
 	domain "metaweave/internal/domain/document"
 	"metaweave/internal/platform/dbtx"
+	"metaweave/internal/platform/pgerr"
 )
 
 const recordColumns = `id, resource_id, data, version, docstatus, archived_at, deleted_at, created_at, updated_at, created_by, updated_by`
@@ -46,6 +47,9 @@ func (r *RecordRepository) Create(ctx context.Context, tableName string, record 
 		record.ID, record.ResourceID, dataJSON, record.Version, domain.DocStatusDraft, record.CreatedAt, record.UpdatedAt, record.CreatedBy, record.UpdatedBy,
 	)
 	if err != nil {
+		if pgerr.IsUniqueViolation(err) {
+			return domain.ErrDuplicateValue
+		}
 		return fmt.Errorf("create record: %w", err)
 	}
 	return nil
@@ -71,6 +75,9 @@ func (r *RecordRepository) Restore(ctx context.Context, tableName, id string, ve
 			pgx.Identifier{tableName}.Sanitize()),
 		id, version, at, actor)
 	if err != nil {
+		if pgerr.IsUniqueViolation(err) {
+			return domain.ErrDuplicateValue
+		}
 		return fmt.Errorf("restore record: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
@@ -154,6 +161,9 @@ func (r *RecordRepository) Update(ctx context.Context, tableName string, record 
 		dataJSON, record.Version, record.UpdatedAt, record.UpdatedBy, record.ID, record.Version-1, domain.DocStatusDraft,
 	)
 	if err != nil {
+		if pgerr.IsUniqueViolation(err) {
+			return domain.ErrDuplicateValue
+		}
 		return fmt.Errorf("update record: %w", err)
 	}
 	if cmd.RowsAffected() == 0 {

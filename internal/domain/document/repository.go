@@ -12,6 +12,7 @@ var (
 	ErrVersionConflict = errors.New("version conflict")
 	ErrInvalidState    = errors.New("document state does not allow this operation")
 	ErrArchived        = errors.New("document is archived")
+	ErrDuplicateValue  = errors.New("duplicate field value")
 )
 
 // ReferenceColumn 标识一个引用某资源的物理列。

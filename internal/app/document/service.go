@@ -33,6 +33,7 @@ var (
 	ErrInvalidBatchAction = errors.New("invalid batch action")
 	ErrInvalidQuery       = errors.New("invalid list query")
 	ErrActorRequired      = errors.New("actor required")
+	ErrDuplicateValue     = errors.New("duplicate field value")
 )
 
 // MaxBatchSize 限制单次批量请求的大小。
@@ -109,6 +110,7 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 	}
 	if err := s.runInTx(ctx, func(ctx context.Context) error {
 		if err := s.records.Create(ctx, table.TableName, rec); err != nil {
+			err = wrapRecordWriteError(err)
 			return fmt.Errorf("create record: %w", err)
 		}
 		if err := s.insertChildren(ctx, table, prepared); err != nil {
@@ -151,6 +153,7 @@ func (s *Service) insertChildren(ctx context.Context, table *domain.ResourceTabl
 		}
 		for _, rec := range records {
 			if err := s.records.Create(ctx, childTable.TableName, rec); err != nil {
+				err = wrapRecordWriteError(err)
 				return fmt.Errorf("create child: %w", err)
 			}
 		}
@@ -434,6 +437,7 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 	rec.UpdatedBy = input.Actor
 	if err := s.runInTx(ctx, func(ctx context.Context) error {
 		if err := s.records.Update(ctx, table.TableName, rec); err != nil {
+			err = wrapRecordWriteError(err)
 			return mapRecordError(err)
 		}
 		for _, sync := range syncs {
@@ -539,6 +543,7 @@ func (s *Service) Restore(ctx context.Context, table *domain.ResourceTable, id s
 	now := s.now().UTC()
 	if err := s.runInTx(ctx, func(ctx context.Context) error {
 		if err := s.records.Restore(ctx, table.TableName, id, expected, actor, now); err != nil {
+			err = wrapRecordWriteError(err)
 			return err
 		}
 		return s.writeAudit(ctx, actor, "document.restore", table.ResourceID, id,
@@ -987,4 +992,12 @@ func validateFormulaFields(node formula.Node, fields []metadata.Field, collectio
 		}
 	}
 	return nil
+}
+
+// wrapRecordWriteError 把仓储层的唯一约束冲突转换为应用层错误。
+func wrapRecordWriteError(err error) error {
+	if errors.Is(err, domain.ErrDuplicateValue) {
+		return fmt.Errorf("%w: %v", ErrDuplicateValue, err)
+	}
+	return err
 }
