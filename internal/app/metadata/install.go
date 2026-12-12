@@ -2,7 +2,9 @@ package metadata
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -44,6 +46,9 @@ func (s *Service) InstallPackage(ctx context.Context, raw []byte, actor string) 
 	}
 	if err := m.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	if err := s.verifyManifestSignature(&m); err != nil {
+		return nil, err
 	}
 	digest, err := manifestDigest(&m)
 	if err != nil {
@@ -1087,12 +1092,40 @@ func (s *Service) recordInstallFailure(ctx context.Context, pkg *domain.Package,
 // 清单会从解析后的结构重新序列化，因此提交文档中的
 // 格式与键顺序不会影响摘要。
 func manifestDigest(m *domain.Manifest) (string, error) {
-	canonical, err := json.Marshal(m)
+	canonical, err := m.CanonicalBytes()
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(canonical)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// verifyManifestSignature 按配置的信任公钥验证清单签名。
+// 未配置信任公钥时，已签名清单被拒绝（无法验证）；未签名
+// 清单仅在 requirePackageSignature 为 false 时允许。
+func (s *Service) verifyManifestSignature(m *domain.Manifest) error {
+	if m.Signature == nil {
+		if s.requirePackageSignature {
+			return fmt.Errorf("%w: package manifest must be signed", ErrInvalidInput)
+		}
+		return nil
+	}
+	key, ok := s.trustedPackageKeys[m.Signature.KeyID]
+	if !ok {
+		return fmt.Errorf("%w: package signature keyId %q is not trusted", ErrInvalidInput, m.Signature.KeyID)
+	}
+	payload, err := m.CanonicalBytes()
+	if err != nil {
+		return fmt.Errorf("canonicalize signed manifest: %w", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(m.Signature.Value)
+	if err != nil {
+		return fmt.Errorf("%w: package signature is not standard base64: %v", ErrInvalidInput, err)
+	}
+	if !ed25519.Verify(key, payload, raw) {
+		return fmt.Errorf("%w: package signature verification failed for keyId %q", ErrInvalidInput, m.Signature.KeyID)
+	}
+	return nil
 }
 
 // compareVersions 解析并比较两个 semver 版本。

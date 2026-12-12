@@ -1,6 +1,9 @@
 package metadata
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -38,6 +41,75 @@ type Manifest struct {
 	RemovedResources    []string `json:"removedResources,omitempty"`
 	RemovedFields       []string `json:"removedFields,omitempty"`
 	PurgeRemovedData    bool     `json:"purgeRemovedData,omitempty"`
+
+	// Signature 是可选的清单签名（ADR-043）。签名覆盖
+	// 去掉本字段后的规范化 JSON；安装端按配置的信任
+	// 公钥验证，未配置信任时拒绝已签名包。
+	Signature *ManifestSignature `json:"signature,omitempty"`
+}
+
+// ManifestSignature 是 Ed25519 清单签名。
+type ManifestSignature struct {
+	// Algorithm 固定为 ed25519。
+	Algorithm string `json:"algorithm"`
+	// KeyID 是安装端信任公钥表中的键 ID。
+	KeyID string `json:"keyId"`
+	// Value 是原始签名的标准 Base64。
+	Value string `json:"value"`
+}
+
+// CanonicalBytes 返回去掉签名后的规范化 JSON，作为
+// 签名与摘要的单一输入。结构体字段顺序固定，因此
+// 同一清单的字节表示稳定。
+func (m *Manifest) CanonicalBytes() ([]byte, error) {
+	clone := *m
+	clone.Signature = nil
+	return json.Marshal(&clone)
+}
+
+// Sign 用 Ed25519 私钥为清单写入签名，覆盖去掉签名后的
+// 规范化 JSON。
+func (m *Manifest) Sign(keyID string, priv ed25519.PrivateKey) error {
+	if len(priv) != ed25519.PrivateKeySize {
+		return fmt.Errorf("ed25519 private key must be %d bytes", ed25519.PrivateKeySize)
+	}
+	if strings.TrimSpace(keyID) == "" {
+		return fmt.Errorf("signature keyId is required")
+	}
+	m.Signature = nil
+	payload, err := m.CanonicalBytes()
+	if err != nil {
+		return err
+	}
+	m.Signature = &ManifestSignature{
+		Algorithm: "ed25519",
+		KeyID:     keyID,
+		Value:     base64.StdEncoding.EncodeToString(ed25519.Sign(priv, payload)),
+	}
+	return nil
+}
+
+// validateSignature 只做结构校验；密码学验证需要信任
+// 公钥，由安装服务完成。
+func (m *Manifest) validateSignature() error {
+	if m.Signature == nil {
+		return nil
+	}
+	sig := m.Signature
+	if sig.Algorithm != "ed25519" {
+		return fmt.Errorf("signature.algorithm must be %q", "ed25519")
+	}
+	if strings.TrimSpace(sig.KeyID) == "" {
+		return fmt.Errorf("signature.keyId is required")
+	}
+	raw, err := base64.StdEncoding.DecodeString(sig.Value)
+	if err != nil {
+		return fmt.Errorf("signature.value must be standard base64: %v", err)
+	}
+	if len(raw) != 64 {
+		return fmt.Errorf("signature.value must be a 64-byte ed25519 signature")
+	}
+	return nil
 }
 
 // ManifestDependency 将上游包固定到某个 semver 范围。
@@ -119,6 +191,10 @@ func (m *Manifest) Validate() error {
 	}
 	if _, err := semver.Parse(m.Version); err != nil {
 		return fmt.Errorf("version: %v", err)
+	}
+
+	if err := m.validateSignature(); err != nil {
+		return err
 	}
 
 	depSeen := make(map[string]struct{})

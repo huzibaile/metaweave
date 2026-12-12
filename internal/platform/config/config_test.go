@@ -339,3 +339,36 @@ func TestLoadRejectsInvalidWebhookConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadPackageTrust(t *testing.T) {
+	key := "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	cfg, err := load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL":              validDatabaseURL,
+		"METAWEAVE_PACKAGE_TRUSTED_KEYS":      `{"release-2026":"` + key + `"}`,
+		"METAWEAVE_REQUIRE_PACKAGE_SIGNATURE": "true",
+	}))
+	if err != nil {
+		t.Fatalf("load package trust: %v", err)
+	}
+	if !cfg.RequirePackageSignature || cfg.PackageTrustedKeys["release-2026"] != key {
+		t.Fatalf("unexpected package trust config: %+v", cfg)
+	}
+}
+
+func TestLoadRejectsInvalidPackageTrust(t *testing.T) {
+	cases := []map[string]string{
+		{"METAWEAVE_PACKAGE_TRUSTED_KEYS": `not-json`},
+		{"METAWEAVE_PACKAGE_TRUSTED_KEYS": `{}`},
+		{"METAWEAVE_PACKAGE_TRUSTED_KEYS": `{"k":"not-base64"}`},
+		{"METAWEAVE_PACKAGE_TRUSTED_KEYS": `{"k":"AQEBAQEBAQEBAQEBAQEBAQEBAQ=="}`},
+		{"METAWEAVE_PACKAGE_TRUSTED_KEYS": `{"":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}`},
+		{"METAWEAVE_REQUIRE_PACKAGE_SIGNATURE": "true"},
+		{"METAWEAVE_REQUIRE_PACKAGE_SIGNATURE": "not-bool"},
+	}
+	for _, env := range cases {
+		env["METAWEAVE_DATABASE_URL"] = validDatabaseURL
+		if _, err := load(environment(env)); err == nil {
+			t.Fatalf("expected invalid package trust for %v", env)
+		}
+	}
+}

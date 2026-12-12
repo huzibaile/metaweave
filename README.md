@@ -18,7 +18,7 @@
 - S7 字段级读写权限与脱敏、元数据快照 DTO、包结构弃用/删除、包停用/启用审计
 - S8 已交付高风险切片独立评审与整改（S8-001）
 
-详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)、[S6-001](docs/09-execution/S6-001-ai-gateway.md)、[S7-001](docs/09-execution/S7-001-field-level-permissions.md)、[S8-001](docs/09-execution/S8-001-independent-review-and-remediation.md)。设计器、多租户、真实 IdP、数据范围权限、包签名/SBOM、AI 运营闭环仍未实现；本文档不代表已通过任何认证或生产就绪。
+详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)、[S6-001](docs/09-execution/S6-001-ai-gateway.md)、[S7-001](docs/09-execution/S7-001-field-level-permissions.md)、[S8-001](docs/09-execution/S8-001-independent-review-and-remediation.md)。设计器、多租户、真实 IdP、数据范围权限、SBOM/包仓库、AI 运营闭环仍未实现；本文档不代表已通过任何认证或生产就绪。
 
 ## 1. 阅读顺序
 

@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -99,6 +100,11 @@ type Config struct {
 	// OperationsToken 保护 /retention 与 /outbox 运维接口；为空时这些
 	// 接口一律拒绝（fail-closed），不再依赖普通主体认证。
 	OperationsToken string
+	// PackageTrustedKeys 是清单签名信任公钥表：keyId → 标准 Base64
+	// 的 32 字节 Ed25519 公钥（ADR-043）。
+	PackageTrustedKeys map[string]string
+	// RequirePackageSignature 为 true 时拒绝未签名清单。
+	RequirePackageSignature bool
 }
 
 // Load 从进程环境读取配置。
@@ -246,6 +252,23 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, errors.New("METAWEAVE_OPERATIONS_TOKEN must be at least 16 bytes when set")
 	}
 
+	if value, ok := lookup("METAWEAVE_PACKAGE_TRUSTED_KEYS"); ok && strings.TrimSpace(value) != "" {
+		cfg.PackageTrustedKeys, err = parseTrustedKeys(value)
+		if err != nil {
+			return Config{}, err
+		}
+	}
+	if value, ok := lookup("METAWEAVE_REQUIRE_PACKAGE_SIGNATURE"); ok && strings.TrimSpace(value) != "" {
+		parsed, parseErr := strconv.ParseBool(strings.TrimSpace(value))
+		if parseErr != nil {
+			return Config{}, errors.New("METAWEAVE_REQUIRE_PACKAGE_SIGNATURE must be a boolean")
+		}
+		cfg.RequirePackageSignature = parsed
+	}
+	if cfg.RequirePackageSignature && len(cfg.PackageTrustedKeys) == 0 {
+		return Config{}, errors.New("METAWEAVE_REQUIRE_PACKAGE_SIGNATURE requires METAWEAVE_PACKAGE_TRUSTED_KEYS")
+	}
+
 	if value, ok := lookup("METAWEAVE_OTEL_ENDPOINT"); ok {
 		value = strings.TrimSpace(value)
 		if value != "" {
@@ -264,6 +287,35 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// parseTrustedKeys 解析签名信任公钥表，拒绝空键、重复键、
+// 非法 Base64 与非 32 字节公钥。
+func parseTrustedKeys(raw string) (map[string]string, error) {
+	var keys map[string]string
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&keys); err != nil {
+		return nil, fmt.Errorf("METAWEAVE_PACKAGE_TRUSTED_KEYS must be a JSON object of keyId to base64 public key: %w", err)
+	}
+	if len(keys) == 0 {
+		return nil, errors.New("METAWEAVE_PACKAGE_TRUSTED_KEYS must not be empty")
+	}
+	seen := make(map[string]struct{}, len(keys))
+	for keyID, encoded := range keys {
+		if strings.TrimSpace(keyID) == "" || strings.TrimSpace(encoded) == "" {
+			return nil, errors.New("METAWEAVE_PACKAGE_TRUSTED_KEYS must not contain empty keyId or value")
+		}
+		if _, dup := seen[keyID]; dup {
+			return nil, fmt.Errorf("METAWEAVE_PACKAGE_TRUSTED_KEYS contains duplicate keyId %q", keyID)
+		}
+		seen[keyID] = struct{}{}
+		key, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil || len(key) != 32 {
+			return nil, fmt.Errorf("METAWEAVE_PACKAGE_TRUSTED_KEYS[%q] must be base64 of a 32-byte ed25519 public key", keyID)
+		}
+	}
+	return keys, nil
 }
 
 func duration(lookup func(string) (string, bool), name string, fallback time.Duration) (time.Duration, error) {

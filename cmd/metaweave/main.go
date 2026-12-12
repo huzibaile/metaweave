@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -107,7 +109,17 @@ func serve(ctx context.Context, cfg config.Config) error {
 	auditService := auditsvc.NewService(auditRepo, auditsvc.WithMetrics(registry))
 	schemaApplier := docsvc.NewSchemaApplier(database, docSchemaRepo)
 	seedSink := seeding.New(permRepo, workflowRepo)
-	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier, appsvc.WithSeedSink(seedSink))
+	packageKeys := make(map[string]ed25519.PublicKey, len(cfg.PackageTrustedKeys))
+	for keyID, encoded := range cfg.PackageTrustedKeys {
+		raw, decodeErr := base64.StdEncoding.DecodeString(encoded)
+		if decodeErr != nil || len(raw) != ed25519.PublicKeySize {
+			return fmt.Errorf("decode package trusted key %q: invalid ed25519 public key", keyID)
+		}
+		packageKeys[keyID] = ed25519.PublicKey(raw)
+	}
+	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier,
+		appsvc.WithSeedSink(seedSink),
+		appsvc.WithPackageTrust(packageKeys, cfg.RequirePackageSignature))
 	permService := permsvc.NewService(permRepo, permsvc.WithAudit(auditService))
 	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
 	docService.SetFieldAuthorizer(permService)

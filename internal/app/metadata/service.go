@@ -3,6 +3,7 @@ package metadata
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"regexp"
@@ -44,6 +45,15 @@ func WithSeedSink(sink SeedSink) Option {
 	return func(s *Service) { s.seedSink = sink }
 }
 
+// WithPackageTrust 配置清单签名信任公钥；require 为 true 时
+// 拒绝未签名清单（ADR-043）。
+func WithPackageTrust(keys map[string]ed25519.PublicKey, require bool) Option {
+	return func(s *Service) {
+		s.trustedPackageKeys = keys
+		s.requirePackageSignature = require
+	}
+}
+
 // Service 编排元数据操作。
 type Service struct {
 	repo          domain.Repository
@@ -51,6 +61,9 @@ type Service struct {
 	schemaApplier SchemaApplier
 	seedSink      SeedSink
 	now           func() time.Time
+
+	trustedPackageKeys      map[string]ed25519.PublicKey
+	requirePackageSignature bool
 }
 
 // NewService 创建一个元数据服务。
