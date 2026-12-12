@@ -15,7 +15,7 @@ S4 的通用性门禁要求"行业包可在不改内核源码的情况下安装�
 - 角色/授权/工作流种子随安装分发；
 - 在真实 PostgreSQL 上跑通完整流程的可执行测试。
 
-不实现：组织数据范围、列表查询、复杂跨字段规则语言、物理外键（分别登记 DEF-010、DEF-019、DEF-021、DEF-003）。
+不实现：组织数据范围、列表查询、复杂跨字段规则语言、物理外键（分别登记 DEF-010、DEF-019、DEF-021、DEF-003）；列表查询已在 [S3-004](S3-004-document-list-query.md) 补交。
 
 ## 2. 验收标准
 
@@ -63,4 +63,4 @@ METAWEAVE_TEST_DATABASE_URL='postgres://metaweave@127.0.0.1:55432/metaweave_test
 - 新增 `GET /workflows?resourceId=`（服务/仓储/HTTP），让样板可以在不查数据库的情况下拿到种子工作流定义。
 - 集成测试 `TestPurchaseRequestSamplePackage`：真实 PostgreSQL 空库安装样板清单 → 种子角色指派 → 主子创建并断言 `35 / 4.55 / 39.55` → 乐观锁冲突 → 越权审批 403 → 批准 → 审计行数。
 - 单元测试：`TestCreateAppliesFieldDefaults`、`TestEvalTreatsDecimalStringsAsNumbers`；`go vet`、全量单测与 `-race` 通过。
-- 已知边界（样板 README 与本节同步）：组织数据范围 DEF-010、列表查询 DEF-019、复杂跨字段规则 DEF-021、明细分页 DEF-002、金额长期精度 DEF-003。
+- 已知边界（样板 README 与本节同步）：组织数据范围 DEF-010、列表查询（已由 S3-004 交付列表/排序/分页）、复杂跨字段规则 DEF-021、明细分页 DEF-002、金额长期精度 DEF-003。

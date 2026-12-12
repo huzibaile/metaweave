@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -62,7 +63,8 @@ func (r *fakeSchemaRepository) ListReferencesTo(ctx context.Context, targetResou
 }
 
 type fakeRecordRepository struct {
-	records map[string]*domain.Record
+	records         map[string]*domain.Record
+	lastListOptions *domain.ListOptions
 }
 
 func newFakeRecordRepository() *fakeRecordRepository {
@@ -149,6 +151,44 @@ func (r *fakeRecordRepository) ExistsReference(ctx context.Context, tableName, f
 		}
 	}
 	return false, nil
+}
+
+// List 记录调用参数并在内存中应用过滤与分页；排序由 PostgreSQL
+// 集成测试覆盖，这里只验证服务层的参数校验。
+func (r *fakeRecordRepository) List(ctx context.Context, tableName string, opts domain.ListOptions) ([]domain.Record, int64, error) {
+	r.lastListOptions = &opts
+	rows := make([]domain.Record, 0, len(r.records))
+	for _, rec := range r.records {
+		if opts.Deleted == "" && rec.IsDeleted() {
+			continue
+		}
+		if opts.Deleted == "only" && !rec.IsDeleted() {
+			continue
+		}
+		if opts.Status != nil && rec.DocStatus != *opts.Status {
+			continue
+		}
+		match := true
+		for _, filter := range opts.Filters {
+			if fmt.Sprint(rec.Data[filter.Column]) != filter.Value {
+				match = false
+				break
+			}
+		}
+		if match {
+			rows = append(rows, *rec)
+		}
+	}
+	total := int64(len(rows))
+	if opts.Offset >= len(rows) {
+		rows = nil
+	} else {
+		rows = rows[opts.Offset:]
+	}
+	if len(rows) > opts.Limit {
+		rows = rows[:opts.Limit]
+	}
+	return rows, total, nil
 }
 
 func (r *fakeRecordRepository) SetDocStatus(ctx context.Context, tableName, id string, from, to int, version int64, actor string, at time.Time) error {
@@ -910,5 +950,121 @@ func TestCreateAppliesFieldDefaults(t *testing.T) {
 	}
 	if _, err := svc.Create(context.Background(), bad, domain.CreateInput{Actor: "alice", Data: map[string]any{}}); !errors.Is(err, ErrInvalidFieldValue) {
 		t.Fatalf("expected ErrInvalidFieldValue, got %v", err)
+	}
+}
+
+func listSchema() *fakeSchemaRepository {
+	return &fakeSchemaRepository{tables: []*domain.ResourceTable{{
+		ResourceID: "res-1",
+		TableName:  "t1",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "title", ColumnName: "title", FieldType: "string"},
+		},
+	}}}
+}
+
+func TestListAppliesDefaultsAndClampsLimit(t *testing.T) {
+	recordRepo := newFakeRecordRepository()
+	svc := NewService(listSchema(), recordRepo)
+	table := &domain.ResourceTable{
+		ResourceID: "res-1",
+		TableName:  "t1",
+		Columns:    []domain.ColumnMapping{{FieldLogicalID: "title", ColumnName: "title"}},
+	}
+
+	result, err := svc.List(context.Background(), table, domain.ListQuery{})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if result.Items == nil {
+		t.Fatal("expected empty slice, not nil")
+	}
+	if recordRepo.lastListOptions == nil {
+		t.Fatal("repository not called")
+	}
+	if got := recordRepo.lastListOptions.Limit; got != DefaultListLimit {
+		t.Fatalf("limit = %d, want %d", got, DefaultListLimit)
+	}
+	if got := recordRepo.lastListOptions.Sort; got != "created_at" || !recordRepo.lastListOptions.Desc {
+		t.Fatalf("sort = %q desc=%v, want -created_at", got, recordRepo.lastListOptions.Desc)
+	}
+
+	if _, err := svc.List(context.Background(), table, domain.ListQuery{Limit: 500, Offset: 10}); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if got := recordRepo.lastListOptions.Limit; got != MaxListLimit {
+		t.Fatalf("limit = %d, want %d", got, MaxListLimit)
+	}
+	if got := recordRepo.lastListOptions.Offset; got != 10 {
+		t.Fatalf("offset = %d, want 10", got)
+	}
+}
+
+func TestListRejectsBadParameters(t *testing.T) {
+	svc := NewService(listSchema(), newFakeRecordRepository())
+	table := &domain.ResourceTable{
+		ResourceID: "res-1",
+		TableName:  "t1",
+		Columns:    []domain.ColumnMapping{{FieldLogicalID: "title", ColumnName: "title"}},
+	}
+	status := 9
+	cases := []struct {
+		name  string
+		query domain.ListQuery
+		want  error
+	}{
+		{"negative offset", domain.ListQuery{Offset: -1}, ErrInvalidQuery},
+		{"unknown sort", domain.ListQuery{Sort: "password"}, ErrInvalidQuery},
+		{"bad deleted", domain.ListQuery{Deleted: "yes"}, ErrInvalidQuery},
+		{"bad status", domain.ListQuery{Status: &status}, ErrInvalidQuery},
+		{"unknown filter", domain.ListQuery{Filters: map[string]string{"nope": "x"}}, ErrUnknownField},
+	}
+	for _, tc := range cases {
+		if _, err := svc.List(context.Background(), table, tc.query); !errors.Is(err, tc.want) {
+			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestListMapsFiltersAndDeletedScope(t *testing.T) {
+	recordRepo := newFakeRecordRepository()
+	svc := NewService(listSchema(), recordRepo)
+	table := &domain.ResourceTable{
+		ResourceID: "res-1",
+		TableName:  "t1",
+		Columns:    []domain.ColumnMapping{{FieldLogicalID: "title", ColumnName: "title"}},
+	}
+
+	live, _ := svc.Create(context.Background(), table, domain.CreateInput{Actor: "alice", Data: map[string]any{"title": "live"}})
+	deleted, _ := svc.Create(context.Background(), table, domain.CreateInput{Actor: "alice", Data: map[string]any{"title": "archived-me"}})
+	if err := svc.Delete(context.Background(), table, deleted.ID, "alice"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	got, err := svc.List(context.Background(), table, domain.ListQuery{})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got.Items) != 1 || got.Items[0].ID != live.ID {
+		t.Fatalf("default list = %+v, want only live record", got.Items)
+	}
+
+	only, err := svc.List(context.Background(), table, domain.ListQuery{Deleted: "only"})
+	if err != nil {
+		t.Fatalf("list deleted: %v", err)
+	}
+	if len(only.Items) != 1 || only.Items[0].ID != deleted.ID {
+		t.Fatalf("deleted list = %+v, want only deleted record", only.Items)
+	}
+
+	filtered, err := svc.List(context.Background(), table, domain.ListQuery{Filters: map[string]string{"title": "live"}})
+	if err != nil {
+		t.Fatalf("list filtered: %v", err)
+	}
+	if len(filtered.Items) != 1 || filtered.Items[0].ID != live.ID {
+		t.Fatalf("filtered list = %+v, want live record", filtered.Items)
+	}
+	if len(recordRepo.lastListOptions.Filters) != 1 || recordRepo.lastListOptions.Filters[0].Column != "title" {
+		t.Fatalf("filters = %+v, want mapped physical column", recordRepo.lastListOptions.Filters)
 	}
 }

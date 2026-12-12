@@ -81,6 +81,7 @@
 - [S3-001 受控业务动作与事务性 Outbox](docs/09-execution/S3-001-controlled-actions-and-outbox.md)
 - [S3-002 工作流与状态机](docs/09-execution/S3-002-workflow-and-state-machine.md)
 - [S3-003 文档生命周期与批量](docs/09-execution/S3-003-document-lifecycle-and-batch.md)
+- [S3-004 文档列表、查询、排序与分页](docs/09-execution/S3-004-document-list-query.md)
 - [S4-001 包清单与安装机制](docs/09-execution/S4-001-package-manifest-and-installation.md)
 - [S4-002 主子文档、引用完整性与聚合公式](docs/09-execution/S4-002-master-detail-and-reference-integrity.md)
 - [S4-003 包内权限与工作流种子分发](docs/09-execution/S4-003-package-seeds.md)

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -262,4 +264,79 @@ func (r *RecordRepository) ExistsReference(ctx context.Context, tableName, field
 		return false, fmt.Errorf("exists reference: %w", err)
 	}
 	return exists, nil
+}
+
+// listSortColumnPattern 校验排序键只包含普通标识符，防止 SQL 注入。
+var listSortColumnPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+
+// List 返回一页记录及匹配总数。排序总是追加 id 作为最后一级键，
+// 保证分页稳定；过滤值以参数传入，过滤键作为 JSONB 操作数传入。
+func (r *RecordRepository) List(ctx context.Context, tableName string, opts domain.ListOptions) ([]domain.Record, int64, error) {
+	if !listSortColumnPattern.MatchString(opts.Sort) {
+		return nil, 0, fmt.Errorf("invalid sort column %q", opts.Sort)
+	}
+
+	conditions := make([]string, 0, 2+len(opts.Filters))
+	args := make([]any, 0, 2+2*len(opts.Filters))
+	switch opts.Deleted {
+	case "":
+		conditions = append(conditions, "deleted_at IS NULL")
+	case "only":
+		conditions = append(conditions, "deleted_at IS NOT NULL")
+	}
+	if opts.Status != nil {
+		args = append(args, *opts.Status)
+		conditions = append(conditions, fmt.Sprintf("docstatus = $%d", len(args)))
+	}
+	for _, filter := range opts.Filters {
+		args = append(args, filter.Column, filter.Value)
+		conditions = append(conditions, fmt.Sprintf("data->>$%d = $%d", len(args)-1, len(args)))
+	}
+	where := ""
+	if len(conditions) > 0 {
+		where = " WHERE " + strings.Join(conditions, " AND ")
+	}
+	table := pgx.Identifier{tableName}.Sanitize()
+
+	var total int64
+	if err := dbtx.From(ctx, r.pool).QueryRow(ctx,
+		fmt.Sprintf(`SELECT count(*) FROM %s%s`, table, where), args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count records: %w", err)
+	}
+
+	order := " ORDER BY " + opts.Sort
+	if opts.Desc {
+		order += " DESC"
+	}
+	if opts.Sort != "id" {
+		order += ", id ASC"
+	}
+	pageArgs := append(append([]any{}, args...), opts.Limit, opts.Offset)
+	query := fmt.Sprintf(`SELECT %s FROM %s%s%s LIMIT $%d OFFSET $%d`,
+		recordColumns, table, where, order, len(args)+1, len(args)+2)
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query, pageArgs...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list records: %w", err)
+	}
+	defer rows.Close()
+
+	records := make([]domain.Record, 0, opts.Limit)
+	for rows.Next() {
+		var rec domain.Record
+		var dataJSON []byte
+		if err := rows.Scan(&rec.ID, &rec.ResourceID, &dataJSON, &rec.Version, &rec.DocStatus, &rec.ArchivedAt, &rec.DeletedAt,
+			&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy); err != nil {
+			return nil, 0, fmt.Errorf("scan listed record: %w", err)
+		}
+		data, err := unmarshalData(dataJSON)
+		if err != nil {
+			return nil, 0, fmt.Errorf("unmarshal listed data: %w", err)
+		}
+		rec.Data = data
+		records = append(records, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("iterate listed records: %w", err)
+	}
+	return records, total, nil
 }
