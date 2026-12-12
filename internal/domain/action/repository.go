@@ -35,10 +35,11 @@ type Repository interface {
 	// 并发调用通过 FOR UPDATE SKIP LOCKED 协调；租约过期后可被其他实例重新抢占。
 	// 已超过 maxAttempts 的事件不会被抢占。
 	ClaimUnpublished(ctx context.Context, limit int, worker string, lease time.Duration, maxAttempts int) ([]Event, error)
-	// MarkPublished 将事件标记为已发布。
-	MarkPublished(ctx context.Context, id string, at time.Time) error
-	// MarkAttempt 递增事件的尝试计数器。
-	MarkAttempt(ctx context.Context, id string) error
+	// MarkPublished 将事件标记为已发布；仅当事件仍由该 worker
+	// 持有租约（或无人持有）时生效，避免过期 worker 覆盖新租约。
+	MarkPublished(ctx context.Context, id, worker string, at time.Time) error
+	// MarkAttempt 递增事件的尝试计数器；同样只允许租约持有者写回。
+	MarkAttempt(ctx context.Context, id, worker string) error
 	// SweepDeadLettered 将未发布且尝试次数达到上限的事件标记为死信，
 	// 返回本次新标记的数量；已标记或已发布的事件不受影响。
 	SweepDeadLettered(ctx context.Context, maxAttempts int) (int, error)

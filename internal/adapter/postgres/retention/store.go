@@ -31,7 +31,9 @@ func (s *Store) DeleteAuditBefore(ctx context.Context, cutoff time.Time, limit i
 // 删除后同一幂等键在保留期外可以再次执行。
 func (s *Store) DeleteExecutionsBefore(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
 	const query = `DELETE FROM mw_action_execution WHERE id IN (
-		SELECT id FROM mw_action_execution WHERE created_at < $1 ORDER BY created_at LIMIT $2
+		SELECT id FROM mw_action_execution
+		WHERE created_at < $1 AND status IN ('succeeded', 'failed')
+		ORDER BY created_at LIMIT $2
 	)`
 	return s.delete(ctx, "execution", query, cutoff, limit)
 }

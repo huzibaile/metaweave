@@ -27,7 +27,7 @@
 | --- | --- |
 | 首次达到上限 | 下一次轮询标记死信并计入指标，本批不再领取 |
 | 之后的轮询 | 不再出现在领取与待发布列表，不阻塞后续事件 |
-| 人工重放 | 尝试次数归零、清空死信标记，事件 ID 与 payload 不变 |
+| 人工重放 | 尝试次数归零、清空死信标记，事件 ID 与 payload 不变；需运维令牌并写 `outbox.replay` 审计 |
 | 重复重放 | 事件已非死信，返回 404 |
 | 已发布事件 | 不参与死信清扫，不可重放 |
 
@@ -43,7 +43,8 @@ go test ./... && go vet ./... && make check
 2026-12-12 实测结果：
 
 - `TestRelaySweepsPoisonEventAndDoesNotBlockBatch`：毒事件被隔离，健康事件正常投递，指标出现，死信列表可查，重放后回到待发布列表。
-- `TestOutboxDeadLetterEndpoints`：列表 200、重放 204、无效死信 404。
+- `TestOutboxDeadLetterEndpoints`：列表 200、重放 204、无效死信 404（携带运维令牌）。
+- `TestOperationsEndpointsRequireToken`：未配置或错误令牌时 `/retention/run` 403 且不执行。
 - `TestOutboxDeadLetterSweepReplayAndMetrics`（真库）：毒事件标记死信且不在待发布列表；指标输出；重放后再次投递成功；重复清扫幂等。
 - 全量单测、集成测试、`go vet`、`make check` 通过。
 

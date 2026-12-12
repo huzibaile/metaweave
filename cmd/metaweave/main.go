@@ -127,7 +127,11 @@ func serve(ctx context.Context, cfg config.Config) error {
 		publisher = outboxwebhook.New(cfg.OutboxWebhookURL, cfg.OutboxWebhookSecret, outboxwebhook.WithTimeout(cfg.OutboxWebhookTimeout))
 		slog.Info("outbox webhook delivery enabled", "url", cfg.OutboxWebhookURL)
 	}
-	relay := actionsvc.NewRelay(actionRepo, publisher).WithRegistry(registry)
+	// 租约必须覆盖最坏情况的一批投递耗时（batch × 单次 Webhook
+	// 超时），否则慢批会被其他实例重复抢占（S6-002 §3）。
+	relayBatch := 100
+	relayLease := time.Duration(relayBatch)*cfg.OutboxWebhookTimeout + time.Minute
+	relay := actionsvc.NewRelay(actionRepo, publisher).WithRegistry(registry).WithBatch(relayBatch).WithLease(relayLease)
 	relayContext, stopRelay := context.WithCancel(ctx)
 	defer stopRelay()
 	var background sync.WaitGroup
@@ -168,9 +172,10 @@ func serve(ctx context.Context, cfg config.Config) error {
 		AI:         aiService,
 		Workflows:  workflowService,
 		Retention:  retentionService,
+		OpsAudit:   auditService,
 	}
 
-	apiOptions := []httpapi.Option{httpapi.WithRegistry(registry), httpapi.WithCollectors(func(reg *metrics.Registry) {
+	apiOptions := []httpapi.Option{httpapi.WithRegistry(registry), httpapi.WithOperationsToken(cfg.OperationsToken), httpapi.WithCollectors(func(reg *metrics.Registry) {
 		reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
 			map[string]string{"state": "acquired"}, func() float64 { return float64(database.Stat().AcquiredConns()) })
 		reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",

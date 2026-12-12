@@ -242,23 +242,29 @@ func TestCreatePrincipalUsesCamelCaseJSON(t *testing.T) {
 
 func TestOutboxDeadLetterEndpoints(t *testing.T) {
 	actions := &mockActionService{events: []domainaction.Event{{ID: "e1", Attempts: 10}}}
-	handler := NewHandler(Services{Actions: actions})
+	handler := NewHandler(Services{Actions: actions}, WithOperationsToken(testOperationsToken))
 
 	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/outbox/dead-letter", nil))
+	req := httptest.NewRequest(http.MethodGet, "/outbox/dead-letter", nil)
+	req.Header.Set("X-Operations-Token", testOperationsToken)
+	handler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "e1") {
 		t.Fatalf("unexpected dead letter list: %d %s", rr.Code, rr.Body.String())
 	}
 
 	rr = httptest.NewRecorder()
-	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/outbox/dead-letter/e1/replay", nil))
+	req = httptest.NewRequest(http.MethodPost, "/outbox/dead-letter/e1/replay", nil)
+	req.Header.Set("X-Operations-Token", testOperationsToken)
+	handler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d: %s", rr.Code, rr.Body.String())
 	}
 
 	actions.err = appsaction.ErrDeadLetterNotFound
 	rr = httptest.NewRecorder()
-	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/outbox/dead-letter/missing/replay", nil))
+	req = httptest.NewRequest(http.MethodPost, "/outbox/dead-letter/missing/replay", nil)
+	req.Header.Set("X-Operations-Token", testOperationsToken)
+	handler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d: %s", rr.Code, rr.Body.String())
 	}

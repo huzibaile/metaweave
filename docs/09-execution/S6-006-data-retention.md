@@ -22,6 +22,11 @@
   - `DELETE ... WHERE id IN (SELECT ... ORDER BY ... LIMIT n)` 保证每批有界。
 - 迁移：`migrations/000017_s6_retention_indexes.sql` 补充三张表的时间索引。
 - HTTP：`POST /api/v1/retention/run`；未配置任何保留期返回 409 `retention_disabled`。
+  必须提供 `Authorization: Bearer <METAWEAVE_OPERATIONS_TOKEN>`（或
+  `X-Operations-Token`）；未配置令牌时接口返回 403 `operations_disabled`，
+  配置错误令牌返回 403 `operations_forbidden`。请求与结果各写一条审计
+  （`retention.run.requested` / `retention.run.completed`），审计不可用时
+  拒绝执行。
 - 配置：`METAWEAVE_RETENTION_*`（默认全部禁用、批量 1000×10）。
 
 ## 3. 语义边界
@@ -29,7 +34,7 @@
 | 数据集 | 删除条件 | 永不删除 |
 | --- | --- | --- |
 | 审计 | `timestamp < cutoff` | 无（法定留存需设 0 或暂停任务） |
-| 执行记录 | `created_at < cutoff`，仅终态 | 保留期内记录（幂等窗口） |
+| 执行记录 | `created_at < cutoff AND status IN ('succeeded','failed')` | 保留期内、非终态记录（幂等窗口） |
 | Outbox | `published_at IS NOT NULL AND published_at < cutoff` | 未投递、死信、带租约事件 |
 
 - 执行记录去重窗口 = 保留期；超过窗口后同一幂等键可再次执行，须由业务确认。
@@ -50,13 +55,14 @@ go test ./... && go vet ./... && make check
 - `TestRunRetentionEndpoint`、`TestRunRetentionDisabled`、`TestRunRetentionStoreFailure`：HTTP 200/409/500。
 - `TestLoadRetentionConfiguration`：默认禁用、覆盖、非法值拒绝。
 - `TestRetentionStoreDeletesOnlyExpiredTerminalData`（真库）：仅删除过期审计与已投递事件；未投递事件、保留期内记录和非目标数据保留。
+- 运维令牌：`TestOperationsEndpointsRequireToken`（未配置/错误令牌均 403 且不执行清理）。
 - 全量单测、集成测试、`go vet`、`make check` 通过。
 
 ## 5. 运行手册
 
 1. 确认审计/合规留存要求，设定天数或保持 0。
 2. 配置 `METAWEAVE_RETENTION_*` 并重启进程（或滚动发布）。
-3. 由外部调度每日调用 `POST /api/v1/retention/run`，观察响应与 `metaweave_retention_deleted_total`。
+3. 通过密钥管理注入 `METAWEAVE_OPERATIONS_TOKEN`（至少 16 字节），由外部调度携带该令牌每日调用 `POST /api/v1/retention/run`，观察响应与 `metaweave_retention_deleted_total`；令牌缺失时接口默认关闭。
 4. 首次启用、调整天数或调查期间先备份；恢复验证通过后再继续。
 5. 需要紧急停止时把对应天数改回 0（或暂停调度任务）并重启。
 

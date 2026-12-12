@@ -1050,12 +1050,16 @@ func (s *Service) setPackageDisabled(ctx context.Context, pkg *domain.Package, d
 		if err := s.repo.UpdatePackage(ctx, pkg); err != nil {
 			return err
 		}
-		return s.repo.CreateInstallRecord(ctx, &rec)
+		if err := s.repo.CreateInstallRecord(ctx, &rec); err != nil {
+			return err
+		}
+		// 包级停用/启用影响所有租户，审计必须与变更同事务，
+		// 审计失败时变更整体回滚（ADR-031 / S6-003）。
+		return s.writeAudit(ctx, actor, action, audit.ResourceKindPackage, pkg.ID, audit.EffectAllow, nil, map[string]any{"version": pkg.Version}, "")
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, action, audit.ResourceKindPackage, pkg.ID, audit.EffectAllow, nil, map[string]any{"version": pkg.Version}, "")
 	return &rec, nil
 }
 

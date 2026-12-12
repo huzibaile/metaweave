@@ -8,6 +8,7 @@ import (
 
 	appsaction "github.com/huzibaile/metaweave/internal/app/action"
 	domainaction "github.com/huzibaile/metaweave/internal/domain/action"
+	domainaudit "github.com/huzibaile/metaweave/internal/domain/audit"
 )
 
 // ActionService 是受控业务动作的应用服务。
@@ -22,9 +23,9 @@ type ActionService interface {
 func (h *Handler) registerActionRoutes() {
 	h.router.HandleFunc("POST /actions", h.registerAction)
 	h.router.HandleFunc("POST /actions/{name}/execute", h.executeAction)
-	h.router.HandleFunc("GET /outbox", h.listOutbox)
-	h.router.HandleFunc("GET /outbox/dead-letter", h.listDeadLettered)
-	h.router.HandleFunc("POST /outbox/dead-letter/{id}/replay", h.replayDeadLetter)
+	h.router.HandleFunc("GET /outbox", h.requireOperations(h.listOutbox))
+	h.router.HandleFunc("GET /outbox/dead-letter", h.requireOperations(h.listDeadLettered))
+	h.router.HandleFunc("POST /outbox/dead-letter/{id}/replay", h.requireOperations(h.replayDeadLetter))
 }
 
 func (h *Handler) registerAction(w http.ResponseWriter, r *http.Request) {
@@ -96,6 +97,17 @@ func (h *Handler) replayDeadLetter(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" {
 		writeError(w, http.StatusBadRequest, "invalid_input", "event id is required")
+		return
+	}
+	actorID := actor(r)
+	if err := h.writeOpsAudit(r.Context(), domainaudit.Record{
+		PrincipalID:  actorID,
+		Action:       "outbox.replay",
+		ResourceKind: "outbox",
+		ResourceID:   id,
+		Effect:       domainaudit.EffectAllow,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "audit_failed", "replay audit failed")
 		return
 	}
 	if err := h.actions.ReplayDeadLetter(r.Context(), id); err != nil {

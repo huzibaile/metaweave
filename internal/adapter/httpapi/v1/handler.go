@@ -11,6 +11,7 @@ import (
 
 	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
 	permsvc "github.com/huzibaile/metaweave/internal/app/permission"
+	domainaudit "github.com/huzibaile/metaweave/internal/domain/audit"
 	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
 	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
 	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
@@ -55,6 +56,13 @@ type Services struct {
 	AI         AIService
 	Workflows  WorkflowService
 	Retention  RetentionService
+	// OpsAudit 记录运维接口（保留期清理、死信重放）的审计。
+	OpsAudit OpsAudit
+}
+
+// OpsAudit 是运维操作审计的最小接口；由审计服务实现。
+type OpsAudit interface {
+	Write(ctx context.Context, record domainaudit.Record) error
 }
 
 // Handler 是 v1 API 处理器。
@@ -69,10 +77,20 @@ type Handler struct {
 	retention  RetentionService
 	// authenticator 非空时强制 Bearer 令牌，忽略 X-Actor-ID。
 	authenticator auth.Authenticator
+	// operationsToken 保护运维接口；为空时运维接口一律拒绝。
+	operationsToken string
+	// opsAudit 记录运维接口的请求与结果。
+	opsAudit OpsAudit
 }
 
 // Option 配置 v1 处理器。
 type Option func(*Handler)
+
+// WithOperationsToken 设置 /retention 与 /outbox 接口所需的
+// 运维令牌；未设置时这些接口返回 403，避免默认匿名可调用。
+func WithOperationsToken(token string) Option {
+	return func(h *Handler) { h.operationsToken = token }
+}
 
 // WithAuthenticator 启用请求主体认证；未启用时保留开发用 X-Actor-ID。
 func WithAuthenticator(a auth.Authenticator) Option {
@@ -90,6 +108,7 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 		ai:         services.AI,
 		workflows:  services.Workflows,
 		retention:  services.Retention,
+		opsAudit:   services.OpsAudit,
 	}
 	for _, opt := range opts {
 		opt(h)

@@ -140,3 +140,34 @@ func TestFieldPolicyFiltersReadDenied(t *testing.T) {
 		t.Fatalf("expected filtered list denial, got %v", err)
 	}
 }
+
+// TestAggregateRejectsFieldDerivedFromHiddenField 验证聚合字段
+// 经过公式依赖闭包：bonus 依赖无权读取的 salary 时必须拒绝。
+func TestAggregateRejectsFieldDerivedFromHiddenField(t *testing.T) {
+	authorizer := &stubFieldAuthorizer{allowed: map[string]bool{"salary.write": true}}
+	svc, _, _ := newFieldPolicyService(t, authorizer)
+	table := fieldPolicyTable()
+	ctx := domain.WithPrincipal(context.Background(), "alice")
+
+	_, err := svc.Aggregate(ctx, table, domain.AggregateQuery{Agg: "max", Field: "bonus"})
+	if !errors.Is(err, ErrFieldForbidden) {
+		t.Fatalf("expected ErrFieldForbidden for derived field, got %v", err)
+	}
+}
+
+// TestListFilterRejectsDerivedHiddenField 验证过滤键同样不能
+// 使用依赖受限字段的派生列。
+func TestListFilterRejectsDerivedHiddenField(t *testing.T) {
+	authorizer := &stubFieldAuthorizer{allowed: map[string]bool{"salary.write": true}}
+	svc, _, _ := newFieldPolicyService(t, authorizer)
+	table := fieldPolicyTable()
+	ctx := domain.WithPrincipal(context.Background(), "alice")
+
+	_, err := svc.List(ctx, table, domain.ListQuery{Filters: map[string]string{"bonus": "1"}})
+	if !errors.Is(err, ErrFieldForbidden) {
+		t.Fatalf("expected ErrFieldForbidden for derived filter, got %v", err)
+	}
+	if _, err := svc.List(ctx, table, domain.ListQuery{Filters: map[string]string{"title": "x"}}); err != nil {
+		t.Fatalf("readable filter rejected: %v", err)
+	}
+}

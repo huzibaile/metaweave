@@ -96,6 +96,9 @@ type Config struct {
 	OutboxWebhookSecret string
 	// OutboxWebhookTimeout 是单次 Webhook 投递超时。
 	OutboxWebhookTimeout time.Duration
+	// OperationsToken 保护 /retention 与 /outbox 运维接口；为空时这些
+	// 接口一律拒绝（fail-closed），不再依赖普通主体认证。
+	OperationsToken string
 }
 
 // Load 从进程环境读取配置。
@@ -234,6 +237,13 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if cfg.OutboxWebhookTimeout < time.Second || cfg.OutboxWebhookTimeout > time.Minute {
 		return Config{}, errors.New("METAWEAVE_OUTBOX_WEBHOOK_TIMEOUT must be between 1s and 1m")
+	}
+
+	if value, ok := lookup("METAWEAVE_OPERATIONS_TOKEN"); ok {
+		cfg.OperationsToken = strings.TrimSpace(value)
+	}
+	if cfg.OperationsToken != "" && len(cfg.OperationsToken) < 16 {
+		return Config{}, errors.New("METAWEAVE_OPERATIONS_TOKEN must be at least 16 bytes when set")
 	}
 
 	if value, ok := lookup("METAWEAVE_OTEL_ENDPOINT"); ok {

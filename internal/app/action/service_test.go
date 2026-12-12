@@ -85,7 +85,7 @@ func (r *fakeRepo) ClaimUnpublished(ctx context.Context, limit int, worker strin
 	return out, nil
 }
 
-func (r *fakeRepo) MarkPublished(ctx context.Context, id string, at time.Time) error {
+func (r *fakeRepo) MarkPublished(ctx context.Context, id, worker string, at time.Time) error {
 	for i := range r.events {
 		if r.events[i].ID == id {
 			r.events[i].PublishedAt = &at
@@ -94,7 +94,7 @@ func (r *fakeRepo) MarkPublished(ctx context.Context, id string, at time.Time) e
 	return nil
 }
 
-func (r *fakeRepo) MarkAttempt(ctx context.Context, id string) error {
+func (r *fakeRepo) MarkAttempt(ctx context.Context, id, worker string) error {
 	for i := range r.events {
 		if r.events[i].ID == id {
 			r.events[i].Attempts++

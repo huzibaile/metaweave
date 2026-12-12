@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-005、DEF-006、DEF-007、DEF-008、DEF-011、DEF-013、DEF-014、DEF-015、DEF-018、DEF-020、DEF-024、DEF-028、DEF-030、DEF-032、DEF-033、DEF-037、DEF-040 已关闭，余 21 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 7 项、P2 12 项（含 1 项部分完成计入 P1）。
+当前基线共 **43 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-005、DEF-006、DEF-007、DEF-008、DEF-011、DEF-013、DEF-014、DEF-015、DEF-018、DEF-020、DEF-024、DEF-028、DEF-030、DEF-032、DEF-033、DEF-037、DEF-040、DEF-044 已关闭，余 21 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 7 项、P2 12 项（含 1 项部分完成计入 P1）。
 
 ## 2. 统一管理规则
 
@@ -101,6 +101,7 @@
 | DEF-040 | 公式语言缺少日期时间函数 | 数据模型 | P2 | 待决策 |
 | DEF-041 | 设计态 AI 生成与人工审批流 | AI | P1 | 待排期 |
 | DEF-042 | AI 运营证据：RAG、工具执行与评测告警 | AI | P1 | 待排期 |
+| DEF-044 | 独立评审批次整改（S6-003…S7-002） | 安全/可靠性 | P1 | 已关闭（评审整改） |
 
 ## 4. 事项明细
 
@@ -516,6 +517,16 @@
 - **完成判据**：检索按主体权限过滤且引用不越权；工具执行有白名单、参数范围与循环上限；评测集与离线评测可重复；降级/超时/配额有指标、告警与独立记录；文档、ADR 与追踪矩阵同步。
 - **关闭证据**：待补。
 
+#### DEF-044：独立评审批次整改（S6-003…S7-002）
+
+- **责任角色**：后端负责人、安全负责人。
+- **来源**：S6-003…S7-002 独立评审报告（HEAD `73e4c75`）。
+- **现状与暂缓原因**：评审发现 3 项 P1 与 6 项 P2：派生列绕过字段读策略、包停用/启用审计 fail-open、retention/outbox 运维接口无授权无审计，以及租约、写回、聚合截断、深度上限、执行记录终态等技术债。本次集中整改，不改变既有 API 契约。
+- **代码证据**：`internal/app/document/field_policy.go`、`internal/app/metadata/install.go`、`internal/adapter/httpapi/v1/{operations,retention_handler,action_handler}.go`、`internal/adapter/postgres/{action,retention}`。
+- **复查时机**：后续修改字段策略、运维接口或 outbox 写回语义时。
+- **完成判据**：P1 全部关闭且有回归测试；P2 有明确处置（修复或文档化）；文档与运行手册同步。
+- **关闭证据**：`unreadableFields` 读策略闭包复用于过滤/聚合；停用/启用审计移入事务并新增 `TestDeactivateAuditFailureFailsClosed`；运维令牌 `METAWEAVE_OPERATIONS_TOKEN` + `opsAudit`；租约按批次推导、写回限定 worker、死信清扫跳过有效租约；聚合返回 `truncated`；深度超限 fail-closed；执行记录仅删终态并要求影响行数；`go test ./...` 与集成编译通过。
+
 ## 5. 新事项模板
 
 复制以下结构，使用下一个未占用的 `DEF-NNN`；不得直接保留模板中的说明文字作为正式条目。
@@ -556,6 +567,7 @@
 | 2026-12-13 | 关闭 DEF-032；剩余 26 项，P2 降为 14 项。 | [S1-003](../09-execution/S1-003-publish-validation-scope.md)；发布校验 V1–V11 清单与测试对应。 |
 | 2026-12-13 | 关闭 DEF-033；剩余 25 项，P2 降为 13 项。 | [S0-003](../09-execution/S0-003-go-module-path.md)；模块路径对齐公开仓库。 |
 | 2026-12-13 | 关闭 DEF-013；剩余 24 项，P1 降为 9 项。 | [ADR-038](../02-architecture/adr/ADR-038-outbox-webhook-delivery.md) 与 [S5-011](../09-execution/S5-011-outbox-webhook-delivery.md)；签名 Webhook 通道。 |
+| 2026-12-13 | 关闭 DEF-044（独立评审整改）；基线更新为 43 项，剩余 21 项。 | 3 项 P1 + 6 项 P2 修复，新增回归测试与运维令牌文档。 |
 | 2026-12-13 | 关闭 DEF-040；剩余 23 项，P2 降为 12 项。 | [ADR-039](../02-architecture/adr/ADR-039-formula-datetime.md) 与 [S4-007](../09-execution/S4-007-formula-datetime.md)；公式日期时间函数。 |
 | 2026-12-12 | 关闭 DEF-002（Outbox 死信隔离与人工重放）；剩余 34 项，P1 降为 16 项。 | [S6-005](../09-execution/S6-005-outbox-dead-letter.md) 与 [ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md) 交付；毒事件隔离、重放与指标集成测试通过。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |

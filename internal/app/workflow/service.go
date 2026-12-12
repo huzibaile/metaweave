@@ -333,8 +333,8 @@ func (s *Service) authorize(ctx context.Context, principalID, resourceID, permis
 	return nil
 }
 
-// writeAudit 尽力记录一次管理动作。审计失败由审计服务
-// 记录日志，绝不中断业务操作。
+// writeAudit 在调用方的事务内记录一次管理动作；审计失败返回
+// 错误并回滚业务变更（ADR-031 的 fail-closed 语义）。
 func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, targetID string, before, after map[string]any) error {
 	if s.audit == nil {
 		return nil

@@ -145,7 +145,9 @@ func (s *Service) GetAction(ctx context.Context, name string) (*domain.Action, e
 	return a, nil
 }
 
-// Execute 在单个事务内完成授权、去重并运行动作。
+// Execute 授权与幂等查重在事务外完成，随后把创建执行记录、
+// 运行动作、追加 outbox 与审计放入同一事务；并发同 key 由唯一
+// 索引兜底（后到者得到 ErrIdempotencyConflict 或既有成功结果）。
 func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID string, input map[string]any) (*domain.Execution, error) {
 	if s.timeout > 0 {
 		var cancel context.CancelFunc

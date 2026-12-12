@@ -29,9 +29,10 @@ type Services = v1.Services
 type Option func(*handlerConfig)
 
 type handlerConfig struct {
-	collectors    []func(*metrics.Registry)
-	registry      *metrics.Registry
-	authenticator auth.Authenticator
+	collectors      []func(*metrics.Registry)
+	registry        *metrics.Registry
+	authenticator   auth.Authenticator
+	operationsToken string
 }
 
 // WithAuthenticator 启用 v1 API 的 Bearer 令牌认证；
@@ -39,6 +40,13 @@ type handlerConfig struct {
 func WithAuthenticator(authenticator auth.Authenticator) Option {
 	return func(c *handlerConfig) {
 		c.authenticator = authenticator
+	}
+}
+
+// WithOperationsToken 设置 /retention 与 /outbox 运维接口令牌。
+func WithOperationsToken(token string) Option {
+	return func(c *handlerConfig) {
+		c.operationsToken = token
 	}
 }
 
@@ -117,6 +125,7 @@ func newHandler(database Pinger, services Services, readinessTimeout time.Durati
 	if cfg.authenticator != nil {
 		apiOptions = append(apiOptions, v1.WithAuthenticator(cfg.authenticator))
 	}
+	apiOptions = append(apiOptions, v1.WithOperationsToken(cfg.operationsToken))
 	api := v1.NewHandler(services, apiOptions...)
 	mux.Handle("/api/v1/", http.StripPrefix("/api/v1", api))
 

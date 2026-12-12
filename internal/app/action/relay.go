@@ -71,6 +71,14 @@ func (r *Relay) WithLease(lease time.Duration) *Relay {
 	return r
 }
 
+// WithBatch 覆盖单批抢占数量。
+func (r *Relay) WithBatch(batch int) *Relay {
+	if batch > 0 {
+		r.batch = batch
+	}
+	return r
+}
+
 // WithWorker 覆盖租约持有者标识，便于运维定位实例。
 func (r *Relay) WithWorker(worker string) *Relay {
 	if worker != "" {
@@ -129,13 +137,13 @@ func (r *Relay) PollOnce(ctx context.Context) (int, error) {
 	published := 0
 	for _, event := range events {
 		if err := r.handler.Handle(ctx, event); err != nil {
-			if markErr := r.repo.MarkAttempt(ctx, event.ID); markErr != nil {
+			if markErr := r.repo.MarkAttempt(ctx, event.ID, r.worker); markErr != nil {
 				slog.ErrorContext(ctx, "outbox mark attempt failed", "event_id", event.ID, "error", markErr)
 			}
 			slog.WarnContext(ctx, "outbox event delivery failed", "event_id", event.ID, "error", err)
 			continue
 		}
-		if err := r.repo.MarkPublished(ctx, event.ID, r.now()); err != nil {
+		if err := r.repo.MarkPublished(ctx, event.ID, r.worker, r.now()); err != nil {
 			return published, err
 		}
 		published++

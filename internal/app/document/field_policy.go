@@ -55,7 +55,10 @@ func (s *Service) checkFieldWrites(ctx context.Context, table *domaindoc.Resourc
 
 func (s *Service) checkFieldWritesDepth(ctx context.Context, table *domaindoc.ResourceTable, data map[string]any, depth int) error {
 	if depth > 3 {
-		return nil
+		// 超过支持的关联深度时按失败关闭处理：拒绝写入而不是
+		// 静默跳过字段策略。
+		s.auditFieldDenied(ctx, "field.write.denied", table.ResourceID, "depth")
+		return fmt.Errorf("%w: relation depth exceeds 3", ErrFieldForbidden)
 	}
 	access := s.newFieldAccess(ctx, table.ResourceID)
 	byLogical := make(map[string]domaindoc.ColumnMapping, len(table.Columns))
@@ -107,42 +110,20 @@ func (s *Service) sanitizeRecord(ctx context.Context, table *domaindoc.ResourceT
 }
 
 func (s *Service) sanitizeData(ctx context.Context, table *domaindoc.ResourceTable, data map[string]any, depth int) {
-	if data == nil || depth > 3 {
+	if data == nil {
 		return
 	}
-	access := s.newFieldAccess(ctx, table.ResourceID)
-	hidden := map[string]bool{}
-	for _, col := range table.Columns {
-		if col.Formula != "" {
-			continue
+	if depth > 3 {
+		// 深度超限时无法可靠判定字段权限，按失败关闭把整行脱敏。
+		for key := range data {
+			data[key] = nil
 		}
-		if !access.can(col.ReadPermission) {
-			hidden[col.FieldLogicalID] = true
-			if _, exists := data[col.FieldLogicalID]; exists {
-				data[col.FieldLogicalID] = nil
-			}
-		}
+		return
 	}
-	for changed := true; changed; {
-		changed = false
-		for _, col := range table.Columns {
-			if col.Formula == "" || hidden[col.FieldLogicalID] {
-				continue
-			}
-			node, err := formula.NewParser(col.Formula).Parse()
-			if err != nil {
-				continue
-			}
-			for _, ref := range formula.CollectFieldRefs(node) {
-				if hidden[ref] {
-					hidden[col.FieldLogicalID] = true
-					if _, exists := data[col.FieldLogicalID]; exists {
-						data[col.FieldLogicalID] = nil
-					}
-					changed = true
-					break
-				}
-			}
+	hidden := s.unreadableFields(ctx, table, depth)
+	for field := range hidden {
+		if _, exists := data[field]; exists {
+			data[field] = nil
 		}
 	}
 	for _, rel := range table.Relations {
@@ -253,26 +234,82 @@ func queryFilterKeys(filters map[string]string) []string {
 	return keys
 }
 
-// checkFieldReads 拒绝在查询参数中使用无权读取的字段。
+// unreadableFields 返回当前主体不可读取的字段集合，包括直接
+// 受限字段，以及依赖这些字段的公式列（含跨主子表的聚合公式）。
+// 读策略与脱敏共用该集合，避免"脱敏为 null 但可聚合推断"的旁路。
+func (s *Service) unreadableFields(ctx context.Context, table *domaindoc.ResourceTable, depth int) map[string]bool {
+	hidden := map[string]bool{}
+	if table == nil || s.fields == nil {
+		return hidden
+	}
+	access := s.newFieldAccess(ctx, table.ResourceID)
+	for _, col := range table.Columns {
+		if col.Formula != "" {
+			continue
+		}
+		if !access.can(col.ReadPermission) {
+			hidden[col.FieldLogicalID] = true
+		}
+	}
+	// 子表字段的隐藏状态用于父级聚合公式（sum(items.amount)）。
+	childHidden := map[string]map[string]bool{}
+	if depth < 3 {
+		for _, rel := range table.Relations {
+			child, err := s.childTable(ctx, rel)
+			if err != nil || child == nil {
+				continue
+			}
+			childHidden[rel.Name] = s.unreadableFields(ctx, child, depth+1)
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, col := range table.Columns {
+			if col.Formula == "" || hidden[col.FieldLogicalID] {
+				continue
+			}
+			node, err := formula.NewParser(col.Formula).Parse()
+			if err != nil {
+				continue
+			}
+			refs := formula.CollectFieldRefs(node)
+			for _, ref := range refs {
+				if hidden[ref] {
+					hidden[col.FieldLogicalID] = true
+					changed = true
+					break
+				}
+				for _, child := range childHidden {
+					if child[ref] {
+						hidden[col.FieldLogicalID] = true
+						changed = true
+						break
+					}
+				}
+				if hidden[col.FieldLogicalID] {
+					break
+				}
+			}
+		}
+	}
+	return hidden
+}
+
+// checkFieldReads 拒绝在查询参数中使用无权读取的字段，
+// 包括通过公式间接依赖受限字段的派生列。
 func (s *Service) checkFieldReads(ctx context.Context, table *domaindoc.ResourceTable, fields ...string) error {
 	if s.fields == nil {
 		return nil
 	}
-	access := s.newFieldAccess(ctx, table.ResourceID)
+	hidden := s.unreadableFields(ctx, table, 0)
 	for _, field := range fields {
 		field = strings.TrimSpace(field)
 		if field == "" {
 			continue
 		}
-		for _, col := range table.Columns {
-			if col.FieldLogicalID != field {
-				continue
-			}
-			if !access.can(col.ReadPermission) {
-				s.auditFieldDenied(ctx, "field.read.denied", table.ResourceID, field)
-				return fmt.Errorf("%w: %s", ErrFieldForbidden, field)
-			}
-			break
+		if hidden[field] {
+			s.auditFieldDenied(ctx, "field.read.denied", table.ResourceID, field)
+			return fmt.Errorf("%w: %s", ErrFieldForbidden, field)
 		}
 	}
 	return nil

@@ -25,6 +25,8 @@
 - 动作：注册动作包入事务；执行成功路径把执行记录、文档/流转效果、outbox 与审计放在同一事务；拒绝、超时和执行失败后的补偿审计保持 best-effort 并带注释。
 - 权限：主体、角色、角色分配、授权四类变更包入事务并向上返回审计错误。
 - 元数据：包/资源/字段注册、发布、清单安装/升级/回滚/停用与审计同事务；仅“安装失败记录”保持 best-effort。
+  包停用/启用的审计写入已移入事务内并返回错误（`install.go` 的
+  `setPackageDisabled`），审计失败时变更回滚。
 - AI：动作注册包入事务；调用成功、denied/degraded/failed 结束状态通过 `commitInvocation` 与审计同事务；拒绝类审计仍为 best-effort。为支持跨仓储事务，AI PostgreSQL 仓储新增 `RunInTx`。
 - 配置：`main` 提前创建 `metrics.Registry` 并注入审计服务，HTTP `/metrics` 可观测失败计数。
 

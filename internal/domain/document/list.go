@@ -61,6 +61,8 @@ type AggregateResult struct {
 	Agg   string         `json:"agg"`
 	Field string         `json:"field,omitempty"`
 	Rows  []AggregateRow `json:"rows"`
+	// Truncated 为 true 表示分组数超过上限，rows 只包含前一部分。
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // AggregateOptions 是服务校验后的聚合选项。

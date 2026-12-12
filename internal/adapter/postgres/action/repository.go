@@ -114,12 +114,15 @@ func (r *Repository) CompleteExecution(ctx context.Context, e *domain.Execution)
 	if err != nil {
 		return fmt.Errorf("marshal result: %w", err)
 	}
-	_, err = dbtx.From(ctx, r.pool).Exec(ctx,
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		`UPDATE mw_action_execution SET status=$1, result=$2, error=$3 WHERE id=$4::uuid`,
 		string(e.Status), resultJSON, e.Error, e.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("complete execution: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("complete execution: execution %s not found", e.ID)
 	}
 	return nil
 }
@@ -223,15 +226,19 @@ func scanEvents(rows pgx.Rows) ([]domain.Event, error) {
 }
 
 // MarkPublished 将事件标记为已发布，并释放租约。
-func (r *Repository) MarkPublished(ctx context.Context, id string, at time.Time) error {
-	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
+func (r *Repository) MarkPublished(ctx context.Context, id, worker string, at time.Time) error {
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		`UPDATE mw_outbox
 		 SET published_at=$1, lease_expires_at=NULL, leased_by=NULL
-		 WHERE id=$2::uuid`,
-		at, id,
+		 WHERE id=$2::uuid AND dead_lettered_at IS NULL
+		   AND (leased_by IS NULL OR leased_by=$3)`,
+		at, id, worker,
 	)
 	if err != nil {
 		return fmt.Errorf("mark published: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("mark published: lease for event %s is no longer held by %s", id, worker)
 	}
 	return nil
 }
@@ -246,7 +253,8 @@ func (r *Repository) SweepDeadLettered(ctx context.Context, maxAttempts int) (in
 		 SET dead_lettered_at=now(), lease_expires_at=NULL, leased_by=NULL
 		 WHERE published_at IS NULL
 		   AND dead_lettered_at IS NULL
-		   AND attempts >= $1`,
+		   AND attempts >= $1
+		   AND (lease_expires_at IS NULL OR lease_expires_at <= now())`,
 		maxAttempts,
 	)
 	if err != nil {
@@ -287,15 +295,18 @@ func (r *Repository) ReplayDeadLettered(ctx context.Context, id string) (bool, e
 }
 
 // MarkAttempt 递增事件的尝试计数并释放租约。
-func (r *Repository) MarkAttempt(ctx context.Context, id string) error {
-	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
+func (r *Repository) MarkAttempt(ctx context.Context, id, worker string) error {
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		`UPDATE mw_outbox
 		 SET attempts=attempts+1, lease_expires_at=NULL, leased_by=NULL
-		 WHERE id=$1::uuid`,
-		id,
+		 WHERE id=$1::uuid AND (leased_by IS NULL OR leased_by=$2)`,
+		id, worker,
 	)
 	if err != nil {
 		return fmt.Errorf("mark attempt: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("mark attempt: lease for event %s is no longer held by %s", id, worker)
 	}
 	return nil
 }

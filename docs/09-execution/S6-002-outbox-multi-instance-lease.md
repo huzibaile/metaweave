@@ -19,13 +19,18 @@
   - 只领取 `published_at IS NULL AND attempts < maxAttempts` 且租约为空/过期的事件；
   - 返回事件 ID、类型、聚合、payload、`occurred_at`、`published_at`、`attempts`。
 - `MarkPublished` / `MarkAttempt` 同时清空租约；失败重试不再等待租约自然过期。
-- 中继 `NewRelay` 默认租约 30s、worker 为 `relay-<随机 ID>`；新增 `WithLease`、`WithWorker`、`WithMaxAttempts` 便于测试与运维定位。
+- 中继 worker 为 `relay-<随机 ID>`；`cmd/metaweave` 按
+  `batch × OutboxWebhookTimeout + 1m` 推导租约并注入，默认批次 100、
+  Webhook 超时 10s 时租约约 17m，确保慢批不会被提前抢占。
 - 只读接口 `ListUnpublished` 保留给管理端查询，不参与抢占。
 
 ## 3. 语义
 
 - **至少一次**：租约降低并发重复，不消除重复；事件 ID 稳定，消费者必须按 ID 幂等。
-- **租约时长**：应用侧可配置；必须覆盖一次批量投递耗时，否则会提前被其他实例抢占。
+- **租约时长**：必须覆盖一次批量投递耗时；启动时按 `batch × 单条超时 + 1m`
+  计算，否则慢批会被其他实例重复领取。
+- **写回限定**：`MarkPublished`/`MarkAttempt` 只允许当前租约持有者写回，
+  过期 worker 无法清掉新租约；死信清扫也会跳过租约未过期的事件。
 - **时间基准**：数据库 `now()`，不依赖应用实例时钟。
 - **毒事件**：`attempts >= max_attempts` 后不再被领取，保留在表中待人工处置；不自动删除。
 

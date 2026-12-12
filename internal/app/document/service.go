@@ -802,7 +802,13 @@ func (s *Service) Aggregate(ctx context.Context, table *domain.ResourceTable, qu
 	if rows == nil {
 		rows = []domain.AggregateRow{}
 	}
-	return &domain.AggregateResult{Agg: opts.Agg, Field: query.Field, Rows: rows}, nil
+	const aggregateRowLimit = 1000
+	return &domain.AggregateResult{
+		Agg:       opts.Agg,
+		Field:     query.Field,
+		Rows:      rows,
+		Truncated: len(rows) >= aggregateRowLimit,
+	}, nil
 }
 
 // normaliseAggregateQuery 校验聚合请求并映射为物理列。
@@ -982,7 +988,7 @@ func (s *Service) batchActions() map[string]func(context.Context, *domain.Resour
 }
 
 // mutateLifecycle 是生命周期写操作的唯一流程：在同一事务内
-// 执行状态迁移并尽力写审计，最后统一做错误分类。
+// 执行状态迁移并与审计同事务提交，最后统一做错误分类。
 func (s *Service) mutateLifecycle(ctx context.Context, resourceID, targetID, actor, event string, before, after map[string]any, mutate func(context.Context) error) error {
 	if err := s.runInTx(ctx, func(ctx context.Context) error {
 		if err := mutate(ctx); err != nil {
@@ -999,8 +1005,8 @@ func (s *Service) runInTx(ctx context.Context, fn func(context.Context) error) e
 	return dbtx.RunInTxOn(ctx, s.records, fn)
 }
 
-// writeAudit 尽力记录一次管理动作。审计失败由审计服务
-// 记录日志，绝不中断业务操作。
+// writeAudit 在调用方的事务内记录一次管理动作；审计失败返回
+// 错误并回滚业务变更（ADR-031 的 fail-closed 语义）。
 func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, targetID string, before, after map[string]any) error {
 	if s.audit == nil {
 		return nil

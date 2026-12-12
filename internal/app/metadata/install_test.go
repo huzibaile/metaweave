@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/huzibaile/metaweave/internal/app/audit/audittest"
 	"github.com/huzibaile/metaweave/internal/app/metadata/metadatatest"
 	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
@@ -352,5 +353,30 @@ func TestInstallPackageFailureJournaledAndRetryable(t *testing.T) {
 	}
 	if rec.PackageID != pkg.ID || rec.Operation != domain.InstallOpInstall {
 		t.Fatalf("retry did not reuse the draft row: %+v", rec)
+	}
+}
+
+// TestDeactivateAuditFailureFailsClosed 验证包停用/启用不会在
+// 审计不可用时静默成功：ADR-031 要求元数据变更与审计同事务。
+func TestDeactivateAuditFailureFailsClosed(t *testing.T) {
+	repo := metadatatest.NewRepository()
+	auditRepo := audittest.NewRepository()
+	svc := NewService(repo, auditRepo, nil)
+	installDependency(t, svc)
+	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, testManifest()), "tester"); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+
+	auditRepo.Fail = true
+	if _, err := svc.DeactivatePackage(context.Background(), "crm", "tester"); err == nil {
+		t.Fatal("deactivate succeeded without audit")
+	}
+	auditRepo.Fail = false
+	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, testManifest()), "tester"); err != nil {
+		t.Fatalf("install manifest for reactivate: %v", err)
+	}
+	auditRepo.Fail = true
+	if _, err := svc.ReactivatePackage(context.Background(), "crm", "tester"); err == nil {
+		t.Fatal("reactivate succeeded without audit")
 	}
 }
