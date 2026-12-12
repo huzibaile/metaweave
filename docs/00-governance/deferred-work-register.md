@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-006、DEF-008、DEF-011、DEF-014、DEF-015、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 30 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 13 项、P2 15 项（含 1 项部分完成计入 P1）。
+当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-006、DEF-007、DEF-008、DEF-011、DEF-014、DEF-015、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 28 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 11 项、P2 15 项（含 1 项部分完成计入 P1）。
 
 ## 2. 统一管理规则
 
@@ -62,10 +62,10 @@
 | DEF-001 | 创建记录时应用字段默认值 | 行为一致性 | P1 | 已关闭（S3-007） |
 | DEF-002 | Outbox 毒事件隔离与死信处理 | 可靠性 | P1 | 已关闭（S6-005） |
 | DEF-003 | JSONB 模式下 Unique/Indexed 落地 | 数据完整性 | P1 | 已关闭（S4-006） |
-| DEF-004 | 收敛文档生命周期 mutate 流程 | 可维护性 | P1 | 待排期 |
+| DEF-004 | 收敛文档生命周期 mutate 流程 | 可维护性 | P1 | 已关闭（S2-002） |
 | DEF-005 | 元数据快照 DTO 化 | 可维护性 | P1 | 待排期 |
 | DEF-006 | metadata 仓储 Scan 去重 | 可维护性 | P1 | 已关闭（S1-002） |
-| DEF-007 | 批次 action 表驱动 | 可维护性 | P1 | 待排期 |
+| DEF-007 | 批次 action 表驱动 | 可维护性 | P1 | 已关闭（S2-002） |
 | DEF-008 | 统一审计失败语义 | 契约/审计 | P0 | 已关闭（S6-003） |
 | DEF-009 | 真实认证与可信主体 | 安全 | P0 | 待验证（S6-004） |
 | DEF-010 | 数据范围策略运行时求值 | 安全 | P0 | 待决策 |
@@ -141,11 +141,11 @@
 
 - **责任角色**：开发负责人。
 - **来源**：提交 `e1cc98a` 的重构暂缓记录，本次从原“结构性 P1”拆出。
-- **现状与暂缓原因**：提交、撤销、归档、取消归档和软删除重复加载、事务、审计、版本更新流程。可以抽取助手，但必须保持锁、版本、状态守卫、错误分类和审计语义不变；依赖 DEF-008 先统一审计口径。
-- **代码证据**：`internal/app/document/service.go` 中 `transition`、`setArchived`、`Delete`。
+- **现状与暂缓原因**：S2-002 已在 DEF-008 统一审计口径后抽取 `mutateLifecycle`，提交、撤销、归档、取消归档、软删除、恢复共用同一事务+审计+错误分类流程；锁、版本、状态守卫与错误优先级保持不变。
+- **代码证据**：`internal/app/document/service.go` 的 `mutateLifecycle`、`transition`、`setArchived`、`Restore`、`Delete`。
 - **复查时机**：下一次修改生命周期操作或新增同类状态迁移时。
 - **完成判据**：公共流程只有一个权威实现；现有状态机、乐观锁、逐条结果和错误契约测试全部通过；变更不夹带行为变化，代码评审确认重复逻辑确已收敛。
-- **关闭证据**：待补。
+- **关闭证据**：[S2-002](../09-execution/S2-002-lifecycle-and-batch-convergence.md)；生命周期测试与真库集成全绿。
 
 #### DEF-005：元数据快照 DTO 化
 
@@ -171,11 +171,11 @@
 
 - **责任角色**：开发负责人。
 - **来源**：提交 `e1cc98a` 的重构暂缓记录，本次从原“结构性 P1”拆出。
-- **现状与暂缓原因**：`Batch` 在循环内用 switch 分派提交、撤销、归档、取消归档和删除。可改为 action/handler 表，但必须保留 50 条上限、逐条独立事务、未知动作错误和部分成功语义。
-- **代码证据**：`internal/app/document/service.go` 中 `Batch`。
+- **现状与暂缓原因**：S2-002 已将 `Batch` 改为 `batchActions` 注册表；未知动作在循环前拒绝，50 条上限、逐条独立事务、结果顺序与部分成功语义保持不变。
+- **代码证据**：`internal/app/document/service.go` 的 `Batch`、`batchActions`。
 - **复查时机**：新增批处理动作或调整批量错误语义前。
 - **完成判据**：动作注册与分派表驱动；未知动作稳定拒绝；批量上限、版本检查、逐条隔离和结果顺序不变；表驱动单元测试及 PostgreSQL 集成测试通过。
-- **关闭证据**：待补。
+- **关闭证据**：[S2-002](../09-execution/S2-002-lifecycle-and-batch-convergence.md)；`TestBatchActionRegistryCoversLifecycle` 锁定 5 个动作。
 
 #### DEF-008：统一审计失败语义
 
@@ -551,6 +551,7 @@
 | 2026-12-13 | 关闭 DEF-001（字段默认值）；剩余 32 项，P1 降为 15 项。 | [S3-007](../09-execution/S3-007-field-defaults.md) 冻结语义并补测试；UI Schema 暴露验证。 |
 | 2026-12-13 | 关闭 DEF-003（JSONB 唯一/索引）；剩余 31 项，P1 降为 14 项。 | [S4-006](../09-execution/S4-006-jsonb-unique-indexes.md) 与 [ADR-036](../02-architecture/adr/ADR-036-jsonb-unique-and-index-constraints.md)；真库唯一/索引验证。 |
 | 2026-12-13 | 关闭 DEF-006（metadata 扫描去重）；剩余 30 项，P1 降为 13 项。 | [S1-002](../09-execution/S1-002-metadata-scan-deduplication.md)；泛型 collectRows 收敛扫描逻辑。 |
+| 2026-12-13 | 关闭 DEF-004、DEF-007；剩余 28 项，P1 降为 11 项。 | [S2-002](../09-execution/S2-002-lifecycle-and-batch-convergence.md)；生命周期唯一流程与批处理动作表。 |
 | 2026-12-12 | 关闭 DEF-002（Outbox 死信隔离与人工重放）；剩余 34 项，P1 降为 16 项。 | [S6-005](../09-execution/S6-005-outbox-dead-letter.md) 与 [ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md) 交付；毒事件隔离、重放与指标集成测试通过。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |

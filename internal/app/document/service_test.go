@@ -626,6 +626,19 @@ func TestBatchReportsPerItemResults(t *testing.T) {
 	}
 }
 
+func TestBatchActionRegistryCoversLifecycle(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	actions := svc.batchActions()
+	for _, name := range []string{"submit", "cancel", "archive", "unarchive", "delete"} {
+		if actions[name] == nil {
+			t.Fatalf("batch action %q not registered", name)
+		}
+	}
+	if len(actions) != 5 {
+		t.Fatalf("unexpected action count %d", len(actions))
+	}
+}
+
 func TestLifecycleWritesAuditEvents(t *testing.T) {
 	auditWriter := &fakeAuditWriter{}
 	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository(), auditWriter)

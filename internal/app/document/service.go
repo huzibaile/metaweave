@@ -480,14 +480,12 @@ func (s *Service) transition(ctx context.Context, table *domain.ResourceTable, i
 		return nil, fmt.Errorf("%w: current status %d", ErrInvalidState, rec.DocStatus)
 	}
 	now := s.now().UTC()
-	if err := s.runInTx(ctx, func(ctx context.Context) error {
-		if err := s.records.SetDocStatus(ctx, table.TableName, id, from, to, expected, actor, now); err != nil {
-			return err
-		}
-		return s.writeAudit(ctx, actor, event, table.ResourceID, id,
-			map[string]any{"docstatus": from}, map[string]any{"docstatus": to})
-	}); err != nil {
-		return nil, mapRecordError(err)
+	if err := s.mutateLifecycle(ctx, table.ResourceID, id, actor, event,
+		map[string]any{"docstatus": from}, map[string]any{"docstatus": to},
+		func(ctx context.Context) error {
+			return s.records.SetDocStatus(ctx, table.TableName, id, from, to, expected, actor, now)
+		}); err != nil {
+		return nil, err
 	}
 	rec.DocStatus = to
 	rec.Version++
@@ -541,16 +539,13 @@ func (s *Service) Restore(ctx context.Context, table *domain.ResourceTable, id s
 	}
 	expected := rec.Version
 	now := s.now().UTC()
-	if err := s.runInTx(ctx, func(ctx context.Context) error {
-		if err := s.records.Restore(ctx, table.TableName, id, expected, actor, now); err != nil {
-			err = wrapRecordWriteError(err)
-			return err
-		}
-		return s.writeAudit(ctx, actor, "document.restore", table.ResourceID, id,
-			map[string]any{"docStatus": rec.DocStatus, "deletedAt": rec.DeletedAt},
-			map[string]any{"docStatus": rec.DocStatus})
-	}); err != nil {
-		return nil, mapRecordError(err)
+	if err := s.mutateLifecycle(ctx, table.ResourceID, id, actor, "document.restore",
+		map[string]any{"docStatus": rec.DocStatus, "deletedAt": rec.DeletedAt},
+		map[string]any{"docStatus": rec.DocStatus},
+		func(ctx context.Context) error {
+			return wrapRecordWriteError(s.records.Restore(ctx, table.TableName, id, expected, actor, now))
+		}); err != nil {
+		return nil, err
 	}
 	restored, err := s.Get(ctx, table, id)
 	if err != nil {
@@ -578,14 +573,12 @@ func (s *Service) loadForLifecycle(ctx context.Context, table *domain.ResourceTa
 
 func (s *Service) setArchived(ctx context.Context, table *domain.ResourceTable, rec *domain.Record, archived bool, expected int64, actor, event string) (*domain.Record, error) {
 	now := s.now().UTC()
-	if err := s.runInTx(ctx, func(ctx context.Context) error {
-		if err := s.records.SetArchived(ctx, table.TableName, rec.ID, archived, expected, actor, now); err != nil {
-			return err
-		}
-		before := map[string]any{"archived": rec.IsArchived()}
-		return s.writeAudit(ctx, actor, event, table.ResourceID, rec.ID, before, map[string]any{"archived": archived})
-	}); err != nil {
-		return nil, mapRecordError(err)
+	if err := s.mutateLifecycle(ctx, table.ResourceID, rec.ID, actor, event,
+		map[string]any{"archived": rec.IsArchived()}, map[string]any{"archived": archived},
+		func(ctx context.Context) error {
+			return s.records.SetArchived(ctx, table.TableName, rec.ID, archived, expected, actor, now)
+		}); err != nil {
+		return nil, err
 	}
 	if archived {
 		rec.ArchivedAt = &now
@@ -634,17 +627,15 @@ func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, a
 		}
 	}
 	now := s.now().UTC()
-	if err := s.runInTx(ctx, func(ctx context.Context) error {
-		if err := s.records.SoftDelete(ctx, table.TableName, id, actor, now); err != nil {
-			return err
-		}
-		if err := s.refreshParentAggregates(ctx, table, rec.Data, now, actor); err != nil {
-			return err
-		}
-		return s.writeAudit(ctx, actor, "document.delete", table.ResourceID, id,
-			map[string]any{"docstatus": rec.DocStatus}, nil)
-	}); err != nil {
-		return mapRecordError(err)
+	if err := s.mutateLifecycle(ctx, table.ResourceID, id, actor, "document.delete",
+		map[string]any{"docstatus": rec.DocStatus}, nil,
+		func(ctx context.Context) error {
+			if err := s.records.SoftDelete(ctx, table.TableName, id, actor, now); err != nil {
+				return err
+			}
+			return s.refreshParentAggregates(ctx, table, rec.Data, now, actor)
+		}); err != nil {
+		return err
 	}
 	rec.DeletedAt = &now
 	return nil
@@ -897,23 +888,13 @@ func (s *Service) Batch(ctx context.Context, table *domain.ResourceTable, action
 		return nil, fmt.Errorf("%w: expected 1-%d items, got %d", ErrBatchTooLarge, MaxBatchSize, len(items))
 	}
 	action = strings.ToLower(strings.TrimSpace(action))
+	run, ok := s.batchActions()[action]
+	if !ok {
+		return nil, fmt.Errorf("%w: unknown batch action %q", ErrInvalidBatchAction, action)
+	}
 	results := make([]domain.BatchResult, 0, len(items))
 	for _, item := range items {
-		var err error
-		switch action {
-		case "submit":
-			_, err = s.Submit(ctx, table, item.ID, item.Version, actor)
-		case "cancel":
-			_, err = s.Cancel(ctx, table, item.ID, item.Version, actor)
-		case "archive":
-			_, err = s.Archive(ctx, table, item.ID, item.Version, actor)
-		case "unarchive":
-			_, err = s.Unarchive(ctx, table, item.ID, item.Version, actor)
-		case "delete":
-			err = s.Delete(ctx, table, item.ID, actor)
-		default:
-			return nil, fmt.Errorf("%w: unknown batch action %q", ErrInvalidBatchAction, action)
-		}
+		err := run(ctx, table, item.ID, item.Version, actor)
 		res := domain.BatchResult{ID: item.ID, OK: err == nil}
 		if err != nil {
 			res.Error = err.Error()
@@ -921,6 +902,46 @@ func (s *Service) Batch(ctx context.Context, table *domain.ResourceTable, action
 		results = append(results, res)
 	}
 	return results, nil
+}
+
+// batchActions 以注册表形式声明批量动作，保持逐条独立事务、
+// 结果顺序与单项错误语义。
+func (s *Service) batchActions() map[string]func(context.Context, *domain.ResourceTable, string, int64, string) error {
+	return map[string]func(context.Context, *domain.ResourceTable, string, int64, string) error{
+		"submit": func(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) error {
+			_, err := s.Submit(ctx, table, id, version, actor)
+			return err
+		},
+		"cancel": func(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) error {
+			_, err := s.Cancel(ctx, table, id, version, actor)
+			return err
+		},
+		"archive": func(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) error {
+			_, err := s.Archive(ctx, table, id, version, actor)
+			return err
+		},
+		"unarchive": func(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) error {
+			_, err := s.Unarchive(ctx, table, id, version, actor)
+			return err
+		},
+		"delete": func(ctx context.Context, table *domain.ResourceTable, id string, _ int64, actor string) error {
+			return s.Delete(ctx, table, id, actor)
+		},
+	}
+}
+
+// mutateLifecycle 是生命周期写操作的唯一流程：在同一事务内
+// 执行状态迁移并尽力写审计，最后统一做错误分类。
+func (s *Service) mutateLifecycle(ctx context.Context, resourceID, targetID, actor, event string, before, after map[string]any, mutate func(context.Context) error) error {
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := mutate(ctx); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, actor, event, resourceID, targetID, before, after)
+	}); err != nil {
+		return mapRecordError(err)
+	}
+	return nil
 }
 
 func (s *Service) runInTx(ctx context.Context, fn func(context.Context) error) error {
@@ -954,6 +975,8 @@ func mapRecordError(err error) error {
 		return ErrVersionConflict
 	case errors.Is(err, domain.ErrArchived):
 		return ErrArchived
+	case errors.Is(err, domain.ErrDuplicateValue):
+		return ErrDuplicateValue
 	case errors.Is(err, domain.ErrInvalidState):
 		return ErrInvalidState
 	default:
