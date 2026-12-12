@@ -11,12 +11,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/action"
-	domainaudit "metaweave/internal/domain/audit"
-	domaindoc "metaweave/internal/domain/document"
-	domainperm "metaweave/internal/domain/permission"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/id"
+	domain "github.com/huzibaile/metaweave/internal/domain/action"
+	domainaudit "github.com/huzibaile/metaweave/internal/domain/audit"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/id"
 )
 
 // 常见错误。

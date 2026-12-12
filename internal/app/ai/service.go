@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	domain "metaweave/internal/domain/ai"
-	domainaudit "metaweave/internal/domain/audit"
-	domainperm "metaweave/internal/domain/permission"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/id"
-	"metaweave/internal/platform/jsonschema"
+	domain "github.com/huzibaile/metaweave/internal/domain/ai"
+	domainaudit "github.com/huzibaile/metaweave/internal/domain/audit"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/id"
+	"github.com/huzibaile/metaweave/internal/platform/jsonschema"
 )
 
 // 默认配额与限制。

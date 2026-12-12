@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	domainai "metaweave/internal/domain/ai"
-	"metaweave/internal/platform/metrics"
+	domainai "github.com/huzibaile/metaweave/internal/domain/ai"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
 
 type fakeProvider struct {

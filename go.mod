@@ -1,4 +1,4 @@
-module metaweave
+module github.com/huzibaile/metaweave
 
 go 1.27.0
 

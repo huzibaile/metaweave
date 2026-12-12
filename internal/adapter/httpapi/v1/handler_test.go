@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	appsaction "metaweave/internal/app/action"
-	appsvc "metaweave/internal/app/metadata"
-	domainaction "metaweave/internal/domain/action"
-	domainmeta "metaweave/internal/domain/metadata"
-	domainperm "metaweave/internal/domain/permission"
+	appsaction "github.com/huzibaile/metaweave/internal/app/action"
+	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
+	domainaction "github.com/huzibaile/metaweave/internal/domain/action"
+	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
 )
 
 type mockMetadataService struct {

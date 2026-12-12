@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	postgresaction "metaweave/internal/adapter/postgres/action"
-	actionsvc "metaweave/internal/app/action"
-	domainaction "metaweave/internal/domain/action"
-	"metaweave/internal/platform/metrics"
+	postgresaction "github.com/huzibaile/metaweave/internal/adapter/postgres/action"
+	actionsvc "github.com/huzibaile/metaweave/internal/app/action"
+	domainaction "github.com/huzibaile/metaweave/internal/domain/action"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
 
 func TestOutboxDeadLetterSweepReplayAndMetrics(t *testing.T) {

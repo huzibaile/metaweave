@@ -9,8 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/permission"
-	"metaweave/internal/platform/dbtx"
+	domain "github.com/huzibaile/metaweave/internal/domain/permission"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
 )
 
 // Repository 是基于 PostgreSQL 的权限仓储。

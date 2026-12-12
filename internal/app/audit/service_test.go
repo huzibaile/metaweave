@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"metaweave/internal/app/audit/audittest"
-	domain "metaweave/internal/domain/audit"
+	"github.com/huzibaile/metaweave/internal/app/audit/audittest"
+	domain "github.com/huzibaile/metaweave/internal/domain/audit"
 )
 
 func TestWriteAssignsIDAndTimestamp(t *testing.T) {

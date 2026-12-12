@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"metaweave/internal/app/permission/permissiontest"
-	domain "metaweave/internal/domain/permission"
+	"github.com/huzibaile/metaweave/internal/app/permission/permissiontest"
+	domain "github.com/huzibaile/metaweave/internal/domain/permission"
 )
 
 func TestDefaultDeny(t *testing.T) {

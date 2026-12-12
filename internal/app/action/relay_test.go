@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	domain "metaweave/internal/domain/action"
-	"metaweave/internal/platform/metrics"
+	domain "github.com/huzibaile/metaweave/internal/domain/action"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
 
 func TestRelayPollOncePublishesAndRecordsFailure(t *testing.T) {

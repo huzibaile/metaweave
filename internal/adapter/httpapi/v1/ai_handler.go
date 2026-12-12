@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	domainai "metaweave/internal/domain/ai"
+	domainai "github.com/huzibaile/metaweave/internal/domain/ai"
 )
 
 // AIService 是受控 AI 动作的应用服务。

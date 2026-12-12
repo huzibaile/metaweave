@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"metaweave/internal/domain/audit"
-	domain "metaweave/internal/domain/permission"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/id"
+	"github.com/huzibaile/metaweave/internal/domain/audit"
+	domain "github.com/huzibaile/metaweave/internal/domain/permission"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/id"
 )
 
 // 常见错误。

@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/audit"
-	"metaweave/internal/platform/dbtx"
+	domain "github.com/huzibaile/metaweave/internal/domain/audit"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
 )
 
 // Repository 是基于 PostgreSQL 的审计仓储。

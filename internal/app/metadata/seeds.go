@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	domain "metaweave/internal/domain/metadata"
+	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
 
 // SeedSink 在当前的安装事务中安装运行时种子对象（权限角色、授权、

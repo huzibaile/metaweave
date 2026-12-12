@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	retentionsvc "metaweave/internal/app/retention"
-	"metaweave/internal/domain/retention"
+	retentionsvc "github.com/huzibaile/metaweave/internal/app/retention"
+	"github.com/huzibaile/metaweave/internal/domain/retention"
 )
 
 type mockRetentionService struct {

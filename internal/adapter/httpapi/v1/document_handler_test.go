@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	appsdoc "metaweave/internal/app/document"
-	appsvc "metaweave/internal/app/metadata"
-	domaindoc "metaweave/internal/domain/document"
+	appsdoc "github.com/huzibaile/metaweave/internal/app/document"
+	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
 )
 
 type mockDocumentSchemaRepository struct{}

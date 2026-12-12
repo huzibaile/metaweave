@@ -9,19 +9,19 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	postgresai "metaweave/internal/adapter/postgres/ai"
-	postgresaudit "metaweave/internal/adapter/postgres/audit"
-	postgresdoc "metaweave/internal/adapter/postgres/document"
-	postgresmeta "metaweave/internal/adapter/postgres/metadata"
-	postgresperm "metaweave/internal/adapter/postgres/permission"
-	aisvc "metaweave/internal/app/ai"
-	auditsvc "metaweave/internal/app/audit"
-	docsvc "metaweave/internal/app/document"
-	appsvc "metaweave/internal/app/metadata"
-	permsvc "metaweave/internal/app/permission"
-	domainai "metaweave/internal/domain/ai"
-	domainmeta "metaweave/internal/domain/metadata"
-	domainperm "metaweave/internal/domain/permission"
+	postgresai "github.com/huzibaile/metaweave/internal/adapter/postgres/ai"
+	postgresaudit "github.com/huzibaile/metaweave/internal/adapter/postgres/audit"
+	postgresdoc "github.com/huzibaile/metaweave/internal/adapter/postgres/document"
+	postgresmeta "github.com/huzibaile/metaweave/internal/adapter/postgres/metadata"
+	postgresperm "github.com/huzibaile/metaweave/internal/adapter/postgres/permission"
+	aisvc "github.com/huzibaile/metaweave/internal/app/ai"
+	auditsvc "github.com/huzibaile/metaweave/internal/app/audit"
+	docsvc "github.com/huzibaile/metaweave/internal/app/document"
+	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
+	permsvc "github.com/huzibaile/metaweave/internal/app/permission"
+	domainai "github.com/huzibaile/metaweave/internal/domain/ai"
+	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
 )
 
 type stubCompleter struct {

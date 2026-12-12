@@ -3,7 +3,7 @@ package formula
 import (
 	"testing"
 
-	"metaweave/internal/platform/decimal"
+	"github.com/huzibaile/metaweave/internal/platform/decimal"
 )
 
 func evalExpr(t *testing.T, src string, ctx Context) any {

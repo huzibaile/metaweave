@@ -12,10 +12,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/document"
-	"metaweave/internal/domain/metadata"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/id"
+	domain "github.com/huzibaile/metaweave/internal/domain/document"
+	"github.com/huzibaile/metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/id"
 )
 
 // SchemaApplier 根据已发布的元数据创建物理表。

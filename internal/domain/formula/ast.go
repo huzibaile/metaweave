@@ -2,7 +2,7 @@
 package formula
 
 import (
-	"metaweave/internal/platform/decimal"
+	"github.com/huzibaile/metaweave/internal/platform/decimal"
 )
 
 // Node 是所有 AST 节点的接口。

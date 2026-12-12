@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	domain "metaweave/internal/domain/document"
-	"metaweave/internal/domain/formula"
-	"metaweave/internal/platform/id"
+	domain "github.com/huzibaile/metaweave/internal/domain/document"
+	"github.com/huzibaile/metaweave/internal/domain/formula"
+	"github.com/huzibaile/metaweave/internal/platform/id"
 )
 
 // 关系与引用相关错误。

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	domainai "metaweave/internal/domain/ai"
+	domainai "github.com/huzibaile/metaweave/internal/domain/ai"
 )
 
 func TestOpenAIProviderParsesStructuredOutput(t *testing.T) {

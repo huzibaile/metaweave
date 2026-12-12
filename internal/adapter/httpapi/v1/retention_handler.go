@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	retentionsvc "metaweave/internal/app/retention"
-	"metaweave/internal/domain/retention"
+	retentionsvc "github.com/huzibaile/metaweave/internal/app/retention"
+	"github.com/huzibaile/metaweave/internal/domain/retention"
 )
 
 // RetentionService 是保留期清理的用例入口。

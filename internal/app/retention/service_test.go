@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"metaweave/internal/domain/retention"
+	"github.com/huzibaile/metaweave/internal/domain/retention"
 )
 
 type fakeStore struct {

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	domain "metaweave/internal/domain/action"
-	domainaudit "metaweave/internal/domain/audit"
-	domaindoc "metaweave/internal/domain/document"
-	domainperm "metaweave/internal/domain/permission"
+	domain "github.com/huzibaile/metaweave/internal/domain/action"
+	domainaudit "github.com/huzibaile/metaweave/internal/domain/audit"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
 )
 
 type fakeRepo struct {

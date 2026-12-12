@@ -9,12 +9,12 @@ import (
 	"regexp"
 	"strings"
 
-	appsvc "metaweave/internal/app/metadata"
-	permsvc "metaweave/internal/app/permission"
-	domaindoc "metaweave/internal/domain/document"
-	domainmeta "metaweave/internal/domain/metadata"
-	domainperm "metaweave/internal/domain/permission"
-	"metaweave/internal/platform/auth"
+	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
+	permsvc "github.com/huzibaile/metaweave/internal/app/permission"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
+	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
+	"github.com/huzibaile/metaweave/internal/platform/auth"
 )
 
 // MetadataService 是元数据操作的应用服务。

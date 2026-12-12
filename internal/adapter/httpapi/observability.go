@@ -13,8 +13,8 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
-	"metaweave/internal/platform/id"
-	"metaweave/internal/platform/metrics"
+	"github.com/huzibaile/metaweave/internal/platform/id"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
 
 // requestIDKey 是请求上下文中请求标识的键。
@@ -30,7 +30,7 @@ func RequestID(ctx context.Context) string {
 // Prometheus 指标。指标标签只使用路由模板与状态码，
 // 避免把路径参数写入高基数标签。
 func withObservability(reg *metrics.Registry, next http.Handler) http.Handler {
-	tracer := otel.Tracer("metaweave/http")
+	tracer := otel.Tracer("github.com/huzibaile/metaweave/http")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		requestID := r.Header.Get("X-Request-ID")

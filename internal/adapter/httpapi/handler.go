@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"time"
 
-	"metaweave/internal/adapter/httpapi/v1"
-	"metaweave/internal/platform/auth"
-	"metaweave/internal/platform/metrics"
+	"github.com/huzibaile/metaweave/internal/adapter/httpapi/v1"
+	"github.com/huzibaile/metaweave/internal/platform/auth"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
 
 //go:embed console.html

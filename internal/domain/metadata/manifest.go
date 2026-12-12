@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"metaweave/internal/platform/semver"
+	"github.com/huzibaile/metaweave/internal/platform/semver"
 )
 
 // ManifestAPIVersion 是本构建唯一接受的 manifest apiVersion。

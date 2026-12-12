@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 
-	domain "metaweave/internal/domain/permission"
+	domain "github.com/huzibaile/metaweave/internal/domain/permission"
 )
 
 // Repository 是假的权限仓储。

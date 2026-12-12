@@ -7,14 +7,14 @@ import (
 	"errors"
 	"testing"
 
-	postgresaudit "metaweave/internal/adapter/postgres/audit"
-	postgresdoc "metaweave/internal/adapter/postgres/document"
-	postgresmeta "metaweave/internal/adapter/postgres/metadata"
-	auditsvc "metaweave/internal/app/audit"
-	docsvc "metaweave/internal/app/document"
-	appsvc "metaweave/internal/app/metadata"
-	domaindoc "metaweave/internal/domain/document"
-	domainmeta "metaweave/internal/domain/metadata"
+	postgresaudit "github.com/huzibaile/metaweave/internal/adapter/postgres/audit"
+	postgresdoc "github.com/huzibaile/metaweave/internal/adapter/postgres/document"
+	postgresmeta "github.com/huzibaile/metaweave/internal/adapter/postgres/metadata"
+	auditsvc "github.com/huzibaile/metaweave/internal/app/audit"
+	docsvc "github.com/huzibaile/metaweave/internal/app/document"
+	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
+	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
 
 func TestDocumentUniqueAndIndexedFields(t *testing.T) {

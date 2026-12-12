@@ -10,19 +10,19 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	postgresaction "metaweave/internal/adapter/postgres/action"
-	postgresaudit "metaweave/internal/adapter/postgres/audit"
-	postgresdoc "metaweave/internal/adapter/postgres/document"
-	postgresworkflow "metaweave/internal/adapter/postgres/workflow"
-	actionsvc "metaweave/internal/app/action"
-	auditsvc "metaweave/internal/app/audit"
-	docsvc "metaweave/internal/app/document"
-	workflowsvc "metaweave/internal/app/workflow"
-	domainaction "metaweave/internal/domain/action"
-	domaindoc "metaweave/internal/domain/document"
-	domainperm "metaweave/internal/domain/permission"
-	domainworkflow "metaweave/internal/domain/workflow"
-	"metaweave/internal/platform/metrics"
+	postgresaction "github.com/huzibaile/metaweave/internal/adapter/postgres/action"
+	postgresaudit "github.com/huzibaile/metaweave/internal/adapter/postgres/audit"
+	postgresdoc "github.com/huzibaile/metaweave/internal/adapter/postgres/document"
+	postgresworkflow "github.com/huzibaile/metaweave/internal/adapter/postgres/workflow"
+	actionsvc "github.com/huzibaile/metaweave/internal/app/action"
+	auditsvc "github.com/huzibaile/metaweave/internal/app/audit"
+	docsvc "github.com/huzibaile/metaweave/internal/app/document"
+	workflowsvc "github.com/huzibaile/metaweave/internal/app/workflow"
+	domainaction "github.com/huzibaile/metaweave/internal/domain/action"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
+	domainworkflow "github.com/huzibaile/metaweave/internal/domain/workflow"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
 
 // installFailingAudit 让 mw_audit 的插入在测试期间失败，

@@ -7,13 +7,13 @@ import (
 	"errors"
 	"testing"
 
-	postgresaudit "metaweave/internal/adapter/postgres/audit"
-	postgresdoc "metaweave/internal/adapter/postgres/document"
-	postgresworkflow "metaweave/internal/adapter/postgres/workflow"
-	auditsvc "metaweave/internal/app/audit"
-	appworkflow "metaweave/internal/app/workflow"
-	domaindoc "metaweave/internal/domain/document"
-	domainwf "metaweave/internal/domain/workflow"
+	postgresaudit "github.com/huzibaile/metaweave/internal/adapter/postgres/audit"
+	postgresdoc "github.com/huzibaile/metaweave/internal/adapter/postgres/document"
+	postgresworkflow "github.com/huzibaile/metaweave/internal/adapter/postgres/workflow"
+	auditsvc "github.com/huzibaile/metaweave/internal/app/audit"
+	appworkflow "github.com/huzibaile/metaweave/internal/app/workflow"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
+	domainwf "github.com/huzibaile/metaweave/internal/domain/workflow"
 )
 
 func TestWorkflowInstanceDisposedWithDocument(t *testing.T) {

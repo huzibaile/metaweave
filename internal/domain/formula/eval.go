@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"metaweave/internal/platform/decimal"
+	"github.com/huzibaile/metaweave/internal/platform/decimal"
 )
 
 // Evaluator 在上下文中对 AST 节点求值。

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	appswf "metaweave/internal/app/workflow"
-	domainwf "metaweave/internal/domain/workflow"
+	appswf "github.com/huzibaile/metaweave/internal/app/workflow"
+	domainwf "github.com/huzibaile/metaweave/internal/domain/workflow"
 )
 
 const testActorID = "11111111-1111-1111-1111-111111111111"

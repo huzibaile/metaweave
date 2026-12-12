@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"time"
 
-	domain "metaweave/internal/domain/action"
-	"metaweave/internal/platform/id"
-	"metaweave/internal/platform/metrics"
+	domain "github.com/huzibaile/metaweave/internal/domain/action"
+	"github.com/huzibaile/metaweave/internal/platform/id"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
 
 const deadLetteredMetric = "metaweave_outbox_dead_lettered_total"

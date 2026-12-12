@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"metaweave/internal/domain/audit"
-	domain "metaweave/internal/domain/document"
-	"metaweave/internal/domain/formula"
-	"metaweave/internal/domain/metadata"
-	"metaweave/internal/platform/decimal"
+	"github.com/huzibaile/metaweave/internal/domain/audit"
+	domain "github.com/huzibaile/metaweave/internal/domain/document"
+	"github.com/huzibaile/metaweave/internal/domain/formula"
+	"github.com/huzibaile/metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/platform/decimal"
 )
 
 type fakeSchemaRepository struct {

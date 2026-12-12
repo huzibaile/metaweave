@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"time"
 
-	domain "metaweave/internal/domain/audit"
-	"metaweave/internal/platform/id"
-	"metaweave/internal/platform/metrics"
+	domain "github.com/huzibaile/metaweave/internal/domain/audit"
+	"github.com/huzibaile/metaweave/internal/platform/id"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
 
 // Service 编排审计记录的创建。

@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"time"
 
-	domainmeta "metaweave/internal/domain/metadata"
-	domainperm "metaweave/internal/domain/permission"
-	domainwf "metaweave/internal/domain/workflow"
-	"metaweave/internal/platform/id"
+	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
+	domainwf "github.com/huzibaile/metaweave/internal/domain/workflow"
+	"github.com/huzibaile/metaweave/internal/platform/id"
 )
 
 // Sink 基于权限仓储和工作流仓储实现 metadata.SeedSink。

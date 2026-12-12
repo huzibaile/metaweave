@@ -4,7 +4,7 @@ package audittest
 import (
 	"context"
 
-	domain "metaweave/internal/domain/audit"
+	domain "github.com/huzibaile/metaweave/internal/domain/audit"
 )
 
 // Repository 是假的审计仓储。

@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"time"
 
-	"metaweave/internal/domain/retention"
-	"metaweave/internal/platform/metrics"
+	"github.com/huzibaile/metaweave/internal/domain/retention"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
 
 const (

@@ -9,9 +9,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/metadata"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/pgerr"
+	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/pgerr"
 )
 
 const (

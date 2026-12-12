@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sort"
 
-	domain "metaweave/internal/domain/metadata"
+	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
 
 // Repository 是假的元数据仓储。

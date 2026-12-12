@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"metaweave/internal/app/audit/audittest"
-	"metaweave/internal/app/metadata/metadatatest"
-	domain "metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/app/audit/audittest"
+	"github.com/huzibaile/metaweave/internal/app/metadata/metadatatest"
+	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
 
 func TestRegisterPackage(t *testing.T) {

@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/action"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/pgerr"
+	domain "github.com/huzibaile/metaweave/internal/domain/action"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/pgerr"
 )
 
 // uniqueViolation 是 PostgreSQL 中唯一约束冲突的 SQLSTATE。

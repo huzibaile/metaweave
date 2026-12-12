@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	appsdoc "metaweave/internal/app/document"
-	domaindoc "metaweave/internal/domain/document"
+	appsdoc "github.com/huzibaile/metaweave/internal/app/document"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
 )
 
 // DocumentSchemaRepository 解析物理表映射。

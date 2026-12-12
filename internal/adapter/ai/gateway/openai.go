@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	domainai "metaweave/internal/domain/ai"
+	domainai "github.com/huzibaile/metaweave/internal/domain/ai"
 )
 
 // openAIProvider 调用 OpenAI 兼容的 Chat Completions 接口。

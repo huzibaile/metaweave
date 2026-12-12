@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	domainmeta "metaweave/internal/domain/metadata"
+	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
 
 // installRecordResponse 是一条安装日志记录的 JSON 形式。

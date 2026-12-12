@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strings"
 
-	appsaction "metaweave/internal/app/action"
-	domainaction "metaweave/internal/domain/action"
+	appsaction "github.com/huzibaile/metaweave/internal/app/action"
+	domainaction "github.com/huzibaile/metaweave/internal/domain/action"
 )
 
 // ActionService 是受控业务动作的应用服务。

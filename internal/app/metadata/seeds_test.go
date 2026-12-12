@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"metaweave/internal/app/metadata/metadatatest"
-	domain "metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/app/metadata/metadatatest"
+	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
 
 type seedCall struct {

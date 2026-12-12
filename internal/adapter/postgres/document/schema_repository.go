@@ -9,8 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/document"
-	"metaweave/internal/platform/dbtx"
+	domain "github.com/huzibaile/metaweave/internal/domain/document"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
 )
 
 // SchemaRepository 使用 PostgreSQL 实现 domain.SchemaRepository。

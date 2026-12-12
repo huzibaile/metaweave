@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	postgresretention "metaweave/internal/adapter/postgres/retention"
+	postgresretention "github.com/huzibaile/metaweave/internal/adapter/postgres/retention"
 )
 
 func TestRetentionStoreDeletesOnlyExpiredTerminalData(t *testing.T) {

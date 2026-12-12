@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"metaweave/internal/domain/audit"
-	"metaweave/internal/platform/metrics"
+	"github.com/huzibaile/metaweave/internal/domain/audit"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
 
 type failingRepo struct{}

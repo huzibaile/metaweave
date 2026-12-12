@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"metaweave/internal/platform/auth"
+	"github.com/huzibaile/metaweave/internal/platform/auth"
 )
 
 const handlerTestSecret = "0123456789abcdef0123456789abcdef"

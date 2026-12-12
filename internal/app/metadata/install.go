@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"metaweave/internal/domain/audit"
-	domain "metaweave/internal/domain/metadata"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/id"
-	"metaweave/internal/platform/semver"
+	"github.com/huzibaile/metaweave/internal/domain/audit"
+	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/id"
+	"github.com/huzibaile/metaweave/internal/platform/semver"
 )
 
 // 安装生命周期错误。

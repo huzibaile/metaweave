@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"metaweave/internal/domain/audit"
-	domain "metaweave/internal/domain/document"
-	"metaweave/internal/domain/formula"
-	"metaweave/internal/domain/metadata"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/decimal"
-	"metaweave/internal/platform/id"
+	"github.com/huzibaile/metaweave/internal/domain/audit"
+	domain "github.com/huzibaile/metaweave/internal/domain/document"
+	"github.com/huzibaile/metaweave/internal/domain/formula"
+	"github.com/huzibaile/metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/decimal"
+	"github.com/huzibaile/metaweave/internal/platform/id"
 )
 
 // 常见错误。

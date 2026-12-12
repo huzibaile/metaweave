@@ -11,9 +11,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	postgresaction "metaweave/internal/adapter/postgres/action"
-	actionsvc "metaweave/internal/app/action"
-	domainaction "metaweave/internal/domain/action"
+	postgresaction "github.com/huzibaile/metaweave/internal/adapter/postgres/action"
+	actionsvc "github.com/huzibaile/metaweave/internal/app/action"
+	domainaction "github.com/huzibaile/metaweave/internal/domain/action"
 )
 
 func insertOutboxEvents(t *testing.T, pool *pgxpool.Pool, count int) []string {

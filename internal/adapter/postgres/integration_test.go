@@ -14,9 +14,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"metaweave/internal/adapter/httpapi"
-	"metaweave/internal/adapter/postgres"
-	"metaweave/migrations"
+	"github.com/huzibaile/metaweave/internal/adapter/httpapi"
+	"github.com/huzibaile/metaweave/internal/adapter/postgres"
+	"github.com/huzibaile/metaweave/migrations"
 )
 
 func TestMigrateIsRepeatableAndSerialized(t *testing.T) {
