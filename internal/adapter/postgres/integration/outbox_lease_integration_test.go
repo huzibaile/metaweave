@@ -138,7 +138,7 @@ func TestOutboxLeaseExpiryAndAttempts(t *testing.T) {
 		t.Fatalf("expired lease must be reclaimable, got %d", len(reclaimed))
 	}
 
-	if err := repo.MarkAttempt(ctx, ids[0], "worker-a"); err != nil {
+	if err := repo.MarkAttempt(ctx, ids[0], "relay-b"); err != nil {
 		t.Fatalf("mark attempt: %v", err)
 	}
 	retried, err := repo.ClaimUnpublished(ctx, 10, "relay-c", time.Minute, 10)
@@ -149,7 +149,7 @@ func TestOutboxLeaseExpiryAndAttempts(t *testing.T) {
 		t.Fatalf("expected only the failed event to be reclaimable with attempts=1, got %+v", retried)
 	}
 
-	if err := repo.MarkPublished(ctx, retried[0].ID, "worker-a", time.Now()); err != nil {
+	if err := repo.MarkPublished(ctx, retried[0].ID, "relay-c", time.Now()); err != nil {
 		t.Fatalf("mark published: %v", err)
 	}
 	if remaining, err := repo.ClaimUnpublished(ctx, 10, "relay-c", time.Minute, 1); err != nil || len(remaining) != 0 {
