@@ -117,6 +117,8 @@
 - [S6-004 HTTP 主体认证](docs/09-execution/S6-004-http-authentication.md)
 - [S6-005 Outbox 死信隔离与重放](docs/09-execution/S6-005-outbox-dead-letter.md)
 - [S6-006 审计、执行记录与 Outbox 保留期清理](docs/09-execution/S6-006-data-retention.md)
+- [S6-008 OIDC/JWKS 认证](docs/09-execution/S6-008-oidc-jwks-authentication.md)
+- [S6-009 AI 动作离线评测](docs/09-execution/S6-009-ai-offline-eval.md)
 - [S7-001 字段级读写权限与脱敏](docs/09-execution/S7-001-field-level-permissions.md)
 - [S7-002 元数据发布快照 DTO 化](docs/09-execution/S7-002-metadata-snapshot-dto.md)
 - [S7-003 包结构弃用与删除](docs/09-execution/S7-003-package-structure-deprecation-and-removal.md)

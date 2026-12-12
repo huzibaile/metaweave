@@ -19,6 +19,11 @@ link-check:
 	$(GO) run ./scripts/linkcheck
 
 # 需要网络拉取 govulncheck；CI 与发布前执行。
+# 离线评测：需要 METAWEAVE_EVAL_BASE_URL / METAWEAVE_EVAL_MODEL / METAWEAVE_EVAL_API_KEY。
+ai-eval:
+	go run ./cmd/metaweave-eval -suite samples/ai-eval/ticket-classification.json \
+		-base-url "$${METAWEAVE_EVAL_BASE_URL}" -model "$${METAWEAVE_EVAL_MODEL}"
+
 vuln:
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
