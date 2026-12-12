@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **40 项**（DEF-020、DEF-037 已关闭，余 38 项）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数。未关闭项优先级为 P0 3 项、P1 19 项、P2 16 项。
+当前基线共 **42 项**（DEF-008、DEF-011、DEF-014、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 35 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 18 项、P2 16 项（含 1 项部分完成计入 P1）。
 
 ## 2. 统一管理规则
 
@@ -66,13 +66,13 @@
 | DEF-005 | 元数据快照 DTO 化 | 可维护性 | P1 | 待排期 |
 | DEF-006 | metadata 仓储 Scan 去重 | 可维护性 | P1 | 待排期 |
 | DEF-007 | 批次 action 表驱动 | 可维护性 | P1 | 待排期 |
-| DEF-008 | 统一审计失败语义 | 契约/审计 | P0 | 待决策 |
+| DEF-008 | 统一审计失败语义 | 契约/审计 | P0 | 已关闭（S6-003） |
 | DEF-009 | 真实认证与可信主体 | 安全 | P0 | 待决策 |
 | DEF-010 | 数据范围策略运行时求值 | 安全 | P0 | 待决策 |
 | DEF-011 | 软删除恢复与已删除记录查询 | 生命周期 | P1 | 已关闭（S3-005） |
 | DEF-012 | 软删除保留期与物理清理 | 数据治理 | P2 | 待决策 |
 | DEF-013 | 外部 MQ/Webhook 真实投递 | 集成 | P2 | 待排期 |
-| DEF-014 | Outbox 多实例协调与消费者幂等 | 可靠性 | P1 | 待排期 |
+| DEF-014 | Outbox 多实例协调与消费者幂等 | 可靠性 | P1 | 已关闭（S6-002） |
 | DEF-015 | 审计、执行记录与 Outbox 保留策略 | 数据治理 | P2 | 待决策 |
 | DEF-016 | 工作流定义的包版本化与跨环境同步 | 工作流 | P2 | 待决策 |
 | DEF-017 | 流程任务分配、审批路由与超时升级 | 工作流 | P2 | 待决策 |
@@ -99,6 +99,8 @@
 | DEF-038 | 多文件目录制品安装 | 包管理 | P2 | 待排期 |
 | DEF-039 | 公式计算结果的存储精度 | 数据模型 | P2 | 待决策 |
 | DEF-040 | 公式语言缺少日期时间函数 | 数据模型 | P2 | 待决策 |
+| DEF-041 | 设计态 AI 生成与人工审批流 | AI | P1 | 待排期 |
+| DEF-042 | AI 运营证据：RAG、工具执行与评测告警 | AI | P1 | 待排期 |
 
 ## 4. 事项明细
 
@@ -182,7 +184,7 @@
 - **代码证据**：`internal/app/document/service.go` 的 `writeAudit`、`internal/app/workflow/service.go` 的 `writeAudit` 及对应测试。
 - **复查时机**：立即；下一次发布或任何依赖审计追责的上线前必须关闭。
 - **完成判据**：按管理、动作、工作流和生命周期操作明确 fail-closed/best-effort 边界及补偿监控；通过新 ADR 或正式修订统一口径；代码、测试、实施文档和追踪矩阵无相互矛盾；故障注入测试证明所选语义。
-- **关闭证据**：待补。
+- **关闭证据**：已由 [ADR-031](../02-architecture/adr/ADR-031-audit-failure-semantics.md) 统一口径（取代 ADR-019 中“管理操作审计失败不阻断”条款）；文档/工作流/动作/权限/元数据/AI 的状态变更与审计同事务，拒绝类与补偿记录为 best-effort；审计失败记录 `metaweave_audit_write_failures_total{resource_kind}`；`TestAuditFailureAbortsLifecycle`、`TestAuditFailureAbortsTransition`、`TestWriteReportsMetricsOnFailure` 与集成测试 `TestAuditFailureFailClosedAndMeasured` 通过；见 [S6-003](../09-execution/S6-003-audit-failure-semantics.md)。见提交 `feat(s6)`。
 
 ### 4.2 安全、数据与可靠性遗留
 
@@ -239,7 +241,7 @@
 - **现状与暂缓原因**：进程内中继适用于单实例；多副本会重复投递，消费者幂等只能降低影响，不能替代协调和运维规范。
 - **复查时机**：服务副本数大于 1、消费者扩容或 S5 外部投递实施前。
 - **完成判据**：选定租约/选主/数据库抢占或 MQ 方案；事件 ID 与消费者幂等键稳定；并发中继测试证明无事件卡死且重复可正确处理；部署和告警文档同步。
-- **关闭证据**：待补。
+- **关闭证据**：S6-002 采用数据库租约抢占（`FOR UPDATE SKIP LOCKED` + `lease_expires_at`/`leased_by`）；[ADR-030](../02-architecture/adr/ADR-030-outbox-multi-instance-lease.md) 与 [S6-002](../09-execution/S6-002-outbox-multi-instance-lease.md) 交付；真库测试覆盖双中继并发不重复领取、租约过期重领、失败释放租约、耗尽事件不再投递；消费者幂等仍以事件 ID 为键。
 
 #### DEF-015：审计、执行记录与 Outbox 保留策略
 
@@ -492,6 +494,26 @@
 - **完成判据**：冻结日期时间类型与函数语义（时区、精度、边界）；公式求值、文档服务与 UI Schema 支持；测试覆盖跨日、DST 与空值；ADR 与追踪矩阵同步。
 - **关闭证据**：待补。
 
+#### DEF-041：设计态 AI 生成与人工审批流
+
+- **责任角色**：产品负责人、架构负责人、开发负责人。
+- **来源**：[S6-001 模型网关与受控 AI 动作](../09-execution/S6-001-ai-gateway.md) 边界记录。
+- **现状与暂缓原因**：S6-001 已交付运行态 AI 动作注册、模型网关、权限/配额/幂等/降级与审计，但 AI-001 验收要求的设计态能力——自然语言生成实体/字段/公式/流程草稿、差异预览、人工确认后发布——尚未实现。该链路涉及设计器界面、草稿版本与发布审批，超出当前后端范围。
+- **代码证据**：`internal/app/ai/service.go`、`internal/adapter/ai/gateway`、`docs/02-architecture/ai-architecture.md` 第 3 节。
+- **复查时机**：启动低代码设计器/建模 UI，或准备 AI-001 验收时。
+- **完成判据**：生成→差异预览→人工确认→草稿落库→发布审批全链路可追踪；记录模型、Prompt 版本、审批人与确认内容；测试覆盖拒绝、篡改、超时与越权；追踪矩阵与实施文档同步。
+- **关闭证据**：待补。
+
+#### DEF-042：AI 运营证据：RAG、工具执行与评测告警
+
+- **责任角色**：架构负责人、安全负责人、运维负责人。
+- **来源**：[S6-001 模型网关与受控 AI 动作](../09-execution/S6-001-ai-gateway.md) 边界记录。
+- **现状与暂缓原因**：S6-001 只覆盖对话/结构化生成的最小闭环；RAG/知识库、工具白名单执行、异步慢任务、离线评测集、降级告警与独立降级记录均未实现，无法满足 AI-001 的发布/运维证据要求。RAG 还依赖文档 ACL 与检索过滤，需与权限演进一并设计。
+- **代码证据**：`internal/adapter/ai/gateway/client.go`、`internal/app/ai/service.go`、`internal/platform/metrics`。
+- **复查时机**：接入知识问答、工具调用或准备 AI-001 发布验收时。
+- **完成判据**：检索按主体权限过滤且引用不越权；工具执行有白名单、参数范围与循环上限；评测集与离线评测可重复；降级/超时/配额有指标、告警与独立记录；文档、ADR 与追踪矩阵同步。
+- **关闭证据**：待补。
+
 ## 5. 新事项模板
 
 复制以下结构，使用下一个未占用的 `DEF-NNN`；不得直接保留模板中的说明文字作为正式条目。
@@ -519,5 +541,8 @@
 | 2026-12-10 | 补登 DEF-035～DEF-038（包签名/SBOM/仓库、Contract 结构删除、包内权限与工作流种子、多文件目录制品）；基线更新为 38 项。 | [ADR-024](../02-architecture/adr/ADR-024-s4-package-manifest-and-installation.md) 与 [S4-001](../09-execution/S4-001-package-manifest-and-installation.md) 非目标落地登记。 |
 | 2026-12-10 | 补登 DEF-039（公式计算结果存储精度）；基线更新为 39 项。 | [S4-004 采购样板](../09-execution/S4-004-purchase-request-sample.md) 交付记录。 |
 | 2026-12-10 | 补登 DEF-040（公式语言缺少日期时间函数）；基线更新为 40 项，P2 16 项。 | [S4-005 设备维修样板](../09-execution/S4-005-repair-ticket-sample.md) 交付记录（SLA 只能存目标分钟数）。 |
+| 2026-12-12 | 关闭 DEF-014（Outbox 多实例协调与消费者幂等）；剩余 36 项。 | [S6-002](../09-execution/S6-002-outbox-multi-instance-lease.md) 与 [ADR-030](../02-architecture/adr/ADR-030-outbox-multi-instance-lease.md) 交付。 |
+| 2026-12-12 | 关闭 DEF-008（统一审计失败语义）；剩余 35 项，P0 降为 2 项。 | [S6-003](../09-execution/S6-003-audit-failure-semantics.md) 与 [ADR-031](../02-architecture/adr/ADR-031-audit-failure-semantics.md) 交付；故障注入测试通过。 |
+| 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |
 | 2026-12-10 | 关闭 DEF-037（包内权限与工作流种子分发）；剩余 36 项。 | [S4-003](../09-execution/S4-003-package-seeds.md) 与 [ADR-026](../02-architecture/adr/ADR-026-s4-package-seeds.md) 交付。 |

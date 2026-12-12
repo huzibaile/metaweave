@@ -74,10 +74,14 @@ func (s *Service) RegisterPackage(ctx context.Context, p domain.Package, actor s
 	p.ID = id.New()
 	p.CreatedAt = s.now()
 	p.UpdatedAt = p.CreatedAt
-	if err := s.repo.CreatePackage(ctx, &p); err != nil {
+	if err := dbtx.RunInTxOn(ctx, s.repo, func(ctx context.Context) error {
+		if err := s.repo.CreatePackage(ctx, &p); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, actor, "package.register", audit.ResourceKindPackage, p.ID, audit.EffectAllow, nil, packageToMap(p), "")
+	}); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, "package.register", audit.ResourceKindPackage, p.ID, audit.EffectAllow, nil, packageToMap(p), "")
 	return &p, nil
 }
 
@@ -89,10 +93,14 @@ func (s *Service) RegisterResource(ctx context.Context, r domain.Resource, actor
 	r.ID = id.New()
 	r.CreatedAt = s.now()
 	r.UpdatedAt = r.CreatedAt
-	if err := s.repo.CreateResource(ctx, &r); err != nil {
+	if err := dbtx.RunInTxOn(ctx, s.repo, func(ctx context.Context) error {
+		if err := s.repo.CreateResource(ctx, &r); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, actor, "resource.register", audit.ResourceKindResource, r.ID, audit.EffectAllow, nil, resourceToMap(r), "")
+	}); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, "resource.register", audit.ResourceKindResource, r.ID, audit.EffectAllow, nil, resourceToMap(r), "")
 	return &r, nil
 }
 
@@ -104,10 +112,14 @@ func (s *Service) RegisterField(ctx context.Context, f domain.Field, actor strin
 	f.ID = id.New()
 	f.CreatedAt = s.now()
 	f.UpdatedAt = f.CreatedAt
-	if err := s.repo.CreateField(ctx, &f); err != nil {
+	if err := dbtx.RunInTxOn(ctx, s.repo, func(ctx context.Context) error {
+		if err := s.repo.CreateField(ctx, &f); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, actor, "field.register", audit.ResourceKindField, f.ID, audit.EffectAllow, nil, fieldToMap(f), "")
+	}); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, "field.register", audit.ResourceKindField, f.ID, audit.EffectAllow, nil, fieldToMap(f), "")
 	return &f, nil
 }
 
@@ -164,11 +176,10 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 				}
 			}
 		}
-		s.writeAudit(ctx, actor, "package.publish", audit.ResourceKindPackage, packageID, audit.EffectAllow, nil, map[string]any{
+		return s.writeAudit(ctx, actor, "package.publish", audit.ResourceKindPackage, packageID, audit.EffectAllow, nil, map[string]any{
 			"version":    version,
 			"revisionId": rev.ID,
 		}, "")
-		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -563,11 +574,11 @@ func relationToMap(r domain.Relation) map[string]any {
 	}
 }
 
-func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceKind, resourceID, effect string, before, after map[string]any, msg string) {
+func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceKind, resourceID, effect string, before, after map[string]any, msg string) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Write(ctx, audit.Record{
+	return s.audit.Write(ctx, audit.Record{
 		Timestamp:    s.now(),
 		PrincipalID:  principalID,
 		Action:       action,

@@ -74,6 +74,16 @@ func (r *fakeRepo) ListUnpublished(ctx context.Context, limit int) ([]domain.Eve
 	return out, nil
 }
 
+func (r *fakeRepo) ClaimUnpublished(ctx context.Context, limit int, worker string, lease time.Duration, maxAttempts int) ([]domain.Event, error) {
+	var out []domain.Event
+	for _, e := range r.events {
+		if e.PublishedAt == nil && e.Attempts < maxAttempts && len(out) < limit {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeRepo) MarkPublished(ctx context.Context, id string, at time.Time) error {
 	for i := range r.events {
 		if r.events[i].ID == id {

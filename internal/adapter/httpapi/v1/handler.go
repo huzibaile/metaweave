@@ -51,6 +51,7 @@ type Services struct {
 	Permission PermissionService
 	Documents  DocumentServices
 	Actions    ActionService
+	AI         AIService
 	Workflows  WorkflowService
 }
 
@@ -61,6 +62,7 @@ type Handler struct {
 	permission PermissionService
 	documents  DocumentServices
 	actions    ActionService
+	ai         AIService
 	workflows  WorkflowService
 }
 
@@ -72,6 +74,7 @@ func NewHandler(services Services) http.Handler {
 		permission: services.Permission,
 		documents:  services.Documents,
 		actions:    services.Actions,
+		ai:         services.AI,
 		workflows:  services.Workflows,
 	}
 
@@ -100,6 +103,9 @@ func NewHandler(services Services) http.Handler {
 
 	// 动作端点
 	h.registerActionRoutes()
+
+	// 受控 AI 端点
+	h.registerAIRoutes()
 
 	// 工作流端点
 	h.registerWorkflowRoutes()

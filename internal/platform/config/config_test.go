@@ -131,3 +131,63 @@ func environment(values map[string]string) func(string) (string, bool) {
 		return value, ok
 	}
 }
+
+func TestLoadAIProviders(t *testing.T) {
+	cfg, err := load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL":        validDatabaseURL,
+		"METAWEAVE_AI_GATEWAY_TIMEOUT":  "8s",
+		"METAWEAVE_AI_CIRCUIT_COOLDOWN": "20s",
+		"METAWEAVE_AI_PROVIDERS": `[{
+			"name":"openai",
+			"baseUrl":"https://api.openai.com/v1",
+			"apiKey":"sk-test",
+			"models":{"chat":"gpt-4o-mini","classification":"gpt-4o-mini"},
+			"allowedDataClasses":["public","internal","internal"],
+			"timeout":"6s",
+			"maxRetries":2
+		}]`,
+	}))
+	if err != nil {
+		t.Fatalf("load ai providers: %v", err)
+	}
+	if cfg.AIGatewayTimeout != 8*time.Second || cfg.AICircuitCooldown != 20*time.Second {
+		t.Fatalf("unexpected ai defaults: %+v", cfg)
+	}
+	if len(cfg.AIProviders) != 1 {
+		t.Fatalf("expected one provider, got %d", len(cfg.AIProviders))
+	}
+	provider := cfg.AIProviders[0]
+	if provider.Name != "openai" || provider.Models["chat"] != "gpt-4o-mini" || provider.Timeout != 6*time.Second || provider.MaxRetries != 2 {
+		t.Fatalf("unexpected provider: %+v", provider)
+	}
+	if len(provider.AllowedDataClasses) != 2 {
+		t.Fatalf("expected deduplicated classes, got %#v", provider.AllowedDataClasses)
+	}
+}
+
+func TestLoadRejectsInvalidAIProviders(t *testing.T) {
+	cases := []struct {
+		name     string
+		value    string
+		expected string
+	}{
+		{"invalid json", `[`, "valid JSON"},
+		{"missing name", `[{"name":"","baseUrl":"https://x","models":{"chat":"m"}}]`, "name is required"},
+		{"bad url", `[{"name":"a","baseUrl":"ftp://x","models":{"chat":"m"}}]`, "baseUrl"},
+		{"empty models", `[{"name":"a","baseUrl":"https://x","models":{}}]`, "models must not be empty"},
+		{"bad class", `[{"name":"a","baseUrl":"https://x","models":{"chat":"m"},"allowedDataClasses":["secret"]}]`, "unknown class"},
+		{"bad timeout", `[{"name":"a","baseUrl":"https://x","models":{"chat":"m"},"timeout":"-1s"}]`, "timeout"},
+		{"duplicate", `[{"name":"a","baseUrl":"https://x","models":{"chat":"m"}},{"name":"a","baseUrl":"https://y","models":{"chat":"m"}}]`, "duplicate"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := load(environment(map[string]string{
+				"METAWEAVE_DATABASE_URL": validDatabaseURL,
+				"METAWEAVE_AI_PROVIDERS": tc.value,
+			}))
+			if err == nil || !strings.Contains(err.Error(), tc.expected) {
+				t.Fatalf("expected error containing %q, got %v", tc.expected, err)
+			}
+		})
+	}
+}

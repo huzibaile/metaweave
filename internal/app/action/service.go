@@ -121,10 +121,14 @@ func (s *Service) RegisterAction(ctx context.Context, a domain.Action, actor str
 	a.Enabled = true
 	a.CreatedAt = s.now()
 	a.UpdatedAt = a.CreatedAt
-	if err := s.repo.CreateAction(ctx, &a); err != nil {
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.CreateAction(ctx, &a); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, actor, "action.register", a.ResourceID, domainaudit.EffectAllow, "", map[string]any{"name": a.Name, "kind": string(a.Kind)})
+	}); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, "action.register", a.ResourceID, domainaudit.EffectAllow, "", map[string]any{"name": a.Name, "kind": string(a.Kind)})
 	return &a, nil
 }
 
@@ -160,7 +164,9 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 		return nil, fmt.Errorf("authorize action: %w", err)
 	}
 	if !decision.Allowed {
-		s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, domainaudit.EffectDeny, "forbidden", map[string]any{"name": action.Name})
+		// 拒绝类审计是 best-effort：操作已被拒绝，审计失败
+		// 不能把 403 改写成 500；失败由审计服务记录日志与指标。
+		_ = s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, domainaudit.EffectDeny, "forbidden", map[string]any{"name": action.Name})
 		return nil, ErrForbidden
 	}
 
@@ -214,15 +220,15 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 			return err
 		}
 		// 将审计记录与执行一并提交，确保一次成功的动作
-		// 绝不会缺少审计轨迹。
-		s.writeAudit(txCtx, principalID, "action.execute", action.ResourceID, domainaudit.EffectAllow, "", map[string]any{"name": action.Name, "executionId": execution.ID})
-		return nil
+		// 绝不会缺少审计轨迹（ADR-031）。
+		return s.writeAudit(txCtx, principalID, "action.execute", action.ResourceID, domainaudit.EffectAllow, "", map[string]any{"name": action.Name, "executionId": execution.ID})
 	})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			// 执行记录会随事务一起回滚，因此
 			// 审计记录不得引用它。
-			s.writeAudit(context.WithoutCancel(ctx), principalID, "action.execute", action.ResourceID, domainaudit.EffectTimeout, "deadline exceeded", map[string]any{"name": action.Name})
+			// 事务已回滚，补偿记录只能 best-effort。
+			_ = s.writeAudit(context.WithoutCancel(ctx), principalID, "action.execute", action.ResourceID, domainaudit.EffectTimeout, "deadline exceeded", map[string]any{"name": action.Name})
 			return nil, fmt.Errorf("%w: %w", ErrActionTimeout, context.DeadlineExceeded)
 		}
 		if errors.Is(err, domain.ErrIdempotencyConflict) && idempotencyKey != "" {
@@ -232,7 +238,8 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 			}
 			return nil, ErrIdempotencyConflict
 		}
-		s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, domainaudit.EffectError, err.Error(), map[string]any{"name": action.Name})
+		// 事务已回滚，失败记录 best-effort。
+		_ = s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, domainaudit.EffectError, err.Error(), map[string]any{"name": action.Name})
 		return nil, err
 	}
 
@@ -305,11 +312,11 @@ func (s *Service) dispatch(ctx context.Context, action *domain.Action, principal
 	return nil, ErrUnknownKind
 }
 
-func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, effect, message string, after map[string]any) {
+func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, effect, message string, after map[string]any) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Write(ctx, domainaudit.Record{
+	return s.audit.Write(ctx, domainaudit.Record{
 		PrincipalID:  principalID,
 		Action:       action,
 		ResourceKind: domainaudit.ResourceKindAction,

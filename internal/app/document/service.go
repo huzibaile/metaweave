@@ -117,8 +117,7 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 		if err := s.refreshParentAggregates(ctx, table, scalars, now, input.Actor); err != nil {
 			return err
 		}
-		s.writeAudit(ctx, input.Actor, "document.create", table.ResourceID, rec.ID, nil, auditDataWithCounts(rec.Data, prepared))
-		return nil
+		return s.writeAudit(ctx, input.Actor, "document.create", table.ResourceID, rec.ID, nil, auditDataWithCounts(rec.Data, prepared))
 	}); err != nil {
 		return nil, err
 	}
@@ -445,8 +444,7 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 		if err := s.refreshParentAggregates(ctx, table, rec.Data, now, input.Actor); err != nil {
 			return err
 		}
-		s.writeAudit(ctx, input.Actor, "document.update", table.ResourceID, rec.ID, before, auditDataWithCounts(rec.Data, nil))
-		return nil
+		return s.writeAudit(ctx, input.Actor, "document.update", table.ResourceID, rec.ID, before, auditDataWithCounts(rec.Data, nil))
 	}); err != nil {
 		return nil, err
 	}
@@ -482,9 +480,8 @@ func (s *Service) transition(ctx context.Context, table *domain.ResourceTable, i
 		if err := s.records.SetDocStatus(ctx, table.TableName, id, from, to, expected, actor, now); err != nil {
 			return err
 		}
-		s.writeAudit(ctx, actor, event, table.ResourceID, id,
+		return s.writeAudit(ctx, actor, event, table.ResourceID, id,
 			map[string]any{"docstatus": from}, map[string]any{"docstatus": to})
-		return nil
 	}); err != nil {
 		return nil, mapRecordError(err)
 	}
@@ -544,10 +541,9 @@ func (s *Service) Restore(ctx context.Context, table *domain.ResourceTable, id s
 		if err := s.records.Restore(ctx, table.TableName, id, expected, actor, now); err != nil {
 			return err
 		}
-		s.writeAudit(ctx, actor, "document.restore", table.ResourceID, id,
+		return s.writeAudit(ctx, actor, "document.restore", table.ResourceID, id,
 			map[string]any{"docStatus": rec.DocStatus, "deletedAt": rec.DeletedAt},
 			map[string]any{"docStatus": rec.DocStatus})
-		return nil
 	}); err != nil {
 		return nil, mapRecordError(err)
 	}
@@ -582,8 +578,7 @@ func (s *Service) setArchived(ctx context.Context, table *domain.ResourceTable, 
 			return err
 		}
 		before := map[string]any{"archived": rec.IsArchived()}
-		s.writeAudit(ctx, actor, event, table.ResourceID, rec.ID, before, map[string]any{"archived": archived})
-		return nil
+		return s.writeAudit(ctx, actor, event, table.ResourceID, rec.ID, before, map[string]any{"archived": archived})
 	}); err != nil {
 		return nil, mapRecordError(err)
 	}
@@ -641,9 +636,8 @@ func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, a
 		if err := s.refreshParentAggregates(ctx, table, rec.Data, now, actor); err != nil {
 			return err
 		}
-		s.writeAudit(ctx, actor, "document.delete", table.ResourceID, id,
+		return s.writeAudit(ctx, actor, "document.delete", table.ResourceID, id,
 			map[string]any{"docstatus": rec.DocStatus}, nil)
-		return nil
 	}); err != nil {
 		return mapRecordError(err)
 	}
@@ -852,11 +846,11 @@ func (s *Service) runInTx(ctx context.Context, fn func(context.Context) error) e
 
 // writeAudit 尽力记录一次管理动作。审计失败由审计服务
 // 记录日志，绝不中断业务操作。
-func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, targetID string, before, after map[string]any) {
+func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, targetID string, before, after map[string]any) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Write(ctx, audit.Record{
+	return s.audit.Write(ctx, audit.Record{
 		Timestamp:    s.now().UTC(),
 		PrincipalID:  principalID,
 		Action:       action,

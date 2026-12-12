@@ -270,7 +270,7 @@ func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceI
 	if s.audit == nil {
 		return nil
 	}
-	_ = s.audit.Write(ctx, audit.Record{
+	return s.audit.Write(ctx, audit.Record{
 		Timestamp:    s.now(),
 		PrincipalID:  principalID,
 		Action:       action,
@@ -281,5 +281,4 @@ func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceI
 		After:        after,
 		Message:      targetID,
 	})
-	return nil
 }

@@ -656,18 +656,16 @@ func TestLifecycleWritesAuditEvents(t *testing.T) {
 	}
 }
 
-func TestAuditFailureDoesNotAbortLifecycle(t *testing.T) {
-	auditWriter := &fakeAuditWriter{failWith: errors.New("audit down")}
+func TestAuditFailureAbortsLifecycle(t *testing.T) {
+	auditWriter := &fakeAuditWriter{}
 	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository(), auditWriter)
 	table := lifecycleTable()
 	ctx := context.Background()
 	rec := createLifecycleDoc(t, svc, table)
 
-	if _, err := svc.Submit(ctx, table, rec.ID, rec.Version, "admin"); err != nil {
-		t.Fatalf("expected submit to succeed despite audit failure, got %v", err)
-	}
-	if got, err := svc.Get(ctx, table, rec.ID); err != nil || got.DocStatus != domain.DocStatusSubmitted {
-		t.Fatalf("expected document submitted, got %+v err=%v", got, err)
+	auditWriter.failWith = errors.New("audit down")
+	if _, err := svc.Submit(ctx, table, rec.ID, rec.Version, "admin"); err == nil {
+		t.Fatal("expected submit to fail when audit is unavailable")
 	}
 }
 

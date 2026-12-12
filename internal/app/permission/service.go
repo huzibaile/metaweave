@@ -64,10 +64,14 @@ func (s *Service) CreatePrincipal(ctx context.Context, p domain.Principal) (*dom
 	p.ID = id.New()
 	p.CreatedAt = s.now()
 	p.UpdatedAt = p.CreatedAt
-	if err := s.repo.CreatePrincipal(ctx, &p); err != nil {
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.CreatePrincipal(ctx, &p); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, "permission.create_principal", audit.ResourceKindPrincipal, p.ID, "", map[string]any{"name": p.Name})
+	}); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, "permission.create_principal", audit.ResourceKindPrincipal, p.ID, "", map[string]any{"name": p.Name})
 	return &p, nil
 }
 
@@ -79,10 +83,14 @@ func (s *Service) CreateRole(ctx context.Context, r domain.Role) (*domain.Role, 
 	r.ID = id.New()
 	r.CreatedAt = s.now()
 	r.UpdatedAt = r.CreatedAt
-	if err := s.repo.CreateRole(ctx, &r); err != nil {
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.CreateRole(ctx, &r); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, "permission.create_role", audit.ResourceKindRole, r.ID, "", map[string]any{"name": r.Name})
+	}); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, "permission.create_role", audit.ResourceKindRole, r.ID, "", map[string]any{"name": r.Name})
 	return &r, nil
 }
 
@@ -98,12 +106,13 @@ func (s *Service) AssignRole(ctx context.Context, principalID, roleID, actor str
 		CreatedAt:   s.now(),
 		CreatedBy:   actor,
 	}
-	if err := s.repo.AssignRole(ctx, &a); err != nil {
-		return err
-	}
-	s.writeAudit(ctx, "permission.assign_role", audit.ResourceKindRole, roleID, actor,
-		map[string]any{"principalId": principalID, "roleId": roleID})
-	return nil
+	return s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.AssignRole(ctx, &a); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, "permission.assign_role", audit.ResourceKindRole, roleID, actor,
+			map[string]any{"principalId": principalID, "roleId": roleID})
+	})
 }
 
 // CreateGrant 创建一条权限授权。
@@ -117,21 +126,25 @@ func (s *Service) CreateGrant(ctx context.Context, g domain.Grant, actor string)
 	g.ID = id.New()
 	g.CreatedAt = s.now()
 	g.CreatedBy = actor
-	if err := s.repo.CreateGrant(ctx, &g); err != nil {
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.CreateGrant(ctx, &g); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, "permission.create_grant", audit.ResourceKindGrant, g.ID, actor,
+			map[string]any{"roleId": g.RoleID, "resourceId": g.ResourceID, "action": g.Action, "effect": g.Effect})
+	}); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, "permission.create_grant", audit.ResourceKindGrant, g.ID, actor,
-		map[string]any{"roleId": g.RoleID, "resourceId": g.ResourceID, "action": g.Action, "effect": g.Effect})
 	return &g, nil
 }
 
-// writeAudit 尽力记录一次权限变更。审计失败由审计服务
-// 记录日志，绝不中断操作。
-func (s *Service) writeAudit(ctx context.Context, action, kind, resourceID, principalID string, after map[string]any) {
+// writeAudit 在权限变更的同一事务内记录审计；失败则回滚
+// 变更（ADR-031）。
+func (s *Service) writeAudit(ctx context.Context, action, kind, resourceID, principalID string, after map[string]any) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Write(ctx, audit.Record{
+	return s.audit.Write(ctx, audit.Record{
 		Timestamp:    s.now(),
 		PrincipalID:  principalID,
 		Action:       action,

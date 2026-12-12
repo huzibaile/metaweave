@@ -98,6 +98,9 @@
 - [S5-008 Prometheus + Grafana 监控仪表盘](docs/09-execution/S5-008-monitoring-dashboards.md)
 - [S5-009 OpenTelemetry 链路追踪](docs/09-execution/S5-009-tracing.md)
 - [S5-010 Alertmanager 告警外发](docs/09-execution/S5-010-alertmanager.md)
+- [S6-001 模型网关与受控 AI 动作](docs/09-execution/S6-001-ai-gateway.md)
+- [S6-002 Outbox 多实例租约与消费者幂等](docs/09-execution/S6-002-outbox-multi-instance-lease.md)
+- [S6-003 统一审计失败语义](docs/09-execution/S6-003-audit-failure-semantics.md)
 - [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
 - [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
 - [ADR-019 S1 元数据与权限内核](docs/02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)
@@ -107,6 +110,12 @@
 - [ADR-023 S3 文档生命周期与批量](docs/02-architecture/adr/ADR-023-s3-document-lifecycle-and-batch.md)
 - [ADR-024 S4 包清单与安装机制](docs/02-architecture/adr/ADR-024-s4-package-manifest-and-installation.md)
 - [ADR-025 S4 主子文档与引用完整性](docs/02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md)
+- [ADR-026 S4 包内权限与工作流种子](docs/02-architecture/adr/ADR-026-s4-package-seeds.md)
+- [ADR-027 父表聚合重算](docs/02-architecture/adr/ADR-027-parent-aggregate-refresh.md)
+- [ADR-028 可观测性基线](docs/02-architecture/adr/ADR-028-observability-baseline.md)
+- [ADR-029 模型网关与受控 AI 动作](docs/02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md)
+- [ADR-030 Outbox 多实例租约](docs/02-architecture/adr/ADR-030-outbox-multi-instance-lease.md)
+- [ADR-031 审计失败语义](docs/02-architecture/adr/ADR-031-audit-failure-semantics.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 

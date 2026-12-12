@@ -2,11 +2,13 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +21,20 @@ const (
 	defaultShutdownTimeout  = 10 * time.Second
 	defaultMigrationTimeout = 5 * time.Minute
 	defaultActionTimeout    = 10 * time.Second
+	defaultAITimeout        = 15 * time.Second
+	defaultAICooldown       = 30 * time.Second
 )
+
+// AIProviderConfig 描述一个 OpenAI 兼容的模型提供方。
+type AIProviderConfig struct {
+	Name               string
+	BaseURL            string
+	APIKey             string
+	Models             map[string]string
+	AllowedDataClasses []string
+	Timeout            time.Duration
+	MaxRetries         int
+}
 
 // LogLevel 是已识别的日志级别。
 type LogLevel string
@@ -46,6 +61,12 @@ type Config struct {
 	OTELEndpoint string
 	// OTELInsecure 表示 OTLP 连接不带 TLS，测试环境默认开启。
 	OTELInsecure bool
+	// AIProviders 是受控 AI 网关的提供方列表；为空时 AI 调用返回降级。
+	AIProviders []AIProviderConfig
+	// AIGatewayTimeout 是单次模型尝试的默认超时。
+	AIGatewayTimeout time.Duration
+	// AICircuitCooldown 是提供方熔断后的冷却时长。
+	AICircuitCooldown time.Duration
 }
 
 // Load 从进程环境读取配置。
@@ -55,13 +76,15 @@ func Load() (Config, error) {
 
 func load(lookup func(string) (string, bool)) (Config, error) {
 	cfg := Config{
-		HTTPAddr:         defaultHTTPAddr,
-		LogLevel:         defaultLogLevel,
-		ConnectTimeout:   defaultConnectTimeout,
-		ShutdownTimeout:  defaultShutdownTimeout,
-		MigrationTimeout: defaultMigrationTimeout,
-		ActionTimeout:    defaultActionTimeout,
-		OTELInsecure:     true,
+		HTTPAddr:          defaultHTTPAddr,
+		LogLevel:          defaultLogLevel,
+		ConnectTimeout:    defaultConnectTimeout,
+		ShutdownTimeout:   defaultShutdownTimeout,
+		MigrationTimeout:  defaultMigrationTimeout,
+		ActionTimeout:     defaultActionTimeout,
+		OTELInsecure:      true,
+		AIGatewayTimeout:  defaultAITimeout,
+		AICircuitCooldown: defaultAICooldown,
 	}
 
 	if value, ok := lookup("METAWEAVE_HTTP_ADDR"); ok && value != "" {
@@ -102,6 +125,18 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if cfg.ActionTimeout < time.Second || cfg.ActionTimeout > time.Minute {
 		return Config{}, errors.New("METAWEAVE_ACTION_TIMEOUT must be between 1s and 1m")
+	}
+	if cfg.AIGatewayTimeout, err = duration(lookup, "METAWEAVE_AI_GATEWAY_TIMEOUT", cfg.AIGatewayTimeout); err != nil {
+		return Config{}, err
+	}
+	if cfg.AICircuitCooldown, err = duration(lookup, "METAWEAVE_AI_CIRCUIT_COOLDOWN", cfg.AICircuitCooldown); err != nil {
+		return Config{}, err
+	}
+	if value, ok := lookup("METAWEAVE_AI_PROVIDERS"); ok && strings.TrimSpace(value) != "" {
+		cfg.AIProviders, err = parseAIProviders(value)
+		if err != nil {
+			return Config{}, err
+		}
 	}
 
 	if value, ok := lookup("METAWEAVE_OTEL_ENDPOINT"); ok {
@@ -166,4 +201,95 @@ func validateHTTPAddr(address string) error {
 		return errors.New("METAWEAVE_HTTP_ADDR must contain a valid port")
 	}
 	return nil
+}
+
+// aiProviderJSON 是 METAWEAVE_AI_PROVIDERS 中单个提供方的 JSON 形态。
+type aiProviderJSON struct {
+	Name               string            `json:"name"`
+	BaseURL            string            `json:"baseUrl"`
+	APIKey             string            `json:"apiKey"`
+	Models             map[string]string `json:"models"`
+	AllowedDataClasses []string          `json:"allowedDataClasses"`
+	Timeout            string            `json:"timeout"`
+	MaxRetries         int               `json:"maxRetries"`
+}
+
+var aiCapabilityPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{1,63}$`)
+
+func parseAIProviders(raw string) ([]AIProviderConfig, error) {
+	var decoded []aiProviderJSON
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		return nil, fmt.Errorf("METAWEAVE_AI_PROVIDERS must be valid JSON: %w", err)
+	}
+	if len(decoded) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(decoded))
+	providers := make([]AIProviderConfig, 0, len(decoded))
+	for index, item := range decoded {
+		name := strings.TrimSpace(item.Name)
+		if name == "" || len(name) > 64 {
+			return nil, fmt.Errorf("METAWEAVE_AI_PROVIDERS[%d].name is required", index)
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("METAWEAVE_AI_PROVIDERS contains duplicate provider %q", name)
+		}
+		seen[name] = true
+
+		parsed, err := url.Parse(strings.TrimSpace(item.BaseURL))
+		if err != nil || parsed == nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return nil, fmt.Errorf("METAWEAVE_AI_PROVIDERS[%d].baseUrl must be an http(s) URL with host", index)
+		}
+		if len(item.Models) == 0 {
+			return nil, fmt.Errorf("METAWEAVE_AI_PROVIDERS[%d].models must not be empty", index)
+		}
+		models := make(map[string]string, len(item.Models))
+		for capability, model := range item.Models {
+			if !aiCapabilityPattern.MatchString(capability) {
+				return nil, fmt.Errorf("METAWEAVE_AI_PROVIDERS[%d].models contains invalid capability %q", index, capability)
+			}
+			model = strings.TrimSpace(model)
+			if model == "" || len(model) > 128 {
+				return nil, fmt.Errorf("METAWEAVE_AI_PROVIDERS[%d].models[%q] must be non-empty", index, capability)
+			}
+			models[capability] = model
+		}
+
+		var allowed []string
+		seenClass := map[string]bool{}
+		for _, class := range item.AllowedDataClasses {
+			class = strings.TrimSpace(class)
+			switch class {
+			case "public", "internal", "sensitive":
+			default:
+				return nil, fmt.Errorf("METAWEAVE_AI_PROVIDERS[%d].allowedDataClasses contains unknown class %q", index, class)
+			}
+			if !seenClass[class] {
+				seenClass[class] = true
+				allowed = append(allowed, class)
+			}
+		}
+
+		var timeout time.Duration
+		if strings.TrimSpace(item.Timeout) != "" {
+			timeout, err = time.ParseDuration(item.Timeout)
+			if err != nil || timeout <= 0 || timeout > 2*time.Minute {
+				return nil, fmt.Errorf("METAWEAVE_AI_PROVIDERS[%d].timeout must be a positive duration up to 2m", index)
+			}
+		}
+		if item.MaxRetries < 0 || item.MaxRetries > 5 {
+			return nil, fmt.Errorf("METAWEAVE_AI_PROVIDERS[%d].maxRetries must be between 0 and 5", index)
+		}
+
+		providers = append(providers, AIProviderConfig{
+			Name:               name,
+			BaseURL:            strings.TrimSpace(item.BaseURL),
+			APIKey:             item.APIKey,
+			Models:             models,
+			AllowedDataClasses: allowed,
+			Timeout:            timeout,
+			MaxRetries:         item.MaxRetries,
+		})
+	}
+	return providers, nil
 }

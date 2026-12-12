@@ -155,7 +155,52 @@ func (r *Repository) ListUnpublished(ctx context.Context, limit int) ([]domain.E
 		return nil, fmt.Errorf("list unpublished: %w", err)
 	}
 	defer rows.Close()
+	return scanEvents(rows)
+}
 
+// ClaimUnpublished 抢占最多 limit 条待发布事件并把租约延长到 lease。
+// FOR UPDATE SKIP LOCKED 让并发中继各自拿到不同事件；租约过期的
+// 事件可以被其他实例重新抢占，因此投递仍是至少一次。
+func (r *Repository) ClaimUnpublished(ctx context.Context, limit int, worker string, lease time.Duration, maxAttempts int) ([]domain.Event, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if worker == "" {
+		return nil, fmt.Errorf("claim unpublished: worker is required")
+	}
+	if lease <= 0 {
+		return nil, fmt.Errorf("claim unpublished: lease must be positive")
+	}
+	if maxAttempts <= 0 {
+		maxAttempts = 10
+	}
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`WITH claimed AS (
+		     SELECT id FROM mw_outbox
+		     WHERE published_at IS NULL
+		       AND attempts < $4
+		       AND (lease_expires_at IS NULL OR lease_expires_at <= now())
+		     ORDER BY occurred_at, id
+		     LIMIT $1
+		     FOR UPDATE SKIP LOCKED
+		 )
+		 UPDATE mw_outbox o
+		 SET lease_expires_at = now() + make_interval(secs => $2),
+		     leased_by = $3
+		 FROM claimed c
+		 WHERE o.id = c.id
+		 RETURNING o.id, o.event_type, o.aggregate_type, o.aggregate_id, o.payload,
+		           o.occurred_at, o.published_at, o.attempts`,
+		limit, lease.Seconds(), worker, maxAttempts,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("claim unpublished: %w", err)
+	}
+	defer rows.Close()
+	return scanEvents(rows)
+}
+
+func scanEvents(rows pgx.Rows) ([]domain.Event, error) {
 	var events []domain.Event
 	for rows.Next() {
 		var e domain.Event
@@ -176,10 +221,12 @@ func (r *Repository) ListUnpublished(ctx context.Context, limit int) ([]domain.E
 	return events, nil
 }
 
-// MarkPublished 将事件标记为已发布。
+// MarkPublished 将事件标记为已发布，并释放租约。
 func (r *Repository) MarkPublished(ctx context.Context, id string, at time.Time) error {
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
-		`UPDATE mw_outbox SET published_at=$1 WHERE id=$2::uuid`,
+		`UPDATE mw_outbox
+		 SET published_at=$1, lease_expires_at=NULL, leased_by=NULL
+		 WHERE id=$2::uuid`,
 		at, id,
 	)
 	if err != nil {
@@ -188,10 +235,12 @@ func (r *Repository) MarkPublished(ctx context.Context, id string, at time.Time)
 	return nil
 }
 
-// MarkAttempt 递增事件的尝试计数。
+// MarkAttempt 递增事件的尝试计数并释放租约。
 func (r *Repository) MarkAttempt(ctx context.Context, id string) error {
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
-		`UPDATE mw_outbox SET attempts=attempts+1 WHERE id=$1::uuid`,
+		`UPDATE mw_outbox
+		 SET attempts=attempts+1, lease_expires_at=NULL, leased_by=NULL
+		 WHERE id=$1::uuid`,
 		id,
 	)
 	if err != nil {

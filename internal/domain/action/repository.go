@@ -29,8 +29,12 @@ type Repository interface {
 
 	// AppendEvent 在环境事务内追加一条发件箱事件。
 	AppendEvent(ctx context.Context, e *Event) error
-	// ListUnpublished 返回最多 limit 条待发布事件。
+	// ListUnpublished 返回最多 limit 条待发布事件（只读，不抢占租约）。
 	ListUnpublished(ctx context.Context, limit int) ([]Event, error)
+	// ClaimUnpublished 抢占最多 limit 条待发布事件，并把租约延长到 lease。
+	// 并发调用通过 FOR UPDATE SKIP LOCKED 协调；租约过期后可被其他实例重新抢占。
+	// 已超过 maxAttempts 的事件不会被抢占。
+	ClaimUnpublished(ctx context.Context, limit int, worker string, lease time.Duration, maxAttempts int) ([]Event, error)
 	// MarkPublished 将事件标记为已发布。
 	MarkPublished(ctx context.Context, id string, at time.Time) error
 	// MarkAttempt 递增事件的尝试计数器。

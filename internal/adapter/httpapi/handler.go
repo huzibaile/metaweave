@@ -29,6 +29,17 @@ type Option func(*handlerConfig)
 
 type handlerConfig struct {
 	collectors []func(*metrics.Registry)
+	registry   *metrics.Registry
+}
+
+// WithRegistry 使用外部指标登记表，使同一登记表可同时暴露
+// 应用服务（如 AI 网关）与数据库连接池指标。
+func WithRegistry(registry *metrics.Registry) Option {
+	return func(c *handlerConfig) {
+		if registry != nil {
+			c.registry = registry
+		}
+	}
 }
 
 // WithCollectors 注册在抓取 /metrics 时求值的额外指标
@@ -49,7 +60,10 @@ func newHandler(database Pinger, services Services, readinessTimeout time.Durati
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	registry := metrics.NewRegistry()
+	registry := cfg.registry
+	if registry == nil {
+		registry = metrics.NewRegistry()
+	}
 	for _, collect := range cfg.collectors {
 		collect(registry)
 	}

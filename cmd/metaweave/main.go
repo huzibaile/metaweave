@@ -14,10 +14,12 @@ import (
 	"syscall"
 	"time"
 
+	aigateway "metaweave/internal/adapter/ai/gateway"
 	"metaweave/internal/adapter/httpapi"
 	"metaweave/internal/adapter/httpapi/v1"
 	"metaweave/internal/adapter/postgres"
 	postgresaction "metaweave/internal/adapter/postgres/action"
+	postgresai "metaweave/internal/adapter/postgres/ai"
 	postgresaudit "metaweave/internal/adapter/postgres/audit"
 	postgresdoc "metaweave/internal/adapter/postgres/document"
 	postgresmeta "metaweave/internal/adapter/postgres/metadata"
@@ -25,11 +27,13 @@ import (
 	postgresworkflow "metaweave/internal/adapter/postgres/workflow"
 	"metaweave/internal/adapter/seeding"
 	actionsvc "metaweave/internal/app/action"
+	aisvc "metaweave/internal/app/ai"
 	auditsvc "metaweave/internal/app/audit"
 	docsvc "metaweave/internal/app/document"
 	appsvc "metaweave/internal/app/metadata"
 	permsvc "metaweave/internal/app/permission"
 	workflowsvc "metaweave/internal/app/workflow"
+	domainai "metaweave/internal/domain/ai"
 	"metaweave/internal/platform/config"
 	"metaweave/internal/platform/metrics"
 	"metaweave/internal/platform/telemetry"
@@ -92,8 +96,10 @@ func serve(ctx context.Context, cfg config.Config) error {
 	docRecordRepo := postgresdoc.NewRecordRepository(database)
 	actionRepo := postgresaction.NewRepository(database)
 	workflowRepo := postgresworkflow.NewRepository(database)
+	aiRepo := postgresai.NewRepository(database)
 
-	auditService := auditsvc.NewService(auditRepo)
+	registry := metrics.NewRegistry()
+	auditService := auditsvc.NewService(auditRepo, auditsvc.WithMetrics(registry))
 	schemaApplier := docsvc.NewSchemaApplier(database, docSchemaRepo)
 	seedSink := seeding.New(permRepo, workflowRepo)
 	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier, appsvc.WithSeedSink(seedSink))
@@ -101,6 +107,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
 	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService, actionsvc.WithTimeout(cfg.ActionTimeout))
 	workflowService := workflowsvc.NewService(workflowRepo, permService, auditService)
+
+	aiGateway := aigateway.New(aiProviderSpecs(cfg.AIProviders),
+		aigateway.WithMetrics(registry),
+		aigateway.WithDefaultTimeout(cfg.AIGatewayTimeout),
+		aigateway.WithCircuitCooldown(cfg.AICircuitCooldown),
+	)
+	aiService := aisvc.NewService(aiRepo, aiGateway, permService, auditService)
 
 	relay := actionsvc.NewRelay(actionRepo, nil)
 	relayContext, stopRelay := context.WithCancel(ctx)
@@ -132,12 +145,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 		Permission: permService,
 		Documents:  v1.DocumentServices{Schema: docSchemaRepo, Service: docService},
 		Actions:    actionService,
+		AI:         aiService,
 		Workflows:  workflowService,
 	}
 
 	server := &http.Server{
 		Addr: cfg.HTTPAddr,
-		Handler: httpapi.NewHandler(database, services, httpapi.WithCollectors(func(reg *metrics.Registry) {
+		Handler: httpapi.NewHandler(database, services, httpapi.WithRegistry(registry), httpapi.WithCollectors(func(reg *metrics.Registry) {
 			reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
 				map[string]string{"state": "acquired"}, func() float64 { return float64(database.Stat().AcquiredConns()) })
 			reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
@@ -183,6 +197,27 @@ func serve(ctx context.Context, cfg config.Config) error {
 		slog.Info("shutdown complete", "timeout", cfg.ShutdownTimeout.String())
 		return nil
 	}
+}
+
+// aiProviderSpecs 把配置转换为 AI 网关的提供方描述。
+func aiProviderSpecs(configs []config.AIProviderConfig) []aigateway.ProviderSpec {
+	specs := make([]aigateway.ProviderSpec, 0, len(configs))
+	for _, p := range configs {
+		classes := make([]domainai.DataClassification, 0, len(p.AllowedDataClasses))
+		for _, class := range p.AllowedDataClasses {
+			classes = append(classes, domainai.DataClassification(class))
+		}
+		specs = append(specs, aigateway.ProviderSpec{
+			Name:               p.Name,
+			BaseURL:            p.BaseURL,
+			APIKey:             p.APIKey,
+			Models:             p.Models,
+			AllowedDataClasses: classes,
+			Timeout:            p.Timeout,
+			MaxRetries:         p.MaxRetries,
+		})
+	}
+	return specs
 }
 
 func configureLogger(level config.LogLevel) {

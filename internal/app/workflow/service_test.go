@@ -364,18 +364,14 @@ func TestTransitionConcurrentUpdate(t *testing.T) {
 	}
 }
 
-func TestAuditFailureDoesNotAbortTransition(t *testing.T) {
+func TestAuditFailureAbortsTransition(t *testing.T) {
 	svc, _, _, auditWriter := newTestService(t)
 	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
 	inst, _ := svc.Start(context.Background(), def.ID, "doc-1", "admin")
 	auditWriter.err = errors.New("audit store unavailable")
 
-	updated, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", "")
-	if err != nil {
-		t.Fatalf("expected transition to succeed despite audit failure, got %v", err)
-	}
-	if updated.CurrentState != "review" {
-		t.Fatalf("expected review state, got %q", updated.CurrentState)
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); err == nil {
+		t.Fatal("expected transition to fail when audit is unavailable")
 	}
 }
 
