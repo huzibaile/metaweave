@@ -17,6 +17,7 @@ import (
 	aigateway "github.com/huzibaile/metaweave/internal/adapter/ai/gateway"
 	"github.com/huzibaile/metaweave/internal/adapter/httpapi"
 	"github.com/huzibaile/metaweave/internal/adapter/httpapi/v1"
+	outboxwebhook "github.com/huzibaile/metaweave/internal/adapter/outbox/webhook"
 	"github.com/huzibaile/metaweave/internal/adapter/postgres"
 	postgresaction "github.com/huzibaile/metaweave/internal/adapter/postgres/action"
 	postgresai "github.com/huzibaile/metaweave/internal/adapter/postgres/ai"
@@ -120,7 +121,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 	)
 	aiService := aisvc.NewService(aiRepo, aiGateway, permService, auditService)
 
-	relay := actionsvc.NewRelay(actionRepo, nil).WithRegistry(registry)
+	var publisher actionsvc.EventHandler
+	if cfg.OutboxWebhookURL != "" {
+		publisher = outboxwebhook.New(cfg.OutboxWebhookURL, cfg.OutboxWebhookSecret, outboxwebhook.WithTimeout(cfg.OutboxWebhookTimeout))
+		slog.Info("outbox webhook delivery enabled", "url", cfg.OutboxWebhookURL)
+	}
+	relay := actionsvc.NewRelay(actionRepo, publisher).WithRegistry(registry)
 	relayContext, stopRelay := context.WithCancel(ctx)
 	defer stopRelay()
 	var background sync.WaitGroup

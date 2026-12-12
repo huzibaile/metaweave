@@ -285,3 +285,57 @@ func TestLoadRetentionConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadWebhookConfiguration(t *testing.T) {
+	base := map[string]string{"METAWEAVE_DATABASE_URL": validDatabaseURL}
+	cfg, err := load(environment(base))
+	if err != nil {
+		t.Fatalf("load defaults: %v", err)
+	}
+	if cfg.OutboxWebhookURL != "" || cfg.OutboxWebhookTimeout != 10*time.Second {
+		t.Fatalf("webhook defaults = %+v", cfg)
+	}
+
+	base["METAWEAVE_OUTBOX_WEBHOOK_URL"] = "https://hooks.example.com/events"
+	base["METAWEAVE_OUTBOX_WEBHOOK_SECRET"] = "0123456789abcdef"
+	base["METAWEAVE_OUTBOX_WEBHOOK_TIMEOUT"] = "3s"
+	cfg, err = load(environment(base))
+	if err != nil {
+		t.Fatalf("load webhook: %v", err)
+	}
+	if cfg.OutboxWebhookURL != "https://hooks.example.com/events" || cfg.OutboxWebhookTimeout != 3*time.Second {
+		t.Fatalf("webhook config = %+v", cfg)
+	}
+}
+
+func TestLoadRejectsInvalidWebhookConfiguration(t *testing.T) {
+	cases := map[string]map[string]string{
+		"non-http url": {
+			"METAWEAVE_OUTBOX_WEBHOOK_URL":    "ftp://example.com/hook",
+			"METAWEAVE_OUTBOX_WEBHOOK_SECRET": "0123456789abcdef",
+		},
+		"missing secret": {
+			"METAWEAVE_OUTBOX_WEBHOOK_URL": "https://example.com/hook",
+		},
+		"short secret": {
+			"METAWEAVE_OUTBOX_WEBHOOK_URL":    "https://example.com/hook",
+			"METAWEAVE_OUTBOX_WEBHOOK_SECRET": "short",
+		},
+		"timeout too low": {
+			"METAWEAVE_OUTBOX_WEBHOOK_URL":     "https://example.com/hook",
+			"METAWEAVE_OUTBOX_WEBHOOK_SECRET":  "0123456789abcdef",
+			"METAWEAVE_OUTBOX_WEBHOOK_TIMEOUT": "100ms",
+		},
+	}
+	for name, overrides := range cases {
+		t.Run(name, func(t *testing.T) {
+			env := map[string]string{"METAWEAVE_DATABASE_URL": validDatabaseURL}
+			for k, v := range overrides {
+				env[k] = v
+			}
+			if _, err := load(environment(env)); err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+}

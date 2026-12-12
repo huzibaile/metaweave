@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-006、DEF-007、DEF-008、DEF-011、DEF-014、DEF-015、DEF-018、DEF-020、DEF-024、DEF-028、DEF-032、DEF-033、DEF-037 已关闭，余 25 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 10 项、P2 13 项（含 1 项部分完成计入 P1）。
+当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-006、DEF-007、DEF-008、DEF-011、DEF-013、DEF-014、DEF-015、DEF-018、DEF-020、DEF-024、DEF-028、DEF-032、DEF-033、DEF-037 已关闭，余 24 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 9 项、P2 13 项（含 1 项部分完成计入 P1）。
 
 ## 2. 统一管理规则
 
@@ -234,7 +234,7 @@
 - **现状与暂缓原因**：当前“投递”是进程内 EventHandler，默认仅日志处理；没有外部 MQ、Webhook、签名、重试策略和外部失败隔离。
 - **复查时机**：进入 S5、出现真实外部消费者或跨系统集成需求时。
 - **完成判据**：外部投递契约、至少一次语义、超时、重试、死信、签名/认证和机密管理明确；外部调用不占用核心事务；端到端及故障测试、监控和运行手册通过评审。
-- **关闭证据**：待补。
+- **关闭证据**：[ADR-038](../02-architecture/adr/ADR-038-outbox-webhook-delivery.md)、[S5-011](../09-execution/S5-011-outbox-webhook-delivery.md)；签名/超时/非 2xx 单测与真库端到端通过。
 
 #### DEF-014：Outbox 多实例协调与消费者幂等
 
@@ -555,6 +555,7 @@
 | 2026-12-13 | 关闭 DEF-018；剩余 27 项，P1 降为 10 项。 | [ADR-037](../02-architecture/adr/ADR-037-workflow-instance-disposal.md) 与 [S3-008](../09-execution/S3-008-workflow-instance-disposal.md)；删除/恢复与流程实例原子联动。 |
 | 2026-12-13 | 关闭 DEF-032；剩余 26 项，P2 降为 14 项。 | [S1-003](../09-execution/S1-003-publish-validation-scope.md)；发布校验 V1–V11 清单与测试对应。 |
 | 2026-12-13 | 关闭 DEF-033；剩余 25 项，P2 降为 13 项。 | [S0-003](../09-execution/S0-003-go-module-path.md)；模块路径对齐公开仓库。 |
+| 2026-12-13 | 关闭 DEF-013；剩余 24 项，P1 降为 9 项。 | [ADR-038](../02-architecture/adr/ADR-038-outbox-webhook-delivery.md) 与 [S5-011](../09-execution/S5-011-outbox-webhook-delivery.md)；签名 Webhook 通道。 |
 | 2026-12-12 | 关闭 DEF-002（Outbox 死信隔离与人工重放）；剩余 34 项，P1 降为 16 项。 | [S6-005](../09-execution/S6-005-outbox-dead-letter.md) 与 [ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md) 交付；毒事件隔离、重放与指标集成测试通过。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |

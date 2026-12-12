@@ -97,6 +97,15 @@
 
 配置变更与程序变更同样需要评审、版本、审计和回退方案。发布前至少校验：数据库连接与权限、文件存储可写性、迁移版本、应用包依赖、监停超时、日志脱敏策略、AI 开关及可选依赖开关。校验输出只包含密钥引用和检查结果，不包含密钥值。
 
+### 5.3 Outbox Webhook 投递
+
+- 通过 `METAWEAVE_OUTBOX_WEBHOOK_URL` 启用；同时必须配置 `METAWEAVE_OUTBOX_WEBHOOK_SECRET`（≥16 字节），超时由 `METAWEAVE_OUTBOX_WEBHOOK_TIMEOUT` 控制（1s–1m，默认 10s）。
+- 事件以 `POST application/json` 发送，携带 `X-Metaweave-Timestamp`、`X-Metaweave-Signature: v1=<hex>`、`X-Metaweave-Event`、`X-Metaweave-Event-ID`；签名算法为 `HMAC-SHA256(secret, timestamp + "." + body)`。
+- 消费方必须验签、限制时间戳重放窗口（建议 5 分钟）并按事件 ID 去重；语义为至少一次。
+- 非 2xx/超时/网络错误由中继重试，超过上限进入死信并计数 `metaweave_outbox_dead_lettered_total`；外部调用不在业务事务内。
+- 轮换密钥：消费方先接受新旧双密钥，再切换环境变量并重启，最后撤销旧密钥。
+- 死信恢复：确认消费方可用后，人工清空 `published_at/dead_lettered_at` 并重置 `attempts`，由中继重新投递。
+
 ## 6. 构建制品、SBOM、签名与扫描
 
 ### 6.1 不可变制品

@@ -131,8 +131,10 @@
 - [ADR-035 数据保留期与清理](docs/02-architecture/adr/ADR-035-data-retention-and-purge.md)
 - [ADR-036 JSONB 唯一与索引约束](docs/02-architecture/adr/ADR-036-jsonb-unique-and-index-constraints.md)
 - [ADR-037 流程实例处置](docs/02-architecture/adr/ADR-037-workflow-instance-disposal.md)
+- [ADR-038 Outbox Webhook 投递](docs/02-architecture/adr/ADR-038-outbox-webhook-delivery.md)
 - [ADR-036 JSONB 唯一与索引约束](docs/02-architecture/adr/ADR-036-jsonb-unique-and-index-constraints.md)
 - [ADR-037 流程实例处置](docs/02-architecture/adr/ADR-037-workflow-instance-disposal.md)
+- [ADR-038 Outbox Webhook 投递](docs/02-architecture/adr/ADR-038-outbox-webhook-delivery.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 

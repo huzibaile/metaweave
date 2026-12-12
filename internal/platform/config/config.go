@@ -28,6 +28,8 @@ const (
 	defaultActionTimeout    = 10 * time.Second
 	defaultAITimeout        = 15 * time.Second
 	defaultAICooldown       = 30 * time.Second
+	defaultWebhookTimeout   = 10 * time.Second
+	minWebhookSecretLength  = 16
 )
 
 // AIProviderConfig 描述一个 OpenAI 兼容的模型提供方。
@@ -88,6 +90,12 @@ type Config struct {
 	RetentionBatchSize int
 	// RetentionMaxBatches 是单次运行每类最多批次。
 	RetentionMaxBatches int
+	// OutboxWebhookURL 是外部 Webhook 投递地址；为空时仅记录日志。
+	OutboxWebhookURL string
+	// OutboxWebhookSecret 是 Webhook HMAC-SHA256 签名密钥，至少 16 字节。
+	OutboxWebhookSecret string
+	// OutboxWebhookTimeout 是单次 Webhook 投递超时。
+	OutboxWebhookTimeout time.Duration
 }
 
 // Load 从进程环境读取配置。
@@ -97,19 +105,20 @@ func Load() (Config, error) {
 
 func load(lookup func(string) (string, bool)) (Config, error) {
 	cfg := Config{
-		HTTPAddr:            defaultHTTPAddr,
-		LogLevel:            defaultLogLevel,
-		ConnectTimeout:      defaultConnectTimeout,
-		ShutdownTimeout:     defaultShutdownTimeout,
-		MigrationTimeout:    defaultMigrationTimeout,
-		ActionTimeout:       defaultActionTimeout,
-		OTELInsecure:        true,
-		AIGatewayTimeout:    defaultAITimeout,
-		AICircuitCooldown:   defaultAICooldown,
-		AuthMode:            defaultAuthMode,
-		AuthJWTIssuer:       defaultAuthIssuer,
-		RetentionBatchSize:  1000,
-		RetentionMaxBatches: 10,
+		HTTPAddr:             defaultHTTPAddr,
+		LogLevel:             defaultLogLevel,
+		ConnectTimeout:       defaultConnectTimeout,
+		ShutdownTimeout:      defaultShutdownTimeout,
+		MigrationTimeout:     defaultMigrationTimeout,
+		ActionTimeout:        defaultActionTimeout,
+		OTELInsecure:         true,
+		AIGatewayTimeout:     defaultAITimeout,
+		AICircuitCooldown:    defaultAICooldown,
+		AuthMode:             defaultAuthMode,
+		AuthJWTIssuer:        defaultAuthIssuer,
+		RetentionBatchSize:   1000,
+		RetentionMaxBatches:  10,
+		OutboxWebhookTimeout: defaultWebhookTimeout,
 	}
 
 	if value, ok := lookup("METAWEAVE_HTTP_ADDR"); ok && value != "" {
@@ -203,6 +212,28 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if cfg.RetentionMaxBatches < 1 || cfg.RetentionMaxBatches > 1000 {
 		return Config{}, errors.New("METAWEAVE_RETENTION_MAX_BATCHES must be between 1 and 1000")
+	}
+
+	if value, ok := lookup("METAWEAVE_OUTBOX_WEBHOOK_URL"); ok {
+		cfg.OutboxWebhookURL = strings.TrimSpace(value)
+	}
+	if cfg.OutboxWebhookURL != "" {
+		parsed, err := url.Parse(cfg.OutboxWebhookURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return Config{}, errors.New("METAWEAVE_OUTBOX_WEBHOOK_URL must be an absolute http(s) URL")
+		}
+	}
+	if value, ok := lookup("METAWEAVE_OUTBOX_WEBHOOK_SECRET"); ok {
+		cfg.OutboxWebhookSecret = strings.TrimSpace(value)
+	}
+	if cfg.OutboxWebhookURL != "" && len(cfg.OutboxWebhookSecret) < minWebhookSecretLength {
+		return Config{}, errors.New("METAWEAVE_OUTBOX_WEBHOOK_SECRET must be at least 16 bytes when webhook delivery is enabled")
+	}
+	if cfg.OutboxWebhookTimeout, err = duration(lookup, "METAWEAVE_OUTBOX_WEBHOOK_TIMEOUT", cfg.OutboxWebhookTimeout); err != nil {
+		return Config{}, err
+	}
+	if cfg.OutboxWebhookTimeout < time.Second || cfg.OutboxWebhookTimeout > time.Minute {
+		return Config{}, errors.New("METAWEAVE_OUTBOX_WEBHOOK_TIMEOUT must be between 1s and 1m")
 	}
 
 	if value, ok := lookup("METAWEAVE_OTEL_ENDPOINT"); ok {
