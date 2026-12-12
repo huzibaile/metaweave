@@ -89,6 +89,43 @@ func TestAuthenticateRejects(t *testing.T) {
 	}
 }
 
+func TestJWTAudience(t *testing.T) {
+	a, err := NewJWTAuthenticator(JWTConfig{Secret: []byte(testSecret), Issuer: "metaweave-test", Audience: []string{"metaweave-api"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid, err := NewTokenWithAudience([]byte(testSecret), "metaweave-test", "11111111-1111-4111-8111-111111111111", KindUser, []string{"other", "metaweave-api"}, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest("GET", "/", nil)
+	request.Header.Set("Authorization", "Bearer "+valid)
+	if _, err := a.Authenticate(request); err != nil {
+		t.Fatalf("authenticate valid audience: %v", err)
+	}
+	for name, token := range map[string]string{
+		"wrong audience":   mustToken(t, "metaweave-test", []string{"other"}, []byte(testSecret)),
+		"missing audience": mustToken(t, "metaweave-test", nil, []byte(testSecret)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			request := httptest.NewRequest("GET", "/", nil)
+			request.Header.Set("Authorization", "Bearer "+token)
+			if _, err := a.Authenticate(request); !errors.Is(err, ErrInvalidCredentials) {
+				t.Fatalf("expected invalid credentials, got %v", err)
+			}
+		})
+	}
+}
+
+func mustToken(t *testing.T, issuer string, audience []string, secret []byte) string {
+	t.Helper()
+	token, err := NewTokenWithAudience(secret, issuer, "11111111-1111-4111-8111-111111111111", KindUser, audience, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
 func TestNewJWTAuthenticatorRequiresStrongSecret(t *testing.T) {
 	if _, err := NewJWTAuthenticator(JWTConfig{Secret: []byte("short")}); err == nil {
 		t.Fatal("expected short secret to be rejected")

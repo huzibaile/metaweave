@@ -223,11 +223,12 @@ func TestLoadOIDCAndProductionGuard(t *testing.T) {
 		"METAWEAVE_AUTH_MODE":       "oidc",
 		"METAWEAVE_AUTH_JWKS_URL":   "https://idp.example/.well-known/jwks.json",
 		"METAWEAVE_AUTH_JWT_ISSUER": "https://idp.example",
+		"METAWEAVE_AUTH_AUDIENCE":   " metaweave-api , web ",
 	}))
 	if err != nil {
 		t.Fatalf("load oidc config: %v", err)
 	}
-	if cfg.AuthMode != "oidc" || cfg.AuthJWKSURL == "" || cfg.AuthJWTIssuer != "https://idp.example" {
+	if cfg.AuthMode != "oidc" || cfg.AuthJWKSURL == "" || cfg.AuthJWTIssuer != "https://idp.example" || cfg.AuthAudience != "metaweave-api , web" {
 		t.Fatalf("unexpected oidc config: %+v", cfg)
 	}
 	if _, err := load(environment(map[string]string{

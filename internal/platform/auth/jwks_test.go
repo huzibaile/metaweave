@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -66,10 +67,14 @@ func (s *jwksServer) start(t *testing.T) *httptest.Server {
 	return server
 }
 
-func signJWKSToken(t *testing.T, key any, kid, issuer, subject string, expiresAt time.Time) string {
+func signJWKSToken(t *testing.T, key any, kid, issuer, subject string, expiresAt time.Time, audience ...string) string {
 	t.Helper()
 	header, _ := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": kid})
-	payload, _ := json.Marshal(map[string]any{"sub": subject, "iss": issuer, "exp": expiresAt.Unix(), "kind": "user"})
+	claims := map[string]any{"sub": subject, "iss": issuer, "exp": expiresAt.Unix(), "kind": "user"}
+	if len(audience) > 0 {
+		claims["aud"] = audience
+	}
+	payload, _ := json.Marshal(claims)
 	signingInput := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
 	digest := sha256.Sum256([]byte(signingInput))
 	var signature []byte
@@ -121,6 +126,39 @@ func TestJWKSAuthenticateRS256AndES256(t *testing.T) {
 		if principal.ID != "user-1" || principal.Kind != KindUser {
 			t.Fatalf("unexpected principal: %+v", principal)
 		}
+	}
+}
+
+func TestJWKSAudience(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &jwksServer{keys: map[string]crypto.PublicKey{"rsa": &key.PublicKey}}
+	endpoint := server.start(t)
+	authenticator, err := NewJWKSAuthenticator(context.Background(), JWKSConfig{
+		URL: endpoint.URL, Issuer: "https://idp.example", Audience: []string{"metaweave-api"},
+	})
+	if err != nil {
+		t.Fatalf("new authenticator: %v", err)
+	}
+	valid := signJWKSToken(t, key, "rsa", "https://idp.example", "user-1", time.Now().Add(time.Hour), "other", "metaweave-api")
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set("Authorization", "Bearer "+valid)
+	if _, err := authenticator.Authenticate(request); err != nil {
+		t.Fatalf("authenticate valid audience: %v", err)
+	}
+	for name, token := range map[string]string{
+		"wrong audience":   signJWKSToken(t, key, "rsa", "https://idp.example", "user-1", time.Now().Add(time.Hour), "other"),
+		"missing audience": signJWKSToken(t, key, "rsa", "https://idp.example", "user-1", time.Now().Add(time.Hour)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			request.Header.Set("Authorization", "Bearer "+token)
+			if _, err := authenticator.Authenticate(request); !errors.Is(err, ErrInvalidCredentials) {
+				t.Fatalf("expected invalid credentials, got %v", err)
+			}
+		})
 	}
 }
 

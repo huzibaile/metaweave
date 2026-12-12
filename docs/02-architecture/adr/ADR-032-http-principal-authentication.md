@@ -26,7 +26,7 @@ v1 HTTP API 与事件处理器直接从 `X-Actor-ID` 读取操作者（`internal
 ### 3. OIDC/JWKS 模式（S6-008）
 
 - `oidc`：接受 `Authorization: Bearer <JWT>`，签名算法支持 `RS256` 与 `ES256`；公钥从 `METAWEAVE_AUTH_JWKS_URL` 拉取，启动时立即拉取一次，未知 `kid` 时按 10 秒最小间隔刷新以支持 IdP 轮换。
-- 令牌契约：`sub`、`iss`（与 `METAWEAVE_AUTH_JWT_ISSUER` 完全一致）、`exp` 必填，`nbf` 可选，`kind` 为 `user`/`service`；算法必须与 JWK 类型匹配，拒绝 `none`、未知 `kid`、多义匹配与非签名用途密钥。
+- 令牌契约：`sub`、`iss`（与 `METAWEAVE_AUTH_JWT_ISSUER` 完全一致）、`exp` 必填，`nbf` 可选，`kind` 为 `user`/`service`；可选 `METAWEAVE_AUTH_AUDIENCE` 设置后校验 `aud`。算法必须与 JWK 类型匹配，拒绝 `none`、未知 `kid`、多义匹配与非签名用途密钥。
 - `METAWEAVE_ENV=production` 时禁止 `auth_mode=header`，且 JWKS URL 必须为 https，防止可伪造主体进入生产。
 - JWKS 拉取失败时启动失败；运行期刷新失败保留旧公钥并返回未认证，避免把网络故障放大为可用性故障。
 

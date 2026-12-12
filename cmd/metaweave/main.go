@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -48,6 +49,18 @@ import (
 
 // version 是进程版本；发布构建通过 -ldflags "-X main.version=..." 覆盖。
 var version = "dev"
+
+// authAudience 把逗号分隔的受众配置拆成去空白的列表。
+func authAudience(value string) []string {
+	parts := strings.Split(value, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -200,8 +213,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 	switch cfg.AuthMode {
 	case "jwt":
 		authenticator, authErr := auth.NewJWTAuthenticator(auth.JWTConfig{
-			Secret: []byte(cfg.AuthJWTSecret),
-			Issuer: cfg.AuthJWTIssuer,
+			Secret:   []byte(cfg.AuthJWTSecret),
+			Issuer:   cfg.AuthJWTIssuer,
+			Audience: authAudience(cfg.AuthAudience),
 		})
 		if authErr != nil {
 			return fmt.Errorf("configure authenticator: %w", authErr)
@@ -210,8 +224,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 	case "oidc":
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		authenticator, authErr := auth.NewJWKSAuthenticator(ctx, auth.JWKSConfig{
-			URL:    cfg.AuthJWKSURL,
-			Issuer: cfg.AuthJWTIssuer,
+			URL:      cfg.AuthJWKSURL,
+			Issuer:   cfg.AuthJWTIssuer,
+			Audience: authAudience(cfg.AuthAudience),
 		})
 		cancel()
 		if authErr != nil {

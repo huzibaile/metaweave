@@ -44,16 +44,18 @@ type Authenticator interface {
 
 // JWTAuthenticator 验证 HS256 JWT 的 Bearer 令牌。
 type JWTAuthenticator struct {
-	secret []byte
-	issuer string
-	now    func() time.Time
-	leeway time.Duration
+	secret   []byte
+	issuer   string
+	audience []string
+	now      func() time.Time
+	leeway   time.Duration
 }
 
 // JWTConfig 是 JWTAuthenticator 的配置。
 type JWTConfig struct {
-	Secret []byte
-	Issuer string
+	Secret   []byte
+	Issuer   string
+	Audience []string
 }
 
 // NewJWTAuthenticator 创建 JWT 认证器；secret 至少 32 字节。
@@ -65,7 +67,7 @@ func NewJWTAuthenticator(cfg JWTConfig) (*JWTAuthenticator, error) {
 	if issuer == "" {
 		issuer = "metaweave"
 	}
-	return &JWTAuthenticator{secret: cfg.Secret, issuer: issuer, now: time.Now, leeway: 30 * time.Second}, nil
+	return &JWTAuthenticator{secret: cfg.Secret, issuer: issuer, audience: cleanAudience(cfg.Audience), now: time.Now, leeway: 30 * time.Second}, nil
 }
 
 // Authenticate 校验 Authorization: Bearer <jwt> 并返回主体。
@@ -112,16 +114,17 @@ func (a *JWTAuthenticator) verify(token string) (Principal, error) {
 		return Principal{}, ErrInvalidCredentials
 	}
 	var claims struct {
-		Subject   string `json:"sub"`
-		Issuer    string `json:"iss"`
-		ExpiresAt int64  `json:"exp"`
-		NotBefore int64  `json:"nbf"`
-		Kind      string `json:"kind"`
+		Subject   string          `json:"sub"`
+		Issuer    string          `json:"iss"`
+		Audience  json.RawMessage `json:"aud"`
+		ExpiresAt int64           `json:"exp"`
+		NotBefore int64           `json:"nbf"`
+		Kind      string          `json:"kind"`
 	}
 	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
 		return Principal{}, ErrInvalidCredentials
 	}
-	if claims.Issuer != a.issuer {
+	if claims.Issuer != a.issuer || !audienceAllowed(claims.Audience, a.audience) {
 		return Principal{}, ErrInvalidCredentials
 	}
 	now := a.now()
@@ -147,6 +150,11 @@ func (a *JWTAuthenticator) verify(token string) (Principal, error) {
 
 // NewToken 生成 HS256 测试/运维令牌；仅供集成与运维脚本使用。
 func NewToken(secret []byte, issuer, subject string, kind Kind, expiresAt time.Time) (string, error) {
+	return NewTokenWithAudience(secret, issuer, subject, kind, nil, expiresAt)
+}
+
+// NewTokenWithAudience 生成带 aud 声明的 HS256 测试/运维令牌。
+func NewTokenWithAudience(secret []byte, issuer, subject string, kind Kind, audience []string, expiresAt time.Time) (string, error) {
 	if len(secret) < 32 {
 		return "", errors.New("auth: jwt secret must be at least 32 bytes")
 	}
@@ -161,9 +169,11 @@ func NewToken(secret []byte, issuer, subject string, kind Kind, expiresAt time.T
 	if err != nil {
 		return "", err
 	}
-	payload, err := encode(map[string]any{
-		"sub": subject, "iss": issuer, "kind": string(kind), "exp": expiresAt.Unix(),
-	})
+	claims := map[string]any{"sub": subject, "iss": issuer, "kind": string(kind), "exp": expiresAt.Unix()}
+	if len(audience) > 0 {
+		claims["aud"] = audience
+	}
+	payload, err := encode(claims)
 	if err != nil {
 		return "", err
 	}

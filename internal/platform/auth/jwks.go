@@ -27,17 +27,19 @@ const (
 
 // JWKSConfig 配置 OIDC/JWKS 认证器。
 type JWKSConfig struct {
-	URL    string
-	Issuer string
-	Client *http.Client
+	URL      string
+	Issuer   string
+	Audience []string
+	Client   *http.Client
 }
 
 // JWKSAuthenticator 验证 RS256/ES256 JWT，公钥来自 OIDC JWKS 端点。
 type JWKSAuthenticator struct {
-	url    string
-	issuer string
-	client *http.Client
-	now    func() time.Time
+	url      string
+	issuer   string
+	audience []string
+	client   *http.Client
+	now      func() time.Time
 
 	mu        sync.RWMutex
 	keys      map[string]crypto.PublicKey
@@ -58,7 +60,7 @@ func NewJWKSAuthenticator(ctx context.Context, cfg JWKSConfig) (*JWKSAuthenticat
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
-	a := &JWKSAuthenticator{url: parsed.String(), issuer: issuer, client: client, now: time.Now}
+	a := &JWKSAuthenticator{url: parsed.String(), issuer: issuer, audience: cleanAudience(cfg.Audience), client: client, now: time.Now}
 	if err := a.Refresh(ctx); err != nil {
 		return nil, err
 	}
@@ -140,16 +142,17 @@ func (a *JWKSAuthenticator) verify(token string) (Principal, error) {
 		return Principal{}, ErrInvalidCredentials
 	}
 	var claims struct {
-		Subject   string `json:"sub"`
-		Issuer    string `json:"iss"`
-		ExpiresAt int64  `json:"exp"`
-		NotBefore int64  `json:"nbf"`
-		Kind      string `json:"kind"`
+		Subject   string          `json:"sub"`
+		Issuer    string          `json:"iss"`
+		Audience  json.RawMessage `json:"aud"`
+		ExpiresAt int64           `json:"exp"`
+		NotBefore int64           `json:"nbf"`
+		Kind      string          `json:"kind"`
 	}
 	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
 		return Principal{}, ErrInvalidCredentials
 	}
-	if claims.Issuer != a.issuer || claims.Subject == "" {
+	if claims.Issuer != a.issuer || claims.Subject == "" || !audienceAllowed(claims.Audience, a.audience) {
 		return Principal{}, ErrInvalidCredentials
 	}
 	now := a.now()

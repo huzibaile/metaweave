@@ -85,6 +85,8 @@ type Config struct {
 	AuthJWTSecret string
 	// AuthJWTIssuer 是令牌签发方，必须与令牌 iss 一致。
 	AuthJWTIssuer string
+	// AuthAudience 是可选期望受众（逗号分隔）；非空时令牌 aud 必须包含其一。
+	AuthAudience string
 	// AuthJWKSURL 是 OIDC JWKS 端点；oidc 模式必填。
 	AuthJWKSURL string
 	// RetentionAuditDays 是审计记录保留天数；0 表示不清理。
@@ -206,6 +208,9 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if value, ok := lookup("METAWEAVE_AUTH_JWT_ISSUER"); ok && strings.TrimSpace(value) != "" {
 		cfg.AuthJWTIssuer = strings.TrimSpace(value)
+	}
+	if value, ok := lookup("METAWEAVE_AUTH_AUDIENCE"); ok {
+		cfg.AuthAudience = strings.TrimSpace(value)
 	}
 	if value, ok := lookup("METAWEAVE_AUTH_JWKS_URL"); ok {
 		cfg.AuthJWKSURL = strings.TrimSpace(value)
