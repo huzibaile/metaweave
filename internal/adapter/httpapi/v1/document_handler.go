@@ -29,11 +29,13 @@ type DocumentService interface {
 	Restore(ctx context.Context, table *domaindoc.ResourceTable, id string, version int64, actor string) (*domaindoc.Record, error)
 	Batch(ctx context.Context, table *domaindoc.ResourceTable, action string, items []domaindoc.BatchItem, actor string) ([]domaindoc.BatchResult, error)
 	List(ctx context.Context, table *domaindoc.ResourceTable, query domaindoc.ListQuery) (*domaindoc.ListResult, error)
+	Aggregate(ctx context.Context, table *domaindoc.ResourceTable, query domaindoc.AggregateQuery) (*domaindoc.AggregateResult, error)
 }
 
 func (h *Handler) registerDocumentRoutes() {
 	h.router.HandleFunc("POST /data/{namespace}/{resource}", h.createDocument)
 	h.router.HandleFunc("GET /data/{namespace}/{resource}", h.listDocuments)
+	h.router.HandleFunc("GET /data/{namespace}/{resource}/aggregate", h.aggregateDocuments)
 	h.router.HandleFunc("GET /data/{namespace}/{resource}/{id}", h.getDocument)
 	h.router.HandleFunc("PUT /data/{namespace}/{resource}/{id}", h.updateDocument)
 	h.router.HandleFunc("DELETE /data/{namespace}/{resource}/{id}", h.deleteDocument)
@@ -69,6 +71,43 @@ func (h *Handler) createDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, rec)
+}
+
+func (h *Handler) aggregateDocuments(w http.ResponseWriter, r *http.Request) {
+	table, ok := h.documentTable(w, r)
+	if !ok {
+		return
+	}
+	values := r.URL.Query()
+	query := domaindoc.AggregateQuery{
+		Agg:     values.Get("agg"),
+		Field:   values.Get("field"),
+		GroupBy: values.Get("groupBy"),
+		Deleted: values.Get("deleted"),
+	}
+	if raw := values.Get("status"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "status must be an integer")
+			return
+		}
+		query.Status = &parsed
+	}
+	for key, vals := range values {
+		if !strings.HasPrefix(key, "filter.") || len(vals) == 0 {
+			continue
+		}
+		if query.Filters == nil {
+			query.Filters = make(map[string]string)
+		}
+		query.Filters[strings.TrimPrefix(key, "filter.")] = vals[len(vals)-1]
+	}
+	result, err := h.documents.Service.Aggregate(r.Context(), table, query)
+	if err != nil {
+		mapDocumentError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (h *Handler) listDocuments(w http.ResponseWriter, r *http.Request) {

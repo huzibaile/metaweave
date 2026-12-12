@@ -120,6 +120,7 @@
 - [ADR-031 审计失败语义](docs/02-architecture/adr/ADR-031-audit-failure-semantics.md)
 - [ADR-032 HTTP 主体认证](docs/02-architecture/adr/ADR-032-http-principal-authentication.md)
 - [ADR-033 Outbox 死信隔离与重放](docs/02-architecture/adr/ADR-033-outbox-dead-letter.md)
+- [ADR-034 文档受控聚合](docs/02-architecture/adr/ADR-034-controlled-document-aggregation.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 

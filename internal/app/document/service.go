@@ -741,6 +741,84 @@ func (s *Service) List(ctx context.Context, table *domain.ResourceTable, query d
 	return &domain.ListResult{Items: items, Total: total}, nil
 }
 
+// Aggregate 执行受控聚合。聚合函数、字段类型、分组字段和过滤字段
+// 都按发布快照白名单校验，SQL 只拼接白名单列名，值和过滤键参数化。
+func (s *Service) Aggregate(ctx context.Context, table *domain.ResourceTable, query domain.AggregateQuery) (*domain.AggregateResult, error) {
+	opts, err := normaliseAggregateQuery(table, query)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.records.Aggregate(ctx, table.TableName, opts)
+	if err != nil {
+		return nil, err
+	}
+	if rows == nil {
+		rows = []domain.AggregateRow{}
+	}
+	return &domain.AggregateResult{Agg: opts.Agg, Field: query.Field, Rows: rows}, nil
+}
+
+// normaliseAggregateQuery 校验聚合请求并映射为物理列。
+func normaliseAggregateQuery(table *domain.ResourceTable, query domain.AggregateQuery) (domain.AggregateOptions, error) {
+	agg := strings.ToLower(strings.TrimSpace(query.Agg))
+	field := strings.TrimSpace(query.Field)
+	groupBy := strings.TrimSpace(query.GroupBy)
+	if agg != "count" && agg != "sum" && agg != "avg" && agg != "min" && agg != "max" {
+		return domain.AggregateOptions{}, fmt.Errorf("%w: agg must be count, sum, avg, min or max", ErrInvalidQuery)
+	}
+	if agg != "count" && field == "" {
+		return domain.AggregateOptions{}, fmt.Errorf("%w: field is required for %s", ErrInvalidQuery, agg)
+	}
+
+	byLogicalID := make(map[string]domain.ColumnMapping, len(table.Columns))
+	for i := range table.Columns {
+		byLogicalID[table.Columns[i].FieldLogicalID] = table.Columns[i]
+	}
+	opts := domain.AggregateOptions{Agg: agg, Deleted: query.Deleted, Status: query.Status}
+	if field != "" {
+		column, ok := byLogicalID[field]
+		if !ok {
+			return domain.AggregateOptions{}, fmt.Errorf("%w: %s", ErrUnknownField, field)
+		}
+		if agg != "count" && column.FieldType != string(metadata.FieldTypeInteger) && column.FieldType != string(metadata.FieldTypeDecimal) {
+			return domain.AggregateOptions{}, fmt.Errorf("%w: field %q must be integer or decimal", ErrInvalidQuery, field)
+		}
+		opts.Column = column.ColumnName
+	}
+	if groupBy != "" {
+		column, ok := byLogicalID[groupBy]
+		if !ok {
+			return domain.AggregateOptions{}, fmt.Errorf("%w: %s", ErrUnknownField, groupBy)
+		}
+		opts.GroupBy = column.ColumnName
+	}
+
+	switch query.Deleted {
+	case "", "exclude", "include", "only":
+		opts.Deleted = strings.TrimSpace(query.Deleted)
+	default:
+		return domain.AggregateOptions{}, fmt.Errorf("%w: deleted must be exclude, include or only", ErrInvalidQuery)
+	}
+	if query.Status != nil {
+		if *query.Status < domain.DocStatusDraft || *query.Status > domain.DocStatusCancelled {
+			return domain.AggregateOptions{}, fmt.Errorf("%w: status must be 0, 1 or 2", ErrInvalidQuery)
+		}
+		status := *query.Status
+		opts.Status = &status
+	}
+	for name, value := range query.Filters {
+		column, ok := byLogicalID[name]
+		if !ok {
+			return domain.AggregateOptions{}, fmt.Errorf("%w: %s", ErrUnknownField, name)
+		}
+		opts.Filters = append(opts.Filters, domain.ListFilter{Column: column.ColumnName, Value: value})
+	}
+	sort.Slice(opts.Filters, func(i, j int) bool {
+		return opts.Filters[i].Column < opts.Filters[j].Column
+	})
+	return opts, nil
+}
+
 // normaliseListQuery 把原始参数校验并转换为仓储可执行的形式。
 func normaliseListQuery(table *domain.ResourceTable, query domain.ListQuery) (domain.ListOptions, error) {
 	opts := domain.ListOptions{Offset: query.Offset}

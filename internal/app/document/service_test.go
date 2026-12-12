@@ -63,8 +63,10 @@ func (r *fakeSchemaRepository) ListReferencesTo(ctx context.Context, targetResou
 }
 
 type fakeRecordRepository struct {
-	records         map[string]*domain.Record
-	lastListOptions *domain.ListOptions
+	records              map[string]*domain.Record
+	lastListOptions      *domain.ListOptions
+	lastAggregateOptions *domain.AggregateOptions
+	aggregateRows        []domain.AggregateRow
 }
 
 func newFakeRecordRepository() *fakeRecordRepository {
@@ -176,6 +178,11 @@ func (r *fakeRecordRepository) ExistsReference(ctx context.Context, tableName, f
 
 // List 记录调用参数并在内存中应用过滤与分页；排序由 PostgreSQL
 // 集成测试覆盖，这里只验证服务层的参数校验。
+func (r *fakeRecordRepository) Aggregate(ctx context.Context, tableName string, opts domain.AggregateOptions) ([]domain.AggregateRow, error) {
+	r.lastAggregateOptions = &opts
+	return r.aggregateRows, nil
+}
+
 func (r *fakeRecordRepository) List(ctx context.Context, tableName string, opts domain.ListOptions) ([]domain.Record, int64, error) {
 	r.lastListOptions = &opts
 	rows := make([]domain.Record, 0, len(r.records))
@@ -1155,3 +1162,54 @@ func TestRestoreRequiresActor(t *testing.T) {
 		t.Fatalf("expected ErrActorRequired, got %v", err)
 	}
 }
+
+func TestAggregateValidatesAndMapsFields(t *testing.T) {
+	recordRepo := newFakeRecordRepository()
+	recordRepo.aggregateRows = []domain.AggregateRow{{Value: 42}}
+	svc := NewService(listSchema(), recordRepo)
+	table := &domain.ResourceTable{
+		TableName: "t1",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "amount", ColumnName: "amount", FieldType: "decimal"},
+			{FieldLogicalID: "title", ColumnName: "title", FieldType: "string"},
+		},
+	}
+
+	result, err := svc.Aggregate(context.Background(), table, domain.AggregateQuery{
+		Agg: "sum", Field: "amount", Filters: map[string]string{"title": "x"},
+	})
+	if err != nil {
+		t.Fatalf("aggregate: %v", err)
+	}
+	if len(result.Rows) != 1 || result.Rows[0].Value != 42 || result.Agg != "sum" || result.Field != "amount" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	opts := recordRepo.lastAggregateOptions
+	if opts == nil || opts.Column != "amount" || len(opts.Filters) != 1 || opts.Filters[0].Column != "title" {
+		t.Fatalf("unexpected options: %+v", opts)
+	}
+
+	if _, err := svc.Aggregate(context.Background(), table, domain.AggregateQuery{Agg: "count"}); err != nil {
+		t.Fatalf("count should not require a field: %v", err)
+	}
+	if opts := recordRepo.lastAggregateOptions; opts.Column != "" {
+		t.Fatalf("count column = %q, want empty", opts.Column)
+	}
+
+	rejected := []domain.AggregateQuery{
+		{Agg: "median", Field: "amount"},
+		{Agg: "sum"},
+		{Agg: "sum", Field: "missing"},
+		{Agg: "sum", Field: "title"},
+		{Agg: "sum", Field: "amount", Deleted: "bogus"},
+		{Agg: "sum", Field: "amount", GroupBy: "missing"},
+		{Agg: "sum", Field: "amount", Status: intPtr(9)},
+	}
+	for _, query := range rejected {
+		if _, err := svc.Aggregate(context.Background(), table, query); err == nil {
+			t.Fatalf("expected rejection for %+v", query)
+		}
+	}
+}
+
+func intPtr(v int) *int { return &v }

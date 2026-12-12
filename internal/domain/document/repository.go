@@ -60,4 +60,6 @@ type RecordRepository interface {
 	ExistsReference(ctx context.Context, tableName, field, value string) (bool, error)
 	// List 按选项返回一页记录及匹配总数，排序稳定（以 id 作为最后一级键）。
 	List(ctx context.Context, tableName string, opts ListOptions) ([]Record, int64, error)
+	// Aggregate 在给定条件下执行受控聚合；字段与分组列已由服务层校验。
+	Aggregate(ctx context.Context, tableName string, opts AggregateOptions) ([]AggregateRow, error)
 }

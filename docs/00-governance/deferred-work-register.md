@@ -326,10 +326,10 @@
 
 - **责任角色**：产品负责人、架构负责人、开发负责人。
 - **来源**：[ADR-020](../02-architecture/adr/ADR-020-s2-crud-and-formula-engine.md) 与 [S2-001](../09-execution/S2-001-crud-and-formula-engine.md) 的非目标。
-- **现状与暂缓原因**：S2 只交付最小 CRUD；截至 S3-003 仍没有通用文档列表/查询端点，ADR-023 也明确记录该限制。S3-004 已交付通用 `GET /data/{ns}/{res}`：受控字段过滤、白名单排序、有界分页（默认 20、上限 100）、`deleted=exclude|include|only` 与稳定 `id` 末级排序；SQL 标识符白名单 + 过滤键/值参数化。仍未交付：经批准的聚合、字段级权限、组织数据范围（DEF-010）与深分页/专用索引。
+- **现状与暂缓原因**：S2 只交付最小 CRUD；S3-004 已交付通用列表（受控过滤、白名单排序、有界分页、`deleted` 范围、稳定排序），S3-006 补齐 `GET /data/{ns}/{res}/aggregate` 受控聚合（`count/sum/avg/min/max`、可选分组、数值字段校验、4000 组上限的 1000 组结果上限）。仍未交付：字段级权限、组织数据范围（DEF-010）与深分页/专用索引。
 - **复查时机**：需要聚合报表、字段级权限或组织数据范围时。
-- **完成判据**：API 支持受控过滤、排序、有界分页及经批准的聚合；字段与数据范围权限生效；JSONB 查询标识符安全、值参数化；测试覆盖稳定排序、边界、权限和执行计划风险。列表/查询/排序/分页部分已满足，聚合与权限部分未满足。
-- **关闭证据**：列表/查询/排序/分页：[S3-004](../09-execution/S3-004-document-list-query.md)；测试 `TestDocumentList`（集成）、`TestListAppliesDefaultsAndClampsLimit`、`TestListRejectsBadParameters`、`TestListMapsFiltersAndDeletedScope`、`TestListDocumentsEndpoint`。聚合与数据范围权限待补。
+- **完成判据**：API 支持受控过滤、排序、有界分页及经批准的聚合；字段与数据范围权限生效；JSONB 查询标识符安全、值参数化；测试覆盖稳定排序、边界、权限和执行计划风险。列表/查询/排序/分页/聚合已满足，权限部分未满足。
+- **关闭证据**：列表/查询/排序/分页：[S3-004](../09-execution/S3-004-document-list-query.md)；聚合：[S3-006](../09-execution/S3-006-document-aggregation.md) 与 [ADR-034](../02-architecture/adr/ADR-034-controlled-document-aggregation.md)；测试 `TestDocumentList`、`TestAggregateValidatesAndMapsFields`、`TestAggregateDocumentsEndpoint`、`TestDocumentAggregate`。字段级与数据范围权限待补（DEF-030、DEF-010）。
 
 #### DEF-020：关系、主子文档与引用完整性
 
@@ -546,6 +546,7 @@
 | 2026-12-12 | 关闭 DEF-014（Outbox 多实例协调与消费者幂等）；剩余 36 项。 | [S6-002](../09-execution/S6-002-outbox-multi-instance-lease.md) 与 [ADR-030](../02-architecture/adr/ADR-030-outbox-multi-instance-lease.md) 交付。 |
 | 2026-12-12 | DEF-009 进入待验证（S6-004）：JWT Bearer 认证与 header 回退已实现，IdP/轮换/吊销待接。 | [ADR-032](../02-architecture/adr/ADR-032-http-principal-authentication.md) 与 [S6-004](../09-execution/S6-004-http-authentication.md)。 |
 | 2026-12-12 | 关闭 DEF-008（统一审计失败语义）；剩余 35 项，P0 降为 2 项。 | [S6-003](../09-execution/S6-003-audit-failure-semantics.md) 与 [ADR-031](../02-architecture/adr/ADR-031-audit-failure-semantics.md) 交付；故障注入测试通过。 |
+| 2026-12-13 | DEF-019 补齐受控聚合（S3-006）；列表/查询/排序/分页/聚合已满足，字段级与数据范围权限仍待补。 | [S3-006](../09-execution/S3-006-document-aggregation.md) 与 [ADR-034](../02-architecture/adr/ADR-034-controlled-document-aggregation.md)。 |
 | 2026-12-12 | 关闭 DEF-002（Outbox 死信隔离与人工重放）；剩余 34 项，P1 降为 16 项。 | [S6-005](../09-execution/S6-005-outbox-dead-letter.md) 与 [ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md) 交付；毒事件隔离、重放与指标集成测试通过。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |

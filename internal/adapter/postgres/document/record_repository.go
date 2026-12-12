@@ -299,6 +299,74 @@ var listSortColumnPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
 // List 返回一页记录及匹配总数。排序总是追加 id 作为最后一级键，
 // 保证分页稳定；过滤值以参数传入，过滤键作为 JSONB 操作数传入。
+// Aggregate 在版本快照映射出的物理表上执行受控聚合。列名由服务层
+// 从发布快照映射并通过白名单正则复核；过滤键作为参数传入。
+func (r *RecordRepository) Aggregate(ctx context.Context, tableName string, opts domain.AggregateOptions) ([]domain.AggregateRow, error) {
+	if (opts.Column != "" && !listSortColumnPattern.MatchString(opts.Column)) || (opts.GroupBy != "" && !listSortColumnPattern.MatchString(opts.GroupBy)) {
+		return nil, fmt.Errorf("invalid aggregate column")
+	}
+	conditions := make([]string, 0, 2+len(opts.Filters))
+	args := make([]any, 0, 2+2*len(opts.Filters))
+	switch opts.Deleted {
+	case "":
+		conditions = append(conditions, "deleted_at IS NULL")
+	case "only":
+		conditions = append(conditions, "deleted_at IS NOT NULL")
+	}
+	if opts.Status != nil {
+		args = append(args, *opts.Status)
+		conditions = append(conditions, fmt.Sprintf("docstatus = $%d", len(args)))
+	}
+	for _, filter := range opts.Filters {
+		args = append(args, filter.Column, filter.Value)
+		conditions = append(conditions, fmt.Sprintf("data->>$%d = $%d", len(args)-1, len(args)))
+	}
+	where := ""
+	if len(conditions) > 0 {
+		where = " WHERE " + strings.Join(conditions, " AND ")
+	}
+	table := pgx.Identifier{tableName}.Sanitize()
+
+	var aggExpr string
+	if opts.Agg == "count" {
+		aggExpr = "count(*)"
+	} else {
+		args = append(args, opts.Column)
+		aggExpr = fmt.Sprintf("%s((data->>$%d)::numeric)", opts.Agg, len(args))
+	}
+	groupSelect, groupBy := "", ""
+	if opts.GroupBy != "" {
+		args = append(args, opts.GroupBy)
+		groupSelect = fmt.Sprintf("data->>$%d::text AS group_value, ", len(args))
+		groupBy = " GROUP BY 1 ORDER BY 1"
+	}
+	query := fmt.Sprintf("SELECT %s%s FROM %s%s%s LIMIT 1000", groupSelect, aggExpr, table, where, groupBy)
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("aggregate records: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]domain.AggregateRow, 0)
+	for rows.Next() {
+		var row domain.AggregateRow
+		if opts.GroupBy != "" {
+			var group string
+			if err := rows.Scan(&group, &row.Value); err != nil {
+				return nil, fmt.Errorf("scan aggregate row: %w", err)
+			}
+			row.Group = group
+		} else if err := rows.Scan(&row.Value); err != nil {
+			return nil, fmt.Errorf("scan aggregate row: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate aggregate rows: %w", err)
+	}
+	return out, nil
+}
+
 func (r *RecordRepository) List(ctx context.Context, tableName string, opts domain.ListOptions) ([]domain.Record, int64, error) {
 	if !listSortColumnPattern.MatchString(opts.Sort) {
 		return nil, 0, fmt.Errorf("invalid sort column %q", opts.Sort)
