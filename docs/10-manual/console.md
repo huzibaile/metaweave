@@ -93,7 +93,16 @@ submitted → approved（approve, <actor>）
 - 结果以原始 JSON 展示，用于核对公式计算结果与版本；
 - 刷新页面后板块二会清空，但这里仍可用文档 ID 重新加载。
 
-## 5. 操作顺序与状态机
+## 5. 板块四：列表与回收站
+
+- 命名空间/资源默认是 `purchase/purchase_request`，可改成任意已发布资源；
+- 条数默认 20、上限 100；排序默认 `-created_at`（可改为 `created_at`、`updated_at`、`version`、`docstatus`、`id`，前缀 `-` 表示降序）；
+- 状态可选草稿/已提交/已取消；删除范围可选仅存活/含已删除/仅回收站；
+- 过滤字段填字段逻辑 ID（例如 `title`），值必须完全相等（文本比较）；
+- 点击表格任意一行，会把该文档 ID 填入板块三并加载详情（回收站里的已删除记录无法再加载，属预期）；
+- 对应接口：`GET /api/v1/data/{namespace}/{resource}?limit=&offset=&sort=&status=&deleted=&filter.<field>=`，响应 `{items, total}`。
+
+## 6. 操作顺序与状态机
 
 ```
 安装 purchase 包
@@ -107,7 +116,7 @@ submitted → approved（approve, <actor>）
 
 页面按钮的启用规则：未创建文档时"批准/驳回/历史"禁用；实例未启动或非 `submitted` 时"批准/驳回"禁用；"历史"在实例启动后启用。
 
-## 6. 常见错误速查
+## 7. 常见错误速查
 
 | 页面提示 | HTTP | 含义 / 处理 |
 |---|---|---|
@@ -119,8 +128,8 @@ submitted → approved（approve, <actor>）
 | 启动审批流失败：workflow 不存在 | 404 | 未加载结构或该资源没有绑定工作流 |
 | 演示主体初始化失败 | — | `/principals`、`/roles` 不可达；检查网络或认证网关是否放行 |
 
-## 7. 边界说明
+## 8. 边界说明
 
-- 控制台是**验收样例页**，不是通用管理后台：没有列表/搜索/分页（DEF-019）、没有审计与事件视图、没有维修样板页面、没有权限管理界面。
+- 控制台是**验收样例页**，不是通用管理后台：没有聚合报表、全文搜索、审计与事件视图、字段级权限、没有维修样板页面、没有权限管理界面。
 - 维修工单样板请按 [samples/repair-ticket/README.md](../samples/repair-ticket/README.md) 用 API 操作（安装后调用 `/data/repair/repair_request` 与对应工作流）。
 - 生产使用请通过前置代理做认证与授权，并把 `X-Actor-ID` 映射为真实主体。

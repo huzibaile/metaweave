@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -30,10 +31,27 @@ var (
 	ErrArchived           = errors.New("document is archived")
 	ErrBatchTooLarge      = errors.New("batch size exceeds limit")
 	ErrInvalidBatchAction = errors.New("invalid batch action")
+	ErrInvalidQuery       = errors.New("invalid list query")
 )
 
 // MaxBatchSize 限制单次批量请求的大小。
 const MaxBatchSize = 50
+
+// 列表查询的默认与上限分页大小。
+const (
+	DefaultListLimit = 20
+	MaxListLimit     = 100
+)
+
+// listSortColumns 是允许作为排序键的物理列，防止把用户输入
+// 直接拼进 ORDER BY。
+var listSortColumns = map[string]string{
+	"id":         "id",
+	"created_at": "created_at",
+	"updated_at": "updated_at",
+	"version":    "version",
+	"docstatus":  "docstatus",
+}
 
 // AuditWriter 记录审计事件。
 type AuditWriter interface {
@@ -673,6 +691,88 @@ func formulaFieldsChanged(table *domain.ResourceTable, before, after map[string]
 		}
 	}
 	return false
+}
+
+// List 返回一页记录及匹配总数。分页、排序与过滤参数在服务层
+// 校验，仓储只执行已白名单化的查询。
+func (s *Service) List(ctx context.Context, table *domain.ResourceTable, query domain.ListQuery) (*domain.ListResult, error) {
+	opts, err := normaliseListQuery(table, query)
+	if err != nil {
+		return nil, err
+	}
+	items, total, err := s.records.List(ctx, table.TableName, opts)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = []domain.Record{}
+	}
+	return &domain.ListResult{Items: items, Total: total}, nil
+}
+
+// normaliseListQuery 把原始参数校验并转换为仓储可执行的形式。
+func normaliseListQuery(table *domain.ResourceTable, query domain.ListQuery) (domain.ListOptions, error) {
+	opts := domain.ListOptions{Offset: query.Offset}
+	switch {
+	case query.Limit <= 0:
+		opts.Limit = DefaultListLimit
+	case query.Limit > MaxListLimit:
+		opts.Limit = MaxListLimit
+	default:
+		opts.Limit = query.Limit
+	}
+	if query.Offset < 0 {
+		return opts, fmt.Errorf("%w: offset must not be negative", ErrInvalidQuery)
+	}
+
+	sortKey := strings.TrimSpace(query.Sort)
+	if sortKey == "" {
+		sortKey = "-created_at"
+	}
+	if strings.HasPrefix(sortKey, "-") {
+		opts.Desc = true
+		sortKey = sortKey[1:]
+	}
+	column, ok := listSortColumns[sortKey]
+	if !ok {
+		return opts, fmt.Errorf("%w: unsupported sort field %q", ErrInvalidQuery, sortKey)
+	}
+	opts.Sort = column
+
+	switch query.Deleted {
+	case "", "exclude":
+		opts.Deleted = ""
+	case "include", "only":
+		opts.Deleted = query.Deleted
+	default:
+		return opts, fmt.Errorf("%w: deleted must be exclude, include or only", ErrInvalidQuery)
+	}
+
+	if query.Status != nil {
+		if *query.Status < domain.DocStatusDraft || *query.Status > domain.DocStatusCancelled {
+			return opts, fmt.Errorf("%w: status must be 0, 1 or 2", ErrInvalidQuery)
+		}
+		status := *query.Status
+		opts.Status = &status
+	}
+
+	if len(query.Filters) > 0 {
+		byLogicalID := make(map[string]string, len(table.Columns))
+		for i := range table.Columns {
+			byLogicalID[table.Columns[i].FieldLogicalID] = table.Columns[i].ColumnName
+		}
+		for field, value := range query.Filters {
+			column, ok := byLogicalID[field]
+			if !ok {
+				return opts, fmt.Errorf("%w: %s", ErrUnknownField, field)
+			}
+			opts.Filters = append(opts.Filters, domain.ListFilter{Column: column, Value: value})
+		}
+		sort.Slice(opts.Filters, func(i, j int) bool {
+			return opts.Filters[i].Column < opts.Filters[j].Column
+		})
+	}
+	return opts, nil
 }
 
 // Batch 对至多 MaxBatchSize 个文档应用一个生命周期动作。每个条目

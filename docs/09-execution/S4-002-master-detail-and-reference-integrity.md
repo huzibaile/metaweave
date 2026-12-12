@@ -82,7 +82,7 @@ go test -tags integration ./internal/adapter/postgres/integration -run 'Document
 
 - 跨包 reference、物理外键、级联删除、组织数据范围与关系编辑 UI 仍按 ADR-025 非目标暂缓（DEF-020 关闭判据已按"受控完整性"口径满足）。
 - 删除主文档依赖明细先被删除；"级联删除/占用提示"留待产品确认。
-- 文档列表与按关系查询仍属 DEF-019。
+- 文档列表已由 [S3-004](S3-004-document-list-query.md) 交付；按关系查询与聚合仍属 DEF-019。
 
 ## 补充（2026-12-11）：明细独立写入后的聚合刷新
 

@@ -102,6 +102,41 @@
     <pre id="rawJson"></pre>
   </section>
 
+  <section class="card">
+    <h2>4. 列表与回收站</h2>
+    <div class="row">
+      <label>命名空间 <input id="listNs" value="purchase" size="10"></label>
+      <label>资源 <input id="listRes" value="purchase_request" size="18"></label>
+      <label>条数 <input id="listLimit" type="number" min="1" max="100" value="20" style="width:5em"></label>
+      <label>排序 <input id="listSort" value="-created_at" size="12"></label>
+    </div>
+    <div class="row">
+      <label>状态
+        <select id="listStatus">
+          <option value="">全部</option>
+          <option value="0">草稿</option>
+          <option value="1">已提交</option>
+          <option value="2">已取消</option>
+        </select>
+      </label>
+      <label>删除范围
+        <select id="listDeleted">
+          <option value="exclude">仅存活</option>
+          <option value="include">含已删除</option>
+          <option value="only">仅回收站</option>
+        </select>
+      </label>
+      <label>过滤字段 <input id="listFilterField" placeholder="title" size="10"></label>
+      <label>= 值 <input id="listFilterValue" placeholder="等于该值"></label>
+      <button id="btnList">查询列表</button>
+    </div>
+    <table>
+      <thead><tr><th>ID</th><th>标题</th><th>状态</th><th>版本</th><th>更新时间</th></tr></thead>
+      <tbody id="docListBody"></tbody>
+    </table>
+    <p class="hint">点击某一行会把该文档 ID 填入上方“已有申请”并加载详情。</p>
+  </section>
+
   <div id="log"></div>
 </main>
 <script>
@@ -315,6 +350,40 @@ async function showHistory() {
   } catch (e) { log("历史加载失败：" + e.message); }
 }
 
+
+async function listDocs() {
+  const ns = $("listNs").value.trim();
+  const res = $("listRes").value.trim();
+  const params = new URLSearchParams();
+  if ($("listLimit").value) params.set("limit", $("listLimit").value);
+  if ($("listSort").value.trim()) params.set("sort", $("listSort").value.trim());
+  if ($("listStatus").value !== "") params.set("status", $("listStatus").value);
+  if ($("listDeleted").value) params.set("deleted", $("listDeleted").value);
+  const field = $("listFilterField").value.trim();
+  const value = $("listFilterValue").value;
+  if (field && value !== "") params.set("filter." + field, value);
+  try {
+    const data = await call("GET", `/data/${encodeURIComponent(ns)}/${encodeURIComponent(res)}?` + params.toString());
+    const tbody = $("docListBody");
+    tbody.replaceChildren();
+    for (const item of data.items || []) {
+      const tr = document.createElement("tr");
+      const values = [item.id.slice(0, 8) + "…", String(item.data?.title ?? ""), String(item.docStatus), String(item.version), item.updatedAt];
+      for (const value of values) {
+        const td = document.createElement("td");
+        td.textContent = value;
+        tr.appendChild(td);
+      }
+      tr.style.cursor = "pointer";
+      tr.onclick = () => { $("docIdInput").value = item.id; openDoc(); };
+      tbody.appendChild(tr);
+    }
+    log(`共 ${data.total} 条，当前显示 ${(data.items || []).length} 条`);
+  } catch (e) {
+    log("列表查询失败：" + e.message);
+  }
+}
+
 async function openDoc() {
   const id = $("docIdInput").value.trim();
   if (!id) return;
@@ -335,6 +404,7 @@ $("btnApprove").onclick = () => transition("approve");
 $("btnReject").onclick = () => transition("reject");
 $("btnHistory").onclick = showHistory;
 $("btnOpen").onclick = openDoc;
+$("btnList").onclick = listDocs;
 $("btnLoadPkgs").onclick = loadPackages;
 
 checkHealth();

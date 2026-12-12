@@ -1205,3 +1205,132 @@ func TestPackageSeedInstallation(t *testing.T) {
 		t.Fatalf("reactivate: %v", err)
 	}
 }
+
+// TestDocumentList 验证列表查询的 SQL 语义：默认排除软删除、
+// 过滤、状态筛选、稳定分页与总数。
+func TestDocumentList(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+
+	metaRepo := postgresmeta.NewRepository(pool)
+	auditRepo := postgresaudit.NewRepository(pool)
+	docSchemaRepo := postgresdoc.NewSchemaRepository(pool)
+	docRecordRepo := postgresdoc.NewRecordRepository(pool)
+
+	auditService := auditsvc.NewService(auditRepo)
+	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
+	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
+
+	ctx := context.Background()
+	pkg, err := metaService.RegisterPackage(ctx, domainmeta.Package{Namespace: "list", Name: "List Test", Kind: domainmeta.PackageKindIndustry}, "admin")
+	if err != nil {
+		t.Fatalf("register package: %v", err)
+	}
+	res, err := metaService.RegisterResource(ctx, domainmeta.Resource{
+		PackageID: pkg.ID,
+		LogicalID: "article",
+		Name:      "article",
+		Kind:      domainmeta.ResourceKindEntity,
+		Label:     "Article",
+	}, "admin")
+	if err != nil {
+		t.Fatalf("register resource: %v", err)
+	}
+	if _, err := metaService.RegisterField(ctx, domainmeta.Field{
+		ResourceID: res.ID,
+		LogicalID:  "title",
+		Name:       "title",
+		Label:      "Title",
+		FieldType:  domainmeta.FieldTypeString,
+		Required:   true,
+	}, "admin"); err != nil {
+		t.Fatalf("register field: %v", err)
+	}
+	if _, err := metaService.PublishPackage(ctx, pkg.ID, "1.0.0", "admin"); err != nil {
+		t.Fatalf("publish package: %v", err)
+	}
+	table, err := docSchemaRepo.GetTable(ctx, res.ID, "")
+	if err != nil || table == nil {
+		t.Fatalf("get table: %v", err)
+	}
+
+	titles := []string{"alpha", "bravo", "charlie", "delta", "echo"}
+	created := make([]*domaindoc.Record, 0, len(titles))
+	for _, title := range titles {
+		rec, err := docService.Create(ctx, table, domaindoc.CreateInput{
+			Data:  map[string]any{"title": title},
+			Actor: "admin",
+		})
+		if err != nil {
+			t.Fatalf("create %s: %v", title, err)
+		}
+		created = append(created, rec)
+		time.Sleep(2 * time.Millisecond)
+	}
+	submitted, err := docService.Submit(ctx, table, created[0].ID, created[0].Version, "admin")
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if err := docService.Delete(ctx, table, created[4].ID, "admin"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	all, err := docService.List(ctx, table, domaindoc.ListQuery{Limit: 10, Sort: "created_at"})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if all.Total != 4 || len(all.Items) != 4 {
+		t.Fatalf("default list total=%d items=%d, want 4", all.Total, len(all.Items))
+	}
+	for i, item := range all.Items {
+		if item.ID == created[4].ID {
+			t.Fatalf("soft-deleted record leaked into list")
+		}
+		if i > 0 && all.Items[i-1].CreatedAt.After(item.CreatedAt) {
+			t.Fatalf("created_at sort not ascending")
+		}
+	}
+
+	page, err := docService.List(ctx, table, domaindoc.ListQuery{Limit: 2, Offset: 1, Sort: "-created_at"})
+	if err != nil {
+		t.Fatalf("list page: %v", err)
+	}
+	if page.Total != 4 || len(page.Items) != 2 {
+		t.Fatalf("page total=%d items=%d, want total 4 items 2", page.Total, len(page.Items))
+	}
+
+	filtered, err := docService.List(ctx, table, domaindoc.ListQuery{Filters: map[string]string{"title": "bravo"}})
+	if err != nil {
+		t.Fatalf("list filtered: %v", err)
+	}
+	if filtered.Total != 1 || len(filtered.Items) != 1 || filtered.Items[0].Data["title"] != "bravo" {
+		t.Fatalf("filtered = %+v", filtered.Items)
+	}
+
+	status := domaindoc.DocStatusSubmitted
+	byStatus, err := docService.List(ctx, table, domaindoc.ListQuery{Status: &status})
+	if err != nil {
+		t.Fatalf("list by status: %v", err)
+	}
+	if byStatus.Total != 1 || byStatus.Items[0].ID != submitted.ID {
+		t.Fatalf("by status = %+v", byStatus.Items)
+	}
+
+	onlyDeleted, err := docService.List(ctx, table, domaindoc.ListQuery{Deleted: "only"})
+	if err != nil {
+		t.Fatalf("list deleted only: %v", err)
+	}
+	if onlyDeleted.Total != 1 || onlyDeleted.Items[0].ID != created[4].ID {
+		t.Fatalf("deleted only = %+v", onlyDeleted.Items)
+	}
+
+	includeDeleted, err := docService.List(ctx, table, domaindoc.ListQuery{Deleted: "include"})
+	if err != nil {
+		t.Fatalf("list include deleted: %v", err)
+	}
+	if includeDeleted.Total != 5 {
+		t.Fatalf("include deleted total=%d, want 5", includeDeleted.Total)
+	}
+}

@@ -50,6 +50,8 @@ type mockDocumentService struct {
 	action  string
 	actors  []string
 	items   []domaindoc.BatchItem
+	list    *domaindoc.ListResult
+	query   *domaindoc.ListQuery
 }
 
 func (m *mockDocumentService) Create(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.CreateInput) (*domaindoc.Record, error) {
@@ -84,6 +86,10 @@ func (m *mockDocumentService) Batch(ctx context.Context, table *domaindoc.Resour
 	m.action = action
 	m.items = items
 	return m.results, m.err
+}
+func (m *mockDocumentService) List(ctx context.Context, table *domaindoc.ResourceTable, query domaindoc.ListQuery) (*domaindoc.ListResult, error) {
+	m.query = &query
+	return m.list, m.err
 }
 
 func newDocumentTestHandler(svc *mockDocumentService) http.Handler {
@@ -188,5 +194,61 @@ func TestBatchDocumentTooLarge(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d", rec.Code)
+	}
+}
+
+func TestListDocumentsEndpoint(t *testing.T) {
+	svc := &mockDocumentService{list: &domaindoc.ListResult{
+		Items: []domaindoc.Record{{ID: "doc-1"}},
+		Total: 42,
+	}}
+	handler := newDocumentTestHandler(svc)
+
+	req := httptest.NewRequest(http.MethodGet, "/data/ns/article?limit=5&offset=2&status=1&sort=-created_at&deleted=include&filter.title=news", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if svc.query == nil {
+		t.Fatal("service List not called")
+	}
+	got := svc.query
+	if got.Limit != 5 || got.Offset != 2 || got.Sort != "-created_at" || got.Deleted != "include" {
+		t.Fatalf("query = %+v", got)
+	}
+	if got.Status == nil || *got.Status != 1 {
+		t.Fatalf("status = %v, want 1", got.Status)
+	}
+	if got.Filters["title"] != "news" {
+		t.Fatalf("filters = %+v", got.Filters)
+	}
+	var body domaindoc.ListResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body.Total != 42 || len(body.Items) != 1 {
+		t.Fatalf("body = %+v", body)
+	}
+}
+
+func TestListDocumentsRejectsBadInteger(t *testing.T) {
+	handler := newDocumentTestHandler(&mockDocumentService{})
+	req := httptest.NewRequest(http.MethodGet, "/data/ns/article?limit=abc", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
+func TestListDocumentsMapsInvalidQuery(t *testing.T) {
+	handler := newDocumentTestHandler(&mockDocumentService{err: appsdoc.ErrInvalidQuery})
+	req := httptest.NewRequest(http.MethodGet, "/data/ns/article?sort=secret", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
 	}
 }

@@ -54,4 +54,6 @@ type RecordRepository interface {
 	// ExistsReference 报告是否有存活记录在给定 JSONB 字段中
 	// 含有值（用于删除保护）。
 	ExistsReference(ctx context.Context, tableName, field, value string) (bool, error)
+	// List 按选项返回一页记录及匹配总数，排序稳定（以 id 作为最后一级键）。
+	List(ctx context.Context, tableName string, opts ListOptions) ([]Record, int64, error)
 }
