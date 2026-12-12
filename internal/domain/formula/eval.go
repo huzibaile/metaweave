@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/huzibaile/metaweave/internal/platform/decimal"
@@ -14,6 +15,8 @@ type Evaluator struct {
 	MaxNodes int
 	MaxSteps int
 	MaxDur   time.Duration
+	// Now 返回“当前时间”，默认 time.Now；测试可注入固定时钟。
+	Now func() time.Time
 }
 
 // NewEvaluator 创建一个带默认限制的求值器。
@@ -53,7 +56,12 @@ func (e *Evaluator) Eval(node Node, ctx Context) (any, error) {
 	if err := e.checkNodeCount(node); err != nil {
 		return nil, err
 	}
-	state := &evalState{ctx: ctx, steps: 0, start: time.Now(), maxSteps: e.MaxSteps, maxDur: e.MaxDur}
+	now := e.Now
+	if now == nil {
+		now = time.Now
+	}
+	start := now()
+	state := &evalState{ctx: ctx, steps: 0, start: start, maxSteps: e.MaxSteps, maxDur: e.MaxDur, nowAt: start}
 	return state.eval(node)
 }
 
@@ -92,6 +100,7 @@ type evalState struct {
 	start    time.Time
 	maxSteps int
 	maxDur   time.Duration
+	nowAt    time.Time
 }
 
 func (s *evalState) eval(node Node) (any, error) {
@@ -217,6 +226,15 @@ func (s *evalState) evalCall(n Call) (any, error) {
 		args[i] = v
 	}
 	switch n.Name {
+	case "now":
+		if len(args) != 0 {
+			return nil, fmt.Errorf("now requires no arguments, got %d", len(args))
+		}
+		return DateTimeValue(s.nowAt.UTC()), nil
+	case "date_add":
+		return dateAdd(args)
+	case "date_diff":
+		return dateDiff(args)
 	case "coalesce":
 		for _, a := range args {
 			if _, isNull := a.(NullValue); !isNull {
@@ -339,6 +357,138 @@ func (s *evalState) fieldName(node Node) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("aggregate field must be a literal string or identifier")
+}
+
+// dateUnits 是 date_add 支持的日历/时长单位。
+var dateUnits = map[string]time.Duration{
+	"week":   7 * 24 * time.Hour,
+	"day":    24 * time.Hour,
+	"hour":   time.Hour,
+	"minute": time.Minute,
+	"second": time.Second,
+}
+
+func dateAdd(args []any) (any, error) {
+	if len(args) != 3 {
+		return nil, fmt.Errorf("date_add requires 3 arguments, got %d", len(args))
+	}
+	base, ok := toDateTime(args[0])
+	if !ok {
+		return nil, fmt.Errorf("date_add: first argument must be a datetime or RFC3339 string")
+	}
+	amount, ok := toInteger(args[1])
+	if !ok {
+		return nil, fmt.Errorf("date_add: second argument must be an integer")
+	}
+	unit, ok := toUnitName(args[2])
+	if !ok {
+		return nil, fmt.Errorf("date_add: third argument must be a unit string")
+	}
+	switch unit {
+	case "year":
+		return DateTimeValue(addCalendarMonths(base, int(amount)*12)).UTC(), nil
+	case "month":
+		return DateTimeValue(addCalendarMonths(base, int(amount))).UTC(), nil
+	}
+	duration, ok := dateUnits[unit]
+	if !ok {
+		return nil, fmt.Errorf("date_add: unsupported unit %q", unit)
+	}
+	return DateTimeValue(base.Add(time.Duration(amount) * duration)).UTC(), nil
+}
+
+// addCalendarMonths 按月推进并夹取到目标月最后一天，
+// 例如 2026-01-31 + 1 month = 2026-02-28。
+func addCalendarMonths(base time.Time, months int) time.Time {
+	year, month, day := base.Date()
+	total := int(month) - 1 + months
+	targetYear := year + total/12
+	targetMonth := time.Month(total%12 + 1)
+	if total < 0 && total%12 != 0 {
+		targetYear--
+		targetMonth = time.Month(total%12 + 13)
+	}
+	lastDay := time.Date(targetYear, targetMonth+1, 0, 0, 0, 0, 0, base.Location()).Day()
+	if day > lastDay {
+		day = lastDay
+	}
+	return time.Date(targetYear, targetMonth, day, base.Hour(), base.Minute(), base.Second(), base.Nanosecond(), base.Location())
+}
+
+func dateDiff(args []any) (any, error) {
+	if len(args) != 3 {
+		return nil, fmt.Errorf("date_diff requires 3 arguments, got %d", len(args))
+	}
+	unit, ok := toUnitName(args[0])
+	if !ok {
+		return nil, fmt.Errorf("date_diff: first argument must be a unit string")
+	}
+	duration, ok := dateUnits[unit]
+	if !ok {
+		return nil, fmt.Errorf("date_diff: unsupported unit %q (use week/day/hour/minute/second)", unit)
+	}
+	start, ok := toDateTime(args[1])
+	if !ok {
+		return nil, fmt.Errorf("date_diff: second argument must be a datetime or RFC3339 string")
+	}
+	end, ok := toDateTime(args[2])
+	if !ok {
+		return nil, fmt.Errorf("date_diff: third argument must be a datetime or RFC3339 string")
+	}
+	return IntValue(int64(end.Sub(start) / duration)), nil
+}
+
+func toDateTime(v any) (time.Time, bool) {
+	switch x := v.(type) {
+	case DateTimeValue:
+		return time.Time(x), true
+	case StringValue:
+		return parseDateTimeString(string(x))
+	case string:
+		return parseDateTimeString(x)
+	default:
+		return time.Time{}, false
+	}
+}
+
+func parseDateTimeString(value string) (time.Time, bool) {
+	if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return parsed, true
+	}
+	if parsed, err := time.Parse("2006-01-02", value); err == nil {
+		return parsed.UTC(), true
+	}
+	return time.Time{}, false
+}
+
+func toInteger(v any) (int64, bool) {
+	switch x := v.(type) {
+	case IntValue:
+		return int64(x), true
+	case int:
+		return int64(x), true
+	case int64:
+		return x, true
+	case float64:
+		if x == float64(int64(x)) {
+			return int64(x), true
+		}
+	}
+	return 0, false
+}
+
+func toUnitName(v any) (string, bool) {
+	var unit string
+	switch x := v.(type) {
+	case StringValue:
+		unit = string(x)
+	case string:
+		unit = x
+	default:
+		return "", false
+	}
+	unit = strings.ToLower(strings.TrimSpace(unit))
+	return unit, unit != ""
 }
 
 // decimalFromFloat 通过最短十进制表示转换浮点数，
@@ -481,6 +631,11 @@ func equals(left, right any) bool {
 			return l.Cmp(r) == 0
 		}
 	}
+	if l, lok := toDateTime(left); lok {
+		if r, rok := toDateTime(right); rok {
+			return l.Equal(r)
+		}
+	}
 	switch l := left.(type) {
 	case BoolValue:
 		r, ok := right.(BoolValue)
@@ -502,6 +657,17 @@ func compare(left, right any, op string) (any, error) {
 			cmp = l.Cmp(r)
 		} else {
 			return nil, fmt.Errorf("cannot compare %T with %T", left, right)
+		}
+	} else if l, ok := toDateTime(left); ok {
+		r, ok := toDateTime(right)
+		if !ok {
+			return nil, fmt.Errorf("cannot compare %T with %T", left, right)
+		}
+		switch {
+		case l.Before(r):
+			cmp = -1
+		case l.After(r):
+			cmp = 1
 		}
 	} else if l, ok := left.(IntValue); ok {
 		r, ok := right.(IntValue)

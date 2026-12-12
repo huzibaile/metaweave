@@ -290,3 +290,13 @@ Input/Output Schema
 - **FRM-MVP-4**：行业函数、调试器、AI 辅助和高级动作编排。
 
 每阶段必须通过前阶段回归，不得以先支持任意 CRUD 再补安全的方式推进。
+
+
+## 日期时间（ADR-039）
+
+- 值：带时区绝对时间点，输出 UTC，RFC3339 序列化；输入接受 RFC3339 与 `YYYY-MM-DD`（UTC 零点）。
+- 函数：`now()`、`date_add(dt, amount, unit)`、`date_diff(unit, start, end)`。
+- 单位：`date_add` 支持 year/month/week/day/hour/minute/second；`date_diff` 支持 week/day/hour/minute/second。
+- 语义：月/年按日历推进并夹取月末；日差值按 24 小时绝对时长；跨 DST 的日可能为 23/25 小时。
+- 比较：任一侧为时间值或可解析日期字符串时按时间点比较；普通字符串仍按字典序。
+- 错误：`null`、非法日期、非整数数量、未知单位均报错，不静默降级。

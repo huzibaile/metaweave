@@ -1302,3 +1302,30 @@ func TestFieldDefaultSemantics(t *testing.T) {
 		t.Fatalf("omitted update must preserve qty: %#v", omitted.Data["qty"])
 	}
 }
+
+func TestCreateEvaluatesDateTimeFormula(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	table := &domain.ResourceTable{
+		ResourceID: "res-1",
+		TableName:  "t1",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "start", ColumnName: "start", FieldType: "datetime"},
+			{FieldLogicalID: "due", ColumnName: "due", FieldType: "datetime", Formula: `date_add(start, 2, "day")`},
+		},
+	}
+	rec, err := svc.Create(context.Background(), table, domain.CreateInput{
+		Data:  map[string]any{"start": "2026-01-30T10:00:00Z"},
+		Actor: "admin",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	due, ok := rec.Data["due"].(formula.DateTimeValue)
+	if !ok {
+		t.Fatalf("due type = %T", rec.Data["due"])
+	}
+	want := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
+	if !due.Equal(want) {
+		t.Fatalf("due = %v, want %v", due, want)
+	}
+}

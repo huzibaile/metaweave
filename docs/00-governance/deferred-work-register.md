@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-006、DEF-007、DEF-008、DEF-011、DEF-013、DEF-014、DEF-015、DEF-018、DEF-020、DEF-024、DEF-028、DEF-032、DEF-033、DEF-037 已关闭，余 24 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 9 项、P2 13 项（含 1 项部分完成计入 P1）。
+当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-006、DEF-007、DEF-008、DEF-011、DEF-013、DEF-014、DEF-015、DEF-018、DEF-020、DEF-024、DEF-028、DEF-032、DEF-033、DEF-037、DEF-040 已关闭，余 23 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 9 项、P2 12 项（含 1 项部分完成计入 P1）。
 
 ## 2. 统一管理规则
 
@@ -490,11 +490,11 @@
 
 - **责任角色**：产品负责人、架构负责人。
 - **来源**：[S4-005 设备维修样板](../09-execution/S4-005-repair-ticket-sample.md) 交付记录。
-- **现状与暂缓原因**：公式语言只有整数/十进制/字符串/布尔值与聚合函数，没有日期/时间值类型和 `now()`、`date_add`、`date_diff` 等函数。维修样板的 SLA 只能保存目标分钟数，无法计算响应/解决截止时间或超时标记；引入时间值需要冻结时区、精度、空值语义与快照兼容策略（与 FRM-001 扩展一起评估）。
-- **代码证据**：`internal/domain/formula/eval.go`、`internal/domain/formula/parser.go`。
+- **现状与暂缓原因**：S4-007 已交付 `DateTimeValue`、`now()`、`date_add`、`date_diff`，冻结 UTC/RFC3339、月末夹取、跨 DST 绝对时长与错误语义；SLA 可计算截止时间与差值。
+- **代码证据**：`internal/domain/formula/ast.go`、`internal/domain/formula/eval.go`。
 - **复查时机**：出现 SLA 倒计时、任务到期、超期提醒等需求，或扩展公式函数集时。
 - **完成判据**：冻结日期时间类型与函数语义（时区、精度、边界）；公式求值、文档服务与 UI Schema 支持；测试覆盖跨日、DST 与空值；ADR 与追踪矩阵同步。
-- **关闭证据**：待补。
+- **关闭证据**：[ADR-039](../02-architecture/adr/ADR-039-formula-datetime.md)、[S4-007](../09-execution/S4-007-formula-datetime.md)；日期函数与文档内求值测试通过。
 
 #### DEF-041：设计态 AI 生成与人工审批流
 
@@ -556,6 +556,7 @@
 | 2026-12-13 | 关闭 DEF-032；剩余 26 项，P2 降为 14 项。 | [S1-003](../09-execution/S1-003-publish-validation-scope.md)；发布校验 V1–V11 清单与测试对应。 |
 | 2026-12-13 | 关闭 DEF-033；剩余 25 项，P2 降为 13 项。 | [S0-003](../09-execution/S0-003-go-module-path.md)；模块路径对齐公开仓库。 |
 | 2026-12-13 | 关闭 DEF-013；剩余 24 项，P1 降为 9 项。 | [ADR-038](../02-architecture/adr/ADR-038-outbox-webhook-delivery.md) 与 [S5-011](../09-execution/S5-011-outbox-webhook-delivery.md)；签名 Webhook 通道。 |
+| 2026-12-13 | 关闭 DEF-040；剩余 23 项，P2 降为 12 项。 | [ADR-039](../02-architecture/adr/ADR-039-formula-datetime.md) 与 [S4-007](../09-execution/S4-007-formula-datetime.md)；公式日期时间函数。 |
 | 2026-12-12 | 关闭 DEF-002（Outbox 死信隔离与人工重放）；剩余 34 项，P1 降为 16 项。 | [S6-005](../09-execution/S6-005-outbox-dead-letter.md) 与 [ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md) 交付；毒事件隔离、重放与指标集成测试通过。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |
