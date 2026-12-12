@@ -94,7 +94,7 @@
 | DEF-033 | Go module 路径复审 | 发布工程 | P2 | 已关闭（S0-003） |
 | DEF-034 | 前端运行时与可视化设计器边界 | 产品/前端 | P2 | 待决策 |
 | DEF-035 | 包签名、SBOM 与包仓库 | 发布工程/安全 | P1 | 待决策 |
-| DEF-036 | 包 Contract 结构删除机制 | 数据模型 | P1 | 待决策 |
+| DEF-036 | 包 Contract 结构删除机制 | 数据模型 | P1 | 已关闭（S7-003） |
 | DEF-037 | 包内权限与工作流种子分发 | 包管理 | P2 | 已关闭（S4-003） |
 | DEF-038 | 多文件目录制品安装 | 包管理 | P2 | 待排期 |
 | DEF-039 | 公式计算结果的存储精度 | 数据模型 | P2 | 待决策 |
@@ -454,7 +454,7 @@
 - **代码证据**：`internal/app/metadata/install.go`（`checkExpandOnly`）。
 - **复查时机**：出现首个确需删除已发布字段/资源的包演进需求时。
 - **完成判据**：ADR 冻结删除语义（含数据迁移、依赖包影响、回滚和废弃期）；实现对删除做显式声明与数据校验；单元与集成测试覆盖删除、迁移和回滚；追踪矩阵同步。
-- **关闭证据**：待补。
+- **关闭证据**：[ADR-042](../02-architecture/adr/ADR-042-package-contract-deprecation-and-removal.md)、[S7-003](../09-execution/S7-003-package-structure-deprecation-and-removal.md)；`deprecation_test.go` 与 `deprecation_integration_test.go`。
 
 #### DEF-037：包内权限与工作流种子分发
 

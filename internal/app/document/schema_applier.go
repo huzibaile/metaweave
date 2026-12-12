@@ -39,8 +39,8 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 		return fmt.Errorf("check existing table: %w", err)
 	}
 	if existing != nil {
-		// 该版本已经应用过。
-		return nil
+		// 该版本已经应用过；仍补齐回滚后可能缺失的列映射。
+		return a.ensureColumns(ctx, existing, rev, res)
 	}
 
 	fields, err := extractFields(rev.Snapshot, res.LogicalID)
@@ -62,7 +62,7 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 		}
 	}
 
-	tableName := physicalTableName(pkg.Namespace, res.LogicalID)
+	tableName := metadata.PhysicalTableName(pkg.Namespace, res.LogicalID)
 	if len(tableName) > 63 {
 		return fmt.Errorf("physical table name %q exceeds 63 characters", tableName)
 	}
@@ -135,10 +135,40 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 	return nil
 }
 
-// physicalTableName 为已发布资源推导确定性的
-// 物理表名。
-func physicalTableName(namespace, resourceLogicalID string) string {
-	return fmt.Sprintf("mw_doc_%s_%s", namespace, resourceLogicalID)
+// ensureColumns 为已存在的物理表补齐缺失的字段映射。删除字段会级联
+// 删除映射行；回滚到删除前修订时表行仍在，必须恢复列映射才能读写。
+func (a *SchemaApplier) ensureColumns(ctx context.Context, table *domain.ResourceTable, rev metadata.Revision, res metadata.Resource) error {
+	fields, err := extractFields(rev.Snapshot, res.LogicalID)
+	if err != nil {
+		return fmt.Errorf("extract fields: %w", err)
+	}
+	present := make(map[string]struct{}, len(table.Columns))
+	for _, c := range table.Columns {
+		present[c.FieldLogicalID] = struct{}{}
+	}
+	for _, f := range fields {
+		if _, ok := present[f.LogicalID]; ok {
+			continue
+		}
+		if err := a.schema.CreateColumn(ctx, &domain.TableColumn{
+			ID:                  id.New(),
+			ResourceTableID:     table.ID,
+			FieldID:             f.ID,
+			FieldLogicalID:      f.LogicalID,
+			ColumnName:          f.LogicalID,
+			ColumnType:          string(f.FieldType),
+			Formula:             f.Formula,
+			Required:            f.Required,
+			DefaultValue:        f.DefaultValue,
+			ReferenceResourceID: f.ReferenceResourceID,
+			ReadPermission:      f.ReadPermission,
+			WritePermission:     f.WritePermission,
+			CreatedAt:           time.Now().UTC(),
+		}); err != nil {
+			return fmt.Errorf("restore table column %s: %w", f.LogicalID, err)
+		}
+	}
+	return nil
 }
 
 // extractMasterDetailRelations 返回源为指定资源的
@@ -166,7 +196,7 @@ func extractMasterDetailRelations(raw map[string]any, namespace, sourceResourceI
 			ID:               id.New(),
 			Name:             rel.Name,
 			TargetResourceID: rel.TargetResourceID,
-			ChildTableName:   physicalTableName(namespace, target.LogicalID),
+			ChildTableName:   metadata.PhysicalTableName(namespace, target.LogicalID),
 			OwnerField:       rel.OwnerField,
 			CreatedAt:        now,
 		})

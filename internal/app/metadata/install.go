@@ -72,6 +72,7 @@ func (s *Service) InstallPackage(ctx context.Context, raw []byte, actor string) 
 		return fail(err)
 	}
 
+	var removals *removalPlan
 	if existed && fromVersion != "" {
 		// 标识与仅扩展规则只约束此前已发布过的包；
 		// 首次安装失败留下的草稿行可以
@@ -91,12 +92,14 @@ func (s *Service) InstallPackage(ctx context.Context, raw []byte, actor string) 
 		if c == 0 {
 			return s.resolveSameVersion(ctx, pkg, &m, digest, op, actor)
 		}
-		if err := s.checkExpandOnly(ctx, pkg.ID, &m); err != nil {
+		plan, err := s.checkUpgrade(ctx, pkg.ID, &m)
+		if err != nil {
 			return fail(err)
 		}
+		removals = plan
 	}
 
-	rec, err := s.applyManifest(ctx, &m, pkg, digest, op, fromVersion, actor)
+	rec, err := s.applyManifest(ctx, &m, pkg, digest, op, fromVersion, actor, removals)
 	if err != nil {
 		return fail(err)
 	}
@@ -250,6 +253,12 @@ func (s *Service) RollbackPackage(ctx context.Context, namespace, revisionID, ac
 		if err := s.repo.UpdatePackage(ctx, pkg); err != nil {
 			return err
 		}
+		if err := s.restoreRevisionSchema(ctx, pkg.ID, rev); err != nil {
+			return err
+		}
+		if err := s.reapplyRollbackSchema(ctx, pkg, rev); err != nil {
+			return err
+		}
 		if err := s.syncSnapshotSeeds(ctx, rev, actor); err != nil {
 			return err
 		}
@@ -266,6 +275,157 @@ func (s *Service) RollbackPackage(ctx context.Context, namespace, revisionID, ac
 		return nil, err
 	}
 	return &rec, nil
+}
+
+// restoreRevisionSchema 在回滚时从目标版本快照恢复被删除的资源、
+// 字段与关系。它只做增量恢复，不删除当前版本新增的结构；
+// 字段策略等未进入快照的附属数据需由种子或运维重新应用。
+func (s *Service) restoreRevisionSchema(ctx context.Context, packageID string, rev *domain.Revision) error {
+	snapshot, err := domain.DecodeSnapshot(rev.Snapshot)
+	if err != nil {
+		return fmt.Errorf("decode rollback snapshot: %w", err)
+	}
+	now := s.now()
+	existingResources, err := s.repo.ListResourcesByPackage(ctx, packageID)
+	if err != nil {
+		return err
+	}
+	byLogical := make(map[string]*domain.Resource, len(existingResources))
+	for i := range existingResources {
+		byLogical[existingResources[i].LogicalID] = &existingResources[i]
+	}
+	resourceIDs := make(map[string]string, len(snapshot.Resources))
+	snapshotIDs := make(map[string]string, len(snapshot.Resources))
+	for _, sr := range snapshot.Resources {
+		res, ok := byLogical[sr.LogicalID]
+		if !ok {
+			res = &domain.Resource{
+				ID: sr.ID, PackageID: packageID, LogicalID: sr.LogicalID, Name: sr.Name,
+				Kind: domain.ResourceKind(sr.Kind), Description: sr.Description, Label: sr.Label,
+				PluralLabel: sr.PluralLabel, Deprecated: sr.Deprecated, CreatedAt: now, UpdatedAt: now,
+			}
+			if err := s.repo.CreateResource(ctx, res); err != nil {
+				return fmt.Errorf("restore resource %q: %w", sr.LogicalID, err)
+			}
+		} else {
+			res.Name, res.Kind, res.Description = sr.Name, domain.ResourceKind(sr.Kind), sr.Description
+			res.Label, res.PluralLabel, res.Deprecated = sr.Label, sr.PluralLabel, sr.Deprecated
+			res.UpdatedAt = now
+			if err := s.repo.UpdateResource(ctx, res); err != nil {
+				return fmt.Errorf("restore resource %q: %w", sr.LogicalID, err)
+			}
+		}
+		resourceIDs[sr.LogicalID] = res.ID
+		snapshotIDs[sr.ID] = res.ID
+	}
+	for _, sf := range snapshot.Fields {
+		resourceID := resourceIDs[resourceLogical(snapshot, sf.ResourceID)]
+		if resourceID == "" {
+			continue
+		}
+		existing, err := s.repo.ListFieldsByResource(ctx, resourceID)
+		if err != nil {
+			return err
+		}
+		found := false
+		for i := range existing {
+			if existing[i].LogicalID == sf.LogicalID {
+				cur := &existing[i]
+				cur.Name, cur.Label = sf.Name, sf.Label
+				cur.FieldType = domain.FieldType(sf.FieldType)
+				cur.Required, cur.Unique, cur.Indexed = sf.Required, sf.Unique, sf.Indexed
+				cur.DefaultValue, cur.Formula = sf.DefaultValue, sf.Formula
+				cur.ReferenceResourceID = snapshotIDs[sf.ReferenceResourceID]
+				cur.SortOrder = sf.SortOrder
+				cur.ReadPermission, cur.WritePermission = sf.ReadPermission, sf.WritePermission
+				cur.Deprecated, cur.UpdatedAt = sf.Deprecated, now
+				if err := s.repo.UpdateField(ctx, cur); err != nil {
+					return fmt.Errorf("restore field %q: %w", sf.LogicalID, err)
+				}
+				found = true
+				break
+			}
+		}
+		if found {
+			continue
+		}
+		f := domain.Field{
+			ID: sf.ID, ResourceID: resourceID, LogicalID: sf.LogicalID, Name: sf.Name, Label: sf.Label,
+			FieldType: domain.FieldType(sf.FieldType), Required: sf.Required, Unique: sf.Unique,
+			Indexed: sf.Indexed, DefaultValue: sf.DefaultValue, Formula: sf.Formula,
+			ReferenceResourceID: snapshotIDs[sf.ReferenceResourceID], ReadPermission: sf.ReadPermission,
+			WritePermission: sf.WritePermission, SortOrder: sf.SortOrder, Deprecated: sf.Deprecated,
+			CreatedAt: now, UpdatedAt: now,
+		}
+		if err := s.repo.CreateField(ctx, &f); err != nil {
+			return fmt.Errorf("restore field %q: %w", sf.LogicalID, err)
+		}
+	}
+	existingRelations, err := s.repo.ListRelationsByPackage(ctx, packageID)
+	if err != nil {
+		return err
+	}
+	byName := make(map[string]struct{}, len(existingRelations))
+	for _, rel := range existingRelations {
+		byName[rel.Name] = struct{}{}
+	}
+	for _, sr := range snapshot.Relations {
+		if _, ok := byName[sr.Name]; ok {
+			continue
+		}
+		sourceID, targetID := snapshotIDs[sr.SourceResourceID], snapshotIDs[sr.TargetResourceID]
+		if sourceID == "" || targetID == "" {
+			continue
+		}
+		rel := domain.Relation{
+			ID: sr.ID, PackageID: packageID, Name: sr.Name,
+			SourceResourceID: sourceID, TargetResourceID: targetID,
+			Kind: domain.RelationKind(sr.Kind), OwnerField: sr.OwnerField, CreatedAt: now, UpdatedAt: now,
+		}
+		if err := s.repo.CreateRelation(ctx, &rel); err != nil {
+			return fmt.Errorf("restore relation %q: %w", sr.Name, err)
+		}
+	}
+	return nil
+}
+
+// reapplyRollbackSchema 为回滚后缺失的物理表与列映射重新应用目标修订，
+// 使文档查询能立即使用恢复后的结构。已存在映射的修订会被 applier 跳过。
+func (s *Service) reapplyRollbackSchema(ctx context.Context, pkg *domain.Package, rev *domain.Revision) error {
+	if s.schemaApplier == nil {
+		return nil
+	}
+	snapshot, err := domain.DecodeSnapshot(rev.Snapshot)
+	if err != nil {
+		return fmt.Errorf("decode rollback snapshot: %w", err)
+	}
+	wanted := make(map[string]struct{}, len(snapshot.Resources))
+	for _, r := range snapshot.Resources {
+		wanted[r.LogicalID] = struct{}{}
+	}
+	resources, err := s.repo.ListResourcesByPackage(ctx, pkg.ID)
+	if err != nil {
+		return err
+	}
+	for _, res := range resources {
+		if _, ok := wanted[res.LogicalID]; !ok {
+			continue
+		}
+		if err := s.schemaApplier.Apply(ctx, *pkg, res, *rev); err != nil {
+			return fmt.Errorf("reapply schema for resource %s: %w", res.LogicalID, err)
+		}
+	}
+	return nil
+}
+
+// resourceLogical 通过快照中的资源行 ID 查找逻辑 ID。
+func resourceLogical(snapshot *domain.Snapshot, resourceID string) string {
+	for _, r := range snapshot.Resources {
+		if r.ID == resourceID {
+			return r.LogicalID
+		}
+	}
+	return ""
 }
 
 // ListInstallRecords 按最新优先返回包的安装日志。
@@ -329,25 +489,55 @@ func (s *Service) checkDependencies(ctx context.Context, deps []domain.ManifestD
 // checkExpandOnly 针对当前已发布的版本强制执行升级规则：
 // 不得删除资源或字段，不得更改字段类型，也不得
 // 收紧必填设置。其他任何变更都不得破坏现有数据。
-func (s *Service) checkExpandOnly(ctx context.Context, packageID string, m *domain.Manifest) error {
+// RemovalInspector 检查并清理物理文档数据，用于升级删除校验。
+// PostgreSQL 仓储实现该接口；其他实现必须显式提供，避免在未知
+// 数据上静默删除。
+type RemovalInspector interface {
+	CountResourceDocuments(ctx context.Context, table string) (int64, error)
+	CountResourceActions(ctx context.Context, resourceID string) (int64, error)
+	CountFieldValues(ctx context.Context, table, field string) (int64, error)
+	ClearFieldValues(ctx context.Context, table, field string) (int64, error)
+}
+
+type removedResource struct {
+	id        string
+	logicalID string
+	table     string
+}
+
+type removedField struct {
+	resource string
+	field    string
+	table    string
+}
+
+type removalPlan struct {
+	resources []removedResource
+	fields    []removedField
+	purge     bool
+}
+
+// checkUpgrade 校验升级的扩展式约束与弃用/删除声明，并返回删除计划。
+// 结构校验在此完成；数据检查与清理在安装事务内执行，避免竞态。
+func (s *Service) checkUpgrade(ctx context.Context, packageID string, m *domain.Manifest) (*removalPlan, error) {
 	pub, err := s.repo.GetPublishedRevision(ctx, packageID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if pub == nil {
-		return nil // 已注册但从未发布：无需保护
+		return nil, nil // 已注册但从未发布：无需保护
 	}
 	rev, err := s.repo.GetRevision(ctx, pub.RevisionID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if rev == nil {
-		return nil
+		return nil, nil
 	}
 
 	snapshot, err := domain.DecodeSnapshot(rev.Snapshot)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInstallConflict, err)
+		return nil, fmt.Errorf("%w: %v", ErrInstallConflict, err)
 	}
 	resourceNames := map[string]string{} // 资源行 id -> logicalId
 	for _, r := range snapshot.Resources {
@@ -357,35 +547,160 @@ func (s *Service) checkExpandOnly(ctx context.Context, packageID string, m *doma
 	for _, r := range m.Resources {
 		manifestResources[r.LogicalID] = r
 	}
-	for _, logical := range resourceNames {
-		if _, ok := manifestResources[logical]; !ok {
-			return fmt.Errorf("%w: upgrade cannot remove resource %q", ErrInstallConflict, logical)
+	declaredRemovedResources := make(map[string]struct{}, len(m.RemovedResources))
+	for _, id := range m.RemovedResources {
+		declaredRemovedResources[id] = struct{}{}
+	}
+	declaredRemovedFields := make(map[string]struct{}, len(m.RemovedFields))
+	for _, path := range m.RemovedFields {
+		declaredRemovedFields[path] = struct{}{}
+	}
+	plan := &removalPlan{purge: m.PurgeRemovedData}
+	consumedResources := map[string]struct{}{}
+	consumedFields := map[string]struct{}{}
+	resourceDeprecated := map[string]bool{}
+	for _, r := range snapshot.Resources {
+		resourceDeprecated[r.LogicalID] = r.Deprecated
+	}
+	fieldDeprecated := map[string]bool{}
+	for _, f := range snapshot.Fields {
+		fieldDeprecated[resourceNames[f.ResourceID]+"."+f.LogicalID] = f.Deprecated
+	}
+
+	for _, r := range snapshot.Resources {
+		if _, ok := manifestResources[r.LogicalID]; ok {
+			continue
+		}
+		if _, declared := declaredRemovedResources[r.LogicalID]; !declared {
+			return nil, fmt.Errorf("%w: upgrade cannot remove resource %q without declaring it in removedResources",
+				ErrInstallConflict, r.LogicalID)
+		}
+		if !r.Deprecated {
+			return nil, fmt.Errorf("%w: resource %q must be deprecated in the previous published version before removal",
+				ErrInstallConflict, r.LogicalID)
+		}
+		consumedResources[r.LogicalID] = struct{}{}
+		plan.resources = append(plan.resources, removedResource{
+			id:        r.ID,
+			logicalID: r.LogicalID,
+			table:     domain.PhysicalTableName(m.Namespace, r.LogicalID),
+		})
+	}
+	for id := range declaredRemovedResources {
+		if _, ok := resourceDeprecated[id]; !ok {
+			return nil, fmt.Errorf("%w: removedResources lists unknown resource %q", ErrInstallConflict, id)
 		}
 	}
 	for _, f := range snapshot.Fields {
 		resLogical := resourceNames[f.ResourceID]
-		fieldLogical := f.LogicalID
+		path := resLogical + "." + f.LogicalID
+		if _, removedResource := consumedResources[resLogical]; removedResource {
+			continue
+		}
 		res, ok := manifestResources[resLogical]
 		if !ok {
-			continue // 资源删除已报告
+			continue
 		}
 		var mf *domain.ManifestField
 		for i := range res.Fields {
-			if res.Fields[i].LogicalID == fieldLogical {
+			if res.Fields[i].LogicalID == f.LogicalID {
 				mf = &res.Fields[i]
 				break
 			}
 		}
 		if mf == nil {
-			return fmt.Errorf("%w: upgrade cannot remove field %q of resource %q", ErrInstallConflict, fieldLogical, resLogical)
+			if _, declared := declaredRemovedFields[path]; !declared {
+				return nil, fmt.Errorf("%w: upgrade cannot remove field %q of resource %q without declaring it in removedFields",
+					ErrInstallConflict, f.LogicalID, resLogical)
+			}
+			if !f.Deprecated {
+				return nil, fmt.Errorf("%w: field %q of resource %q must be deprecated before removal",
+					ErrInstallConflict, f.LogicalID, resLogical)
+			}
+			consumedFields[path] = struct{}{}
+			plan.fields = append(plan.fields, removedField{
+				resource: resLogical,
+				field:    f.LogicalID,
+				table:    domain.PhysicalTableName(m.Namespace, resLogical),
+			})
+			continue
 		}
 		if string(mf.Type) != f.FieldType {
-			return fmt.Errorf("%w: upgrade cannot change type of field %q from %q to %q",
-				ErrInstallConflict, fieldLogical, f.FieldType, mf.Type)
+			return nil, fmt.Errorf("%w: upgrade cannot change type of field %q from %q to %q",
+				ErrInstallConflict, f.LogicalID, f.FieldType, mf.Type)
 		}
 		if !f.Required && mf.Required {
-			return fmt.Errorf("%w: upgrade cannot make field %q of resource %q required",
-				ErrInstallConflict, fieldLogical, resLogical)
+			return nil, fmt.Errorf("%w: upgrade cannot make field %q of resource %q required",
+				ErrInstallConflict, f.LogicalID, resLogical)
+		}
+	}
+	for path := range declaredRemovedFields {
+		resLogical, fieldLogical, _ := domain.SplitFieldPath(path)
+		if _, removedResource := consumedResources[resLogical]; removedResource {
+			return nil, fmt.Errorf("%w: removedFields lists %q of removed resource %q", ErrInstallConflict, fieldLogical, resLogical)
+		}
+		if _, ok := fieldDeprecated[path]; !ok {
+			return nil, fmt.Errorf("%w: removedFields lists unknown field %q", ErrInstallConflict, path)
+		}
+		if _, ok := consumedFields[path]; !ok {
+			return nil, fmt.Errorf("%w: removedFields lists field %q that is still declared in resources", ErrInstallConflict, path)
+		}
+	}
+	return plan, nil
+}
+
+// applyRemovals 在安装事务内检查并清理被删除项的数据。
+func (s *Service) applyRemovals(ctx context.Context, plan *removalPlan, actor string) error {
+	if plan == nil || (len(plan.resources) == 0 && len(plan.fields) == 0) {
+		return nil
+	}
+	inspector, ok := s.repo.(RemovalInspector)
+	if !ok {
+		return fmt.Errorf("%w: repository does not support removal data checks", ErrInstallConflict)
+	}
+	for _, res := range plan.resources {
+		count, err := inspector.CountResourceDocuments(ctx, res.table)
+		if err != nil {
+			return fmt.Errorf("count documents of removed resource %q: %w", res.logicalID, err)
+		}
+		if count > 0 {
+			return fmt.Errorf("%w: resource %q still has %d documents; remove them before upgrading",
+				ErrInstallConflict, res.logicalID, count)
+		}
+		actions, err := inspector.CountResourceActions(ctx, res.id)
+		if err != nil {
+			return fmt.Errorf("count actions of removed resource %q: %w", res.logicalID, err)
+		}
+		if actions > 0 {
+			return fmt.Errorf("%w: resource %q still has %d actions; remove them before upgrading",
+				ErrInstallConflict, res.logicalID, actions)
+		}
+	}
+	for _, f := range plan.fields {
+		count, err := inspector.CountFieldValues(ctx, f.table, f.field)
+		if err != nil {
+			return fmt.Errorf("count values of removed field %q: %w", f.resource+"."+f.field, err)
+		}
+		cleared := int64(0)
+		if count > 0 {
+			if !plan.purge {
+				return fmt.Errorf("%w: field %q of resource %q still has %d values; set purgeRemovedData to clear them or remove the data first",
+					ErrInstallConflict, f.field, f.resource, count)
+			}
+			cleared, err = inspector.ClearFieldValues(ctx, f.table, f.field)
+			if err != nil {
+				return fmt.Errorf("clear values of removed field %q: %w", f.resource+"."+f.field, err)
+			}
+		}
+		if err := s.writeAudit(ctx, actor, "package.field.removed", audit.ResourceKindField, f.resource+"."+f.field,
+			audit.EffectAllow, nil, map[string]any{"resource": f.resource, "field": f.field, "clearedValues": cleared}, ""); err != nil {
+			return err
+		}
+	}
+	for _, res := range plan.resources {
+		if err := s.writeAudit(ctx, actor, "package.resource.removed", audit.ResourceKindResource, res.logicalID,
+			audit.EffectAllow, nil, map[string]any{"resource": res.logicalID}, ""); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -393,7 +708,7 @@ func (s *Service) checkExpandOnly(ctx context.Context, packageID string, m *doma
 
 // applyManifest 更新插入包定义、发布新版本并
 // 记录日志，全部在同一个事务中完成。
-func (s *Service) applyManifest(ctx context.Context, m *domain.Manifest, existing *domain.Package, digest string, op domain.InstallOperation, fromVersion, actor string) (*domain.InstallRecord, error) {
+func (s *Service) applyManifest(ctx context.Context, m *domain.Manifest, existing *domain.Package, digest string, op domain.InstallOperation, fromVersion, actor string, removals *removalPlan) (*domain.InstallRecord, error) {
 	now := s.now()
 	pkg := *existing
 	pkg.Name = m.Name
@@ -413,15 +728,18 @@ func (s *Service) applyManifest(ctx context.Context, m *domain.Manifest, existin
 	}
 
 	err := dbtx.RunInTxOn(ctx, s.repo, func(ctx context.Context) error {
+		if err := s.applyRemovals(ctx, removals, actor); err != nil {
+			return err
+		}
 		if err := s.repo.UpdatePackage(ctx, &pkg); err != nil {
 			return err
 		}
 
-		resourceIDs, err := s.syncResources(ctx, pkg.ID, m.Resources, now)
+		resourceIDs, err := s.syncResources(ctx, pkg.ID, m, now)
 		if err != nil {
 			return err
 		}
-		if err := s.syncFields(ctx, pkg, m.Resources, resourceIDs, now); err != nil {
+		if err := s.syncFields(ctx, pkg, m, resourceIDs, now); err != nil {
 			return err
 		}
 		if err := s.syncRelations(ctx, pkg.ID, m.Relations, resourceIDs, now); err != nil {
@@ -492,7 +810,11 @@ func (s *Service) applyManifest(ctx context.Context, m *domain.Manifest, existin
 
 // syncResources 按逻辑 ID 更新插入清单资源，并删除清单
 // 已不再声明的暂存资源。返回 logicalID → 行 ID。
-func (s *Service) syncResources(ctx context.Context, packageID string, manifest []domain.ManifestResource, now time.Time) (map[string]string, error) {
+func (s *Service) syncResources(ctx context.Context, packageID string, m *domain.Manifest, now time.Time) (map[string]string, error) {
+	deprecated := make(map[string]struct{}, len(m.DeprecatedResources))
+	for _, id := range m.DeprecatedResources {
+		deprecated[id] = struct{}{}
+	}
 	existing, err := s.repo.ListResourcesByPackage(ctx, packageID)
 	if err != nil {
 		return nil, err
@@ -501,14 +823,15 @@ func (s *Service) syncResources(ctx context.Context, packageID string, manifest 
 	for i := range existing {
 		byLogical[existing[i].LogicalID] = &existing[i]
 	}
-	ids := make(map[string]string, len(manifest))
-	for _, mr := range manifest {
+	ids := make(map[string]string, len(m.Resources))
+	for _, mr := range m.Resources {
 		if cur, ok := byLogical[mr.LogicalID]; ok {
 			cur.Name = mr.Name
 			cur.Kind = mr.Kind
 			cur.Description = mr.Description
 			cur.Label = labelOr(mr.Label, mr.Name)
 			cur.PluralLabel = labelOr(mr.PluralLabel, cur.Label)
+			_, cur.Deprecated = deprecated[mr.LogicalID]
 			cur.UpdatedAt = now
 			if err := s.repo.UpdateResource(ctx, cur); err != nil {
 				return nil, err
@@ -517,6 +840,7 @@ func (s *Service) syncResources(ctx context.Context, packageID string, manifest 
 			delete(byLogical, mr.LogicalID)
 			continue
 		}
+		_, isDeprecated := deprecated[mr.LogicalID]
 		res := domain.Resource{
 			ID:          id.New(),
 			PackageID:   packageID,
@@ -526,6 +850,7 @@ func (s *Service) syncResources(ctx context.Context, packageID string, manifest 
 			Description: mr.Description,
 			Label:       labelOr(mr.Label, mr.Name),
 			PluralLabel: labelOr(mr.PluralLabel, labelOr(mr.Label, mr.Name)),
+			Deprecated:  isDeprecated,
 			CreatedAt:   now,
 			UpdatedAt:   now,
 		}
@@ -545,8 +870,12 @@ func (s *Service) syncResources(ctx context.Context, packageID string, manifest 
 // syncFields 按资源更新插入清单字段，并删除清单
 // 已不再声明的暂存字段。引用目标会针对本包或已安装依赖
 // 中刚同步完成的资源进行解析。
-func (s *Service) syncFields(ctx context.Context, pkg domain.Package, manifest []domain.ManifestResource, resourceIDs map[string]string, now time.Time) error {
-	for _, mr := range manifest {
+func (s *Service) syncFields(ctx context.Context, pkg domain.Package, m *domain.Manifest, resourceIDs map[string]string, now time.Time) error {
+	deprecated := make(map[string]struct{}, len(m.DeprecatedFields))
+	for _, path := range m.DeprecatedFields {
+		deprecated[path] = struct{}{}
+	}
+	for _, mr := range m.Resources {
 		resourceID := resourceIDs[mr.LogicalID]
 		existing, err := s.repo.ListFieldsByResource(ctx, resourceID)
 		if err != nil {
@@ -576,6 +905,7 @@ func (s *Service) syncFields(ctx context.Context, pkg domain.Package, manifest [
 				cur.Formula = mf.Formula
 				cur.ReferenceResourceID = refID
 				cur.SortOrder = sortOrder
+				_, cur.Deprecated = deprecated[mr.LogicalID+"."+mf.LogicalID]
 				cur.UpdatedAt = now
 				if err := s.repo.UpdateField(ctx, cur); err != nil {
 					return err
@@ -583,6 +913,7 @@ func (s *Service) syncFields(ctx context.Context, pkg domain.Package, manifest [
 				delete(byLogical, mf.LogicalID)
 				continue
 			}
+			_, isDeprecated := deprecated[mr.LogicalID+"."+mf.LogicalID]
 			f := domain.Field{
 				ID:                  id.New(),
 				ResourceID:          resourceID,
@@ -597,6 +928,7 @@ func (s *Service) syncFields(ctx context.Context, pkg domain.Package, manifest [
 				Formula:             mf.Formula,
 				ReferenceResourceID: refID,
 				SortOrder:           sortOrder,
+				Deprecated:          isDeprecated,
 				CreatedAt:           now,
 				UpdatedAt:           now,
 			}

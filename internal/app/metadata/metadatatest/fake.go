@@ -20,6 +20,11 @@ type Repository struct {
 	PublishRecords      map[string]*domain.PublishRecord
 	ResourceByLogicalID map[string]*domain.Resource
 	InstallRecords      []*domain.InstallRecord
+
+	// 删除校验使用的物理数据计数。
+	DocumentCounts map[string]int64
+	ActionCounts   map[string]int64
+	FieldValues    map[string]map[string]int64
 }
 
 // NewRepository 返回一个新的假仓储。
@@ -33,6 +38,9 @@ func NewRepository() *Repository {
 		Revisions:           make(map[string]*domain.Revision),
 		PublishRecords:      make(map[string]*domain.PublishRecord),
 		ResourceByLogicalID: make(map[string]*domain.Resource),
+		DocumentCounts:      make(map[string]int64),
+		ActionCounts:        make(map[string]int64),
+		FieldValues:         make(map[string]map[string]int64),
 	}
 }
 
@@ -256,4 +264,28 @@ func (r *Repository) LoadPublishedPackage(ctx context.Context, packageID string)
 		Resources: resources,
 		Fields:    fields,
 	}, nil
+}
+
+// CountResourceDocuments 返回假物理表的文档计数。
+func (r *Repository) CountResourceDocuments(ctx context.Context, table string) (int64, error) {
+	return r.DocumentCounts[table], nil
+}
+
+// CountResourceActions 返回假动作计数。
+func (r *Repository) CountResourceActions(ctx context.Context, resourceID string) (int64, error) {
+	return r.ActionCounts[resourceID], nil
+}
+
+// CountFieldValues 返回假物理表中字段值计数。
+func (r *Repository) CountFieldValues(ctx context.Context, table, field string) (int64, error) {
+	return r.FieldValues[table][field], nil
+}
+
+// ClearFieldValues 清零假字段值并返回清理数。
+func (r *Repository) ClearFieldValues(ctx context.Context, table, field string) (int64, error) {
+	count := r.FieldValues[table][field]
+	if count > 0 {
+		r.FieldValues[table][field] = 0
+	}
+	return count, nil
 }

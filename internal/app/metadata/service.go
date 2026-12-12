@@ -473,7 +473,7 @@ func buildSnapshot(pkg *domain.PublishedPackage, seeds *domain.ManifestSeeds) (m
 	for _, r := range pkg.Resources {
 		snapshot.Resources = append(snapshot.Resources, domain.SnapshotResource{
 			ID: r.ID, PackageID: r.PackageID, LogicalID: r.LogicalID, Name: r.Name,
-			Kind: string(r.Kind), Description: r.Description, Label: r.Label, PluralLabel: r.PluralLabel,
+			Kind: string(r.Kind), Description: r.Description, Label: r.Label, PluralLabel: r.PluralLabel, Deprecated: r.Deprecated,
 		})
 	}
 	for _, f := range pkg.Fields {
@@ -481,7 +481,7 @@ func buildSnapshot(pkg *domain.PublishedPackage, seeds *domain.ManifestSeeds) (m
 			ID: f.ID, ResourceID: f.ResourceID, LogicalID: f.LogicalID, Name: f.Name, Label: f.Label,
 			FieldType: string(f.FieldType), Required: f.Required, Unique: f.Unique, Indexed: f.Indexed,
 			DefaultValue: f.DefaultValue, Formula: f.Formula, ReferenceResourceID: f.ReferenceResourceID,
-			ReadPermission: f.ReadPermission, WritePermission: f.WritePermission, SortOrder: f.SortOrder,
+			ReadPermission: f.ReadPermission, WritePermission: f.WritePermission, SortOrder: f.SortOrder, Deprecated: f.Deprecated,
 		})
 	}
 	for _, r := range pkg.Relations {

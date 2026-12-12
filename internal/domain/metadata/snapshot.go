@@ -35,6 +35,7 @@ type SnapshotResource struct {
 	Description string `json:"description"`
 	Label       string `json:"label"`
 	PluralLabel string `json:"pluralLabel"`
+	Deprecated  bool   `json:"deprecated,omitempty"`
 }
 
 // SnapshotField 是快照中的字段。
@@ -54,6 +55,7 @@ type SnapshotField struct {
 	ReadPermission      string `json:"readPermission"`
 	WritePermission     string `json:"writePermission"`
 	SortOrder           int    `json:"sortOrder"`
+	Deprecated          bool   `json:"deprecated,omitempty"`
 }
 
 // SnapshotRelation 是快照中的关系定义。
@@ -145,5 +147,6 @@ func (f SnapshotField) Field() Field {
 		ReadPermission:      f.ReadPermission,
 		WritePermission:     f.WritePermission,
 		SortOrder:           f.SortOrder,
+		Deprecated:          f.Deprecated,
 	}
 }
