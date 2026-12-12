@@ -38,6 +38,9 @@
 - 数据分级：提供方未声明 `allowedDataClasses` 时默认只允许 `public`/`internal`；`sensitive` 必须显式声明，否则 `ErrClassificationDenied`。
 - 韧性：单次尝试独立超时；429/5xx/网络错误可重试，每次调用最多追加 `maxRetries` 次，退避 100ms 起、上限 1s；同一提供方连续 3 次失败熔断，冷却默认 30s，冷却后半开重试。
 - 指标（与 HTTP 指标共用登记表）：`metaweave_ai_requests_total{capability,provider,model,outcome}`、`metaweave_ai_request_duration_seconds`、`metaweave_ai_circuit_open{provider}`。
+- 告警（`deploy/test-env/alert-rules.yml`）：`MetaweaveAICircuitOpen`（熔断 5 分钟）、
+  `MetaweaveAIDegraded`（超时/不可用/限流/熔断持续 10 分钟）、
+  `MetaweaveAIInvalidResponses`（非法输出比例 >0.1/s 持续 10 分钟）。
 
 ## 5. 配置
 
@@ -96,7 +99,7 @@ METAWEAVE_TEST_DATABASE_URL=postgresql://metaweave@127.0.0.1:55432/metaweave_tes
 ## 9. 边界与后续
 
 - 设计态 AI（自然语言生成元数据/公式/流程草稿）与人工审批流未实现，见 DEF-041。
-- RAG/知识库、工具白名单执行、异步慢任务、评测集与降级告警运营证据未实现，见 DEF-042。
+- 降级指标与告警已接入 Prometheus/Alertmanager；RAG/知识库、工具白名单执行、异步慢任务与评测集仍未实现，见 DEF-042。
 - 只实现对话/结构化生成；Embedding、Rerank、OCR 未接入。
 - 人工确认仅由调用方在请求体声明，尚无可验证的审批令牌；生产级确认流程随 DEF-041 一并设计。
 - 动作注册对 `resourceId` 的存在性依赖数据库外键，错误以约束错误返回；后续可在应用层显式校验。

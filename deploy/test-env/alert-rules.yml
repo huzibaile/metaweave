@@ -42,3 +42,28 @@ groups:
         annotations:
           summary: "数据库连接池耗尽"
           description: "已借用连接达到上限 {{ $value }}，持续 5 分钟。"
+
+      - alert: MetaweaveAICircuitOpen
+        expr: metaweave_ai_circuit_open == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "模型提供方熔断打开"
+          description: "提供方 {{ $labels.provider }} 已连续失败并熔断 5 分钟，AI 动作将降级。检查提供方可用性与网络。"
+
+      - alert: MetaweaveAIDegraded
+        expr: |
+          sum by (provider) (rate(metaweave_ai_requests_total{outcome=~"timeout|unavailable|rate_limited|circuit_open"}[5m])) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "AI 调用持续降级"
+          description: "提供方 {{ $labels.provider }} 最近 10 分钟持续出现超时/不可用/限流/熔断，业务侧已按降级处理。"
+
+      - alert: MetaweaveAIInvalidResponses
+        expr: sum(rate(metaweave_ai_requests_total{outcome="invalid_response"}[10m])) > 0.1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "AI 输出 Schema 不合规升高"
+          description: "最近 10 分钟非法响应比例升高，检查 Prompt/模型版本与输出 Schema 兼容性。"
