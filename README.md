@@ -77,6 +77,7 @@
 - [S0-001 工程骨架任务](docs/09-execution/S0-001-engineering-skeleton.md)
 - [S0-002 GitHub 远端与 CI](docs/09-execution/S0-002-github-remote-and-ci.md)
 - [S1-001 元数据与权限内核](docs/09-execution/S1-001-metadata-and-permission-kernel.md)
+- [S1-002 元数据仓储扫描去重](docs/09-execution/S1-002-metadata-scan-deduplication.md)
 - [S2-001 业务数据 CRUD 与公式引擎](docs/09-execution/S2-001-crud-and-formula-engine.md)
 - [S3-001 受控业务动作与事务性 Outbox](docs/09-execution/S3-001-controlled-actions-and-outbox.md)
 - [S3-002 工作流与状态机](docs/09-execution/S3-002-workflow-and-state-machine.md)

@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-008、DEF-011、DEF-014、DEF-015、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 31 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 14 项、P2 15 项（含 1 项部分完成计入 P1）。
+当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-006、DEF-008、DEF-011、DEF-014、DEF-015、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 30 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 13 项、P2 15 项（含 1 项部分完成计入 P1）。
 
 ## 2. 统一管理规则
 
@@ -64,7 +64,7 @@
 | DEF-003 | JSONB 模式下 Unique/Indexed 落地 | 数据完整性 | P1 | 已关闭（S4-006） |
 | DEF-004 | 收敛文档生命周期 mutate 流程 | 可维护性 | P1 | 待排期 |
 | DEF-005 | 元数据快照 DTO 化 | 可维护性 | P1 | 待排期 |
-| DEF-006 | metadata 仓储 Scan 去重 | 可维护性 | P1 | 待排期 |
+| DEF-006 | metadata 仓储 Scan 去重 | 可维护性 | P1 | 已关闭（S1-002） |
 | DEF-007 | 批次 action 表驱动 | 可维护性 | P1 | 待排期 |
 | DEF-008 | 统一审计失败语义 | 契约/审计 | P0 | 已关闭（S6-003） |
 | DEF-009 | 真实认证与可信主体 | 安全 | P0 | 待验证（S6-004） |
@@ -161,11 +161,11 @@
 
 - **责任角色**：开发负责人。
 - **来源**：提交 `e1cc98a` 的重构暂缓记录，本次从原“结构性 P1”拆出。
-- **现状与暂缓原因**：包、资源和字段查询重复 `rows.Scan`、迭代和收尾逻辑。属于可维护性重构，不应改变查询顺序、空结果或数据库错误语义。
-- **代码证据**：`internal/adapter/postgres/metadata/repository.go` 中 `scanPackages`、`scanResources`、`scanFields`。
+- **现状与暂缓原因**：S1-002 已用泛型 `collectRows[T]` 收敛三个扫描函数；查询顺序、nil 空结果、扫描/迭代错误文本均保持不变，资源释放仍由调用方负责。
+- **代码证据**：`internal/adapter/postgres/metadata/repository.go` 中 `scanPackages`、`scanResources`、`scanFields`、`collectRows`。
 - **复查时机**：下一次扩展元数据仓储扫描字段时。
 - **完成判据**：扫描和资源释放逻辑复用且类型安全；空结果、扫描错误和迭代错误行为不变；现有单元与真实 PostgreSQL 集成测试通过。
-- **关闭证据**：待补。
+- **关闭证据**：[S1-002](../09-execution/S1-002-metadata-scan-deduplication.md)；全量单测、真库集成、`go vet`、`make check` 通过。
 
 #### DEF-007：批次 action 表驱动
 
@@ -550,6 +550,7 @@
 | 2026-12-13 | 关闭 DEF-015（保留期清理）；剩余 33 项，P2 降为 15 项。 | [S6-006](../09-execution/S6-006-data-retention.md) 与 [ADR-035](../02-architecture/adr/ADR-035-data-retention-and-purge.md) 交付；默认关闭、有界删除、真库验证与运行手册。 |
 | 2026-12-13 | 关闭 DEF-001（字段默认值）；剩余 32 项，P1 降为 15 项。 | [S3-007](../09-execution/S3-007-field-defaults.md) 冻结语义并补测试；UI Schema 暴露验证。 |
 | 2026-12-13 | 关闭 DEF-003（JSONB 唯一/索引）；剩余 31 项，P1 降为 14 项。 | [S4-006](../09-execution/S4-006-jsonb-unique-indexes.md) 与 [ADR-036](../02-architecture/adr/ADR-036-jsonb-unique-and-index-constraints.md)；真库唯一/索引验证。 |
+| 2026-12-13 | 关闭 DEF-006（metadata 扫描去重）；剩余 30 项，P1 降为 13 项。 | [S1-002](../09-execution/S1-002-metadata-scan-deduplication.md)；泛型 collectRows 收敛扫描逻辑。 |
 | 2026-12-12 | 关闭 DEF-002（Outbox 死信隔离与人工重放）；剩余 34 项，P1 降为 16 项。 | [S6-005](../09-execution/S6-005-outbox-dead-letter.md) 与 [ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md) 交付；毒事件隔离、重放与指标集成测试通过。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |

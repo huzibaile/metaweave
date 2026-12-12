@@ -264,52 +264,45 @@ func (r *Repository) loadPackage(ctx context.Context, packageID string) (*domain
 }
 
 func scanPackages(rows pgx.Rows) ([]domain.Package, error) {
-	var packages []domain.Package
-	for rows.Next() {
-		p := domain.Package{}
-		if err := rows.Scan(&p.ID, &p.Namespace, &p.Name, &p.Kind, &p.Description, &p.Version, &p.DisabledAt, &p.CreatedAt, &p.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan package: %w", err)
-		}
-		packages = append(packages, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate packages: %w", err)
-	}
-	return packages, nil
+	return collectRows(rows, "package", "packages", func(p *domain.Package) error {
+		return rows.Scan(&p.ID, &p.Namespace, &p.Name, &p.Kind, &p.Description, &p.Version, &p.DisabledAt, &p.CreatedAt, &p.UpdatedAt)
+	})
 }
 
 func scanResources(rows pgx.Rows) ([]domain.Resource, error) {
-	var resources []domain.Resource
-	for rows.Next() {
-		res := domain.Resource{}
-		if err := rows.Scan(&res.ID, &res.PackageID, &res.LogicalID, &res.Name, &res.Kind, &res.Description, &res.Label, &res.PluralLabel, &res.CreatedAt, &res.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan resource: %w", err)
-		}
-		resources = append(resources, res)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate resources: %w", err)
-	}
-	return resources, nil
+	return collectRows(rows, "resource", "resources", func(res *domain.Resource) error {
+		return rows.Scan(&res.ID, &res.PackageID, &res.LogicalID, &res.Name, &res.Kind, &res.Description, &res.Label, &res.PluralLabel, &res.CreatedAt, &res.UpdatedAt)
+	})
 }
 
 func scanFields(rows pgx.Rows) ([]domain.Field, error) {
-	var fields []domain.Field
-	for rows.Next() {
-		f := domain.Field{}
+	return collectRows(rows, "field", "fields", func(f *domain.Field) error {
 		var refID *string
 		if err := rows.Scan(&f.ID, &f.ResourceID, &f.LogicalID, &f.Name, &f.Label, &f.FieldType, &f.Required, &f.Unique, &f.Indexed, &f.DefaultValue, &f.Formula, &refID, &f.SortOrder, &f.CreatedAt, &f.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan field: %w", err)
+			return err
 		}
 		if refID != nil {
 			f.ReferenceResourceID = *refID
 		}
-		fields = append(fields, f)
+		return nil
+	})
+}
+
+// collectRows 统一迭代、扫描、错误包装与资源收尾。
+// 空结果保持 nil 切片，与历史行为一致。
+func collectRows[T any](rows pgx.Rows, entity, plural string, scan func(*T) error) ([]T, error) {
+	var items []T
+	for rows.Next() {
+		var item T
+		if err := scan(&item); err != nil {
+			return nil, fmt.Errorf("scan %s: %w", entity, err)
+		}
+		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate fields: %w", err)
+		return nil, fmt.Errorf("iterate %s: %w", plural, err)
 	}
-	return fields, nil
+	return items, nil
 }
 
 func nullString(s string) any {
