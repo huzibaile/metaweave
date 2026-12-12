@@ -17,6 +17,7 @@ type fakeRepo struct {
 	executions         map[string]*domain.Execution
 	events             []domain.Event
 	createExecutionErr error
+	swept              int
 }
 
 func newFakeRepo() *fakeRepo {
@@ -67,7 +68,7 @@ func (r *fakeRepo) AppendEvent(ctx context.Context, e *domain.Event) error {
 func (r *fakeRepo) ListUnpublished(ctx context.Context, limit int) ([]domain.Event, error) {
 	var out []domain.Event
 	for _, e := range r.events {
-		if e.PublishedAt == nil {
+		if e.PublishedAt == nil && e.DeadLetteredAt == nil {
 			out = append(out, e)
 		}
 	}
@@ -77,7 +78,7 @@ func (r *fakeRepo) ListUnpublished(ctx context.Context, limit int) ([]domain.Eve
 func (r *fakeRepo) ClaimUnpublished(ctx context.Context, limit int, worker string, lease time.Duration, maxAttempts int) ([]domain.Event, error) {
 	var out []domain.Event
 	for _, e := range r.events {
-		if e.PublishedAt == nil && e.Attempts < maxAttempts && len(out) < limit {
+		if e.PublishedAt == nil && e.DeadLetteredAt == nil && e.Attempts < maxAttempts && len(out) < limit {
 			out = append(out, e)
 		}
 	}
@@ -100,6 +101,40 @@ func (r *fakeRepo) MarkAttempt(ctx context.Context, id string) error {
 		}
 	}
 	return nil
+}
+
+func (r *fakeRepo) SweepDeadLettered(ctx context.Context, maxAttempts int) (int, error) {
+	now := time.Now()
+	count := 0
+	for i := range r.events {
+		if r.events[i].PublishedAt == nil && r.events[i].DeadLetteredAt == nil && r.events[i].Attempts >= maxAttempts {
+			r.events[i].DeadLetteredAt = &now
+			count++
+		}
+	}
+	r.swept += count
+	return count, nil
+}
+
+func (r *fakeRepo) ListDeadLettered(ctx context.Context, limit int) ([]domain.Event, error) {
+	var out []domain.Event
+	for _, e := range r.events {
+		if e.DeadLetteredAt != nil && len(out) < limit {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeRepo) ReplayDeadLettered(ctx context.Context, id string) (bool, error) {
+	for i := range r.events {
+		if r.events[i].ID == id && r.events[i].DeadLetteredAt != nil && r.events[i].PublishedAt == nil {
+			r.events[i].DeadLetteredAt = nil
+			r.events[i].Attempts = 0
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 type fakePermission struct{ allowed bool }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	appsaction "metaweave/internal/app/action"
 	appsvc "metaweave/internal/app/metadata"
 	domainaction "metaweave/internal/domain/action"
 	domainmeta "metaweave/internal/domain/metadata"
@@ -133,6 +134,14 @@ func (m *mockActionService) ListUnpublished(ctx context.Context, limit int) ([]d
 	return m.events, nil
 }
 
+func (m *mockActionService) ListDeadLettered(ctx context.Context, limit int) ([]domainaction.Event, error) {
+	return m.events, nil
+}
+
+func (m *mockActionService) ReplayDeadLetter(ctx context.Context, id string) error {
+	return m.err
+}
+
 func TestRegisterPackageEndpoint(t *testing.T) {
 	meta := &mockMetadataService{}
 	perm := &mockPermissionService{}
@@ -228,5 +237,29 @@ func TestCreatePrincipalUsesCamelCaseJSON(t *testing.T) {
 	body := rr.Body.String()
 	if !strings.Contains(body, `"id"`) || strings.Contains(body, `"ID"`) {
 		t.Fatalf("expected lowercase json keys, got %s", body)
+	}
+}
+
+func TestOutboxDeadLetterEndpoints(t *testing.T) {
+	actions := &mockActionService{events: []domainaction.Event{{ID: "e1", Attempts: 10}}}
+	handler := NewHandler(Services{Actions: actions})
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/outbox/dead-letter", nil))
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "e1") {
+		t.Fatalf("unexpected dead letter list: %d %s", rr.Code, rr.Body.String())
+	}
+
+	rr = httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/outbox/dead-letter/e1/replay", nil))
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	actions.err = appsaction.ErrDeadLetterNotFound
+	rr = httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/outbox/dead-letter/missing/replay", nil))
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d: %s", rr.Code, rr.Body.String())
 	}
 }

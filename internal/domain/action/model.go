@@ -56,12 +56,13 @@ type Execution struct {
 
 // Event 是一条事务性发件箱消息。
 type Event struct {
-	ID            string
-	EventType     string
-	AggregateType string
-	AggregateID   string
-	Payload       map[string]any
-	OccurredAt    time.Time
-	PublishedAt   *time.Time
-	Attempts      int
+	ID             string
+	EventType      string
+	AggregateType  string
+	AggregateID    string
+	Payload        map[string]any
+	OccurredAt     time.Time
+	PublishedAt    *time.Time
+	Attempts       int
+	DeadLetteredAt *time.Time
 }

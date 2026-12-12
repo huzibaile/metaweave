@@ -147,8 +147,8 @@ func (r *Repository) ListUnpublished(ctx context.Context, limit int) ([]domain.E
 		limit = 100
 	}
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
-		`SELECT id, event_type, aggregate_type, aggregate_id, payload, occurred_at, published_at, attempts
-		 FROM mw_outbox WHERE published_at IS NULL ORDER BY occurred_at LIMIT $1`,
+		`SELECT id, event_type, aggregate_type, aggregate_id, payload, occurred_at, published_at, attempts, dead_lettered_at
+		 FROM mw_outbox WHERE published_at IS NULL AND dead_lettered_at IS NULL ORDER BY occurred_at LIMIT $1`,
 		limit,
 	)
 	if err != nil {
@@ -178,6 +178,7 @@ func (r *Repository) ClaimUnpublished(ctx context.Context, limit int, worker str
 		`WITH claimed AS (
 		     SELECT id FROM mw_outbox
 		     WHERE published_at IS NULL
+		       AND dead_lettered_at IS NULL
 		       AND attempts < $4
 		       AND (lease_expires_at IS NULL OR lease_expires_at <= now())
 		     ORDER BY occurred_at, id
@@ -190,7 +191,7 @@ func (r *Repository) ClaimUnpublished(ctx context.Context, limit int, worker str
 		 FROM claimed c
 		 WHERE o.id = c.id
 		 RETURNING o.id, o.event_type, o.aggregate_type, o.aggregate_id, o.payload,
-		           o.occurred_at, o.published_at, o.attempts`,
+		           o.occurred_at, o.published_at, o.attempts, o.dead_lettered_at`,
 		limit, lease.Seconds(), worker, maxAttempts,
 	)
 	if err != nil {
@@ -205,7 +206,7 @@ func scanEvents(rows pgx.Rows) ([]domain.Event, error) {
 	for rows.Next() {
 		var e domain.Event
 		var payloadJSON []byte
-		if err := rows.Scan(&e.ID, &e.EventType, &e.AggregateType, &e.AggregateID, &payloadJSON, &e.OccurredAt, &e.PublishedAt, &e.Attempts); err != nil {
+		if err := rows.Scan(&e.ID, &e.EventType, &e.AggregateType, &e.AggregateID, &payloadJSON, &e.OccurredAt, &e.PublishedAt, &e.Attempts, &e.DeadLetteredAt); err != nil {
 			return nil, fmt.Errorf("scan event: %w", err)
 		}
 		if len(payloadJSON) > 0 {
@@ -233,6 +234,56 @@ func (r *Repository) MarkPublished(ctx context.Context, id string, at time.Time)
 		return fmt.Errorf("mark published: %w", err)
 	}
 	return nil
+}
+
+// SweepDeadLettered 将超过最大尝试次数的事件标记为死信并释放租约。
+func (r *Repository) SweepDeadLettered(ctx context.Context, maxAttempts int) (int, error) {
+	if maxAttempts <= 0 {
+		maxAttempts = 10
+	}
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`UPDATE mw_outbox
+		 SET dead_lettered_at=now(), lease_expires_at=NULL, leased_by=NULL
+		 WHERE published_at IS NULL
+		   AND dead_lettered_at IS NULL
+		   AND attempts >= $1`,
+		maxAttempts,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("sweep dead lettered: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// ListDeadLettered 返回最多 limit 条死信事件，按死信时间排序。
+func (r *Repository) ListDeadLettered(ctx context.Context, limit int) ([]domain.Event, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT id, event_type, aggregate_type, aggregate_id, payload, occurred_at, published_at, attempts, dead_lettered_at
+		 FROM mw_outbox WHERE dead_lettered_at IS NOT NULL ORDER BY dead_lettered_at DESC LIMIT $1`,
+		limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list dead lettered: %w", err)
+	}
+	defer rows.Close()
+	return scanEvents(rows)
+}
+
+// ReplayDeadLettered 重置死信事件，使其可以被中继重新领取。
+func (r *Repository) ReplayDeadLettered(ctx context.Context, id string) (bool, error) {
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`UPDATE mw_outbox
+		 SET attempts=0, dead_lettered_at=NULL, lease_expires_at=NULL, leased_by=NULL
+		 WHERE id=$1::uuid AND dead_lettered_at IS NOT NULL AND published_at IS NULL`,
+		id,
+	)
+	if err != nil {
+		return false, fmt.Errorf("replay dead lettered: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // MarkAttempt 递增事件的尝试计数并释放租约。

@@ -7,7 +7,10 @@ import (
 
 	domain "metaweave/internal/domain/action"
 	"metaweave/internal/platform/id"
+	"metaweave/internal/platform/metrics"
 )
+
+const deadLetteredMetric = "metaweave_outbox_dead_lettered_total"
 
 // EventHandler 处理单个 outbox 事件。实现必须幂等，
 // 因为中继至少投递一次。
@@ -37,6 +40,7 @@ type Relay struct {
 	lease       time.Duration
 	worker      string
 	now         func() time.Time
+	registry    *metrics.Registry
 }
 
 // NewRelay 使用合理的默认值创建一个 outbox 中继。
@@ -75,6 +79,12 @@ func (r *Relay) WithWorker(worker string) *Relay {
 	return r
 }
 
+// WithRegistry 注入指标登记表，用于统计新增死信。
+func (r *Relay) WithRegistry(registry *metrics.Registry) *Relay {
+	r.registry = registry
+	return r
+}
+
 // WithMaxAttempts 覆盖单条事件的最大投递次数。
 func (r *Relay) WithMaxAttempts(maxAttempts int) *Relay {
 	if maxAttempts > 0 {
@@ -102,6 +112,16 @@ func (r *Relay) Run(ctx context.Context) error {
 // PollOnce 投递一批未发布的事件。它返回成功
 // 投递的事件数量。
 func (r *Relay) PollOnce(ctx context.Context) (int, error) {
+	swept, err := r.repo.SweepDeadLettered(ctx, r.maxAttempts)
+	if err != nil {
+		return 0, err
+	}
+	if swept > 0 {
+		if r.registry != nil {
+			r.registry.Add(deadLetteredMetric, "Total outbox events moved to dead letter.", float64(swept), nil)
+		}
+		slog.WarnContext(ctx, "outbox events moved to dead letter", "count", swept)
+	}
 	events, err := r.repo.ClaimUnpublished(ctx, r.batch, r.worker, r.lease, r.maxAttempts)
 	if err != nil {
 		return 0, err

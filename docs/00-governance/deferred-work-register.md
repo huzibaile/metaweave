@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **42 项**（DEF-008、DEF-011、DEF-014、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 35 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 18 项、P2 16 项（含 1 项部分完成计入 P1）。
+当前基线共 **42 项**（DEF-002、DEF-008、DEF-011、DEF-014、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 34 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 16 项、P2 16 项（含 1 项部分完成计入 P1）。
 
 ## 2. 统一管理规则
 
@@ -60,7 +60,7 @@
 | ID | 暂缓工作 | 类别 | 优先级 | 状态 |
 | --- | --- | --- | --- | --- |
 | DEF-001 | 创建记录时应用字段默认值 | 行为一致性 | P1 | 待决策 |
-| DEF-002 | Outbox 毒事件隔离与死信处理 | 可靠性 | P1 | 待决策 |
+| DEF-002 | Outbox 毒事件隔离与死信处理 | 可靠性 | P1 | 已关闭（S6-005） |
 | DEF-003 | JSONB 模式下 Unique/Indexed 落地 | 数据完整性 | P1 | 待决策 |
 | DEF-004 | 收敛文档生命周期 mutate 流程 | 可维护性 | P1 | 待排期 |
 | DEF-005 | 元数据快照 DTO 化 | 可维护性 | P1 | 待排期 |
@@ -120,11 +120,12 @@
 
 - **责任角色**：架构负责人、开发负责人、运维负责人。
 - **来源**：提交 `e1cc98a` 的重构暂缓记录；[ADR-021](../02-architecture/adr/ADR-021-s3-controlled-actions-and-outbox.md)。
-- **现状与暂缓原因**：默认 `maxAttempts=10`；超限事件只记录日志并跳过，但 `ListUnpublished` 仍查询所有 `published_at IS NULL` 记录，毒事件会持续占用批次并阻塞后续事件。引入 `dead` 状态或查询过滤涉及重试、恢复和运维语义。
-- **代码证据**：`internal/app/action/relay.go`、`internal/adapter/postgres/action/repository.go`。
-- **复查时机**：开放真实事件消费者、部署持续中继或出现首次超限事件前。
+- **现状与暂缓原因**：原实现默认 `maxAttempts=10`，超限事件只记录日志并跳过，但 `ListUnpublished` 仍查询所有 `published_at IS NULL` 记录，毒事件持续占用批次；死信状态、重放和运维入口均未定义。
+- **当前进展（S6-005 已关闭）**：迁移 000016 增加 `dead_lettered_at`；中继轮询先清扫达到上限的事件，死信不参与领取与待发布列表；新增 `GET /outbox/dead-letter` 与 `POST /outbox/dead-letter/{id}/replay`；重放清零尝试次数并清空死信标记；指标 `metaweave_outbox_dead_lettered_total` 与 WARN 日志可观测。
+- **代码证据**：`internal/app/action/relay.go`、`internal/app/action/service.go`、`internal/domain/action/repository.go`、`internal/adapter/postgres/action/repository.go`、`internal/adapter/httpapi/v1/action_handler.go`、`migrations/000016_s6_outbox_dead_letter.sql`。
+- **复查时机**：接入外部 MQ/Webhook、需要死信失败原因或自动保留/清理时。
 - **完成判据**：定义重试、死信、告警、人工重放和保留语义；超限事件不再挤占正常批次且不会静默丢失；集成测试覆盖“首条毒事件不阻塞后续事件”、重试和重放；运行文档同步。
-- **关闭证据**：待补。
+- **关闭证据**：提交 `feat(s6): outbox dead letter isolation and replay`；[S6-005](../09-execution/S6-005-outbox-dead-letter.md) 记录重放/幂等/指标验收；全量单测、集成测试、`go vet`、`make check` 通过。
 
 #### DEF-003：JSONB 模式下 Unique/Indexed 落地
 
@@ -545,6 +546,7 @@
 | 2026-12-12 | 关闭 DEF-014（Outbox 多实例协调与消费者幂等）；剩余 36 项。 | [S6-002](../09-execution/S6-002-outbox-multi-instance-lease.md) 与 [ADR-030](../02-architecture/adr/ADR-030-outbox-multi-instance-lease.md) 交付。 |
 | 2026-12-12 | DEF-009 进入待验证（S6-004）：JWT Bearer 认证与 header 回退已实现，IdP/轮换/吊销待接。 | [ADR-032](../02-architecture/adr/ADR-032-http-principal-authentication.md) 与 [S6-004](../09-execution/S6-004-http-authentication.md)。 |
 | 2026-12-12 | 关闭 DEF-008（统一审计失败语义）；剩余 35 项，P0 降为 2 项。 | [S6-003](../09-execution/S6-003-audit-failure-semantics.md) 与 [ADR-031](../02-architecture/adr/ADR-031-audit-failure-semantics.md) 交付；故障注入测试通过。 |
+| 2026-12-12 | 关闭 DEF-002（Outbox 死信隔离与人工重放）；剩余 34 项，P1 降为 16 项。 | [S6-005](../09-execution/S6-005-outbox-dead-letter.md) 与 [ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md) 交付；毒事件隔离、重放与指标集成测试通过。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |
 | 2026-12-10 | 关闭 DEF-037（包内权限与工作流种子分发）；剩余 36 项。 | [S4-003](../09-execution/S4-003-package-seeds.md) 与 [ADR-026](../02-architecture/adr/ADR-026-s4-package-seeds.md) 交付。 |

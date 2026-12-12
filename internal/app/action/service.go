@@ -28,6 +28,7 @@ var (
 	ErrUnknownKind         = errors.New("unknown action kind")
 	ErrNoPhysicalTable     = errors.New("resource has no published physical table")
 	ErrIdempotencyConflict = domain.ErrIdempotencyConflict
+	ErrDeadLetterNotFound  = errors.New("outbox dead letter not found")
 )
 
 // PermissionDecider 为某主体对某资源执行某动作进行授权判定。
@@ -246,9 +247,26 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 	return execution, nil
 }
 
-// ListUnpublished 返回等待发布的 outbox 事件。
+// ListUnpublished 返回等待发布的 outbox 事件（不含死信）。
 func (s *Service) ListUnpublished(ctx context.Context, limit int) ([]domain.Event, error) {
 	return s.repo.ListUnpublished(ctx, limit)
+}
+
+// ListDeadLettered 返回超过重试上限、等待人工处理的 outbox 事件。
+func (s *Service) ListDeadLettered(ctx context.Context, limit int) ([]domain.Event, error) {
+	return s.repo.ListDeadLettered(ctx, limit)
+}
+
+// ReplayDeadLetter 重置死信事件，让其重新进入中继队列。
+func (s *Service) ReplayDeadLetter(ctx context.Context, id string) error {
+	ok, err := s.repo.ReplayDeadLettered(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrDeadLetterNotFound
+	}
+	return nil
 }
 
 func (s *Service) dispatch(ctx context.Context, action *domain.Action, principalID string, input map[string]any) (map[string]any, error) {

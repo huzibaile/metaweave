@@ -39,4 +39,12 @@ type Repository interface {
 	MarkPublished(ctx context.Context, id string, at time.Time) error
 	// MarkAttempt 递增事件的尝试计数器。
 	MarkAttempt(ctx context.Context, id string) error
+	// SweepDeadLettered 将未发布且尝试次数达到上限的事件标记为死信，
+	// 返回本次新标记的数量；已标记或已发布的事件不受影响。
+	SweepDeadLettered(ctx context.Context, maxAttempts int) (int, error)
+	// ListDeadLettered 返回最多 limit 条死信事件。
+	ListDeadLettered(ctx context.Context, limit int) ([]Event, error)
+	// ReplayDeadLettered 重置死信事件的尝试计数并清空死信与租约标记；
+	// 事件不存在、未标记死信或已发布时返回 false。
+	ReplayDeadLettered(ctx context.Context, id string) (bool, error)
 }

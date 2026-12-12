@@ -116,7 +116,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 	)
 	aiService := aisvc.NewService(aiRepo, aiGateway, permService, auditService)
 
-	relay := actionsvc.NewRelay(actionRepo, nil)
+	relay := actionsvc.NewRelay(actionRepo, nil).WithRegistry(registry)
 	relayContext, stopRelay := context.WithCancel(ctx)
 	defer stopRelay()
 	var background sync.WaitGroup
