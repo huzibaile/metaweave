@@ -18,8 +18,10 @@ import (
 const (
 	authModeHeader    = "header"
 	authModeJWT       = "jwt"
+	authModeOIDC      = "oidc"
 	defaultAuthMode   = authModeHeader
 	defaultAuthIssuer = "metaweave"
+	envProduction     = "production"
 
 	defaultHTTPAddr         = ":8080"
 	defaultLogLevel         = "info"
@@ -75,12 +77,16 @@ type Config struct {
 	AIGatewayTimeout time.Duration
 	// AICircuitCooldown 是提供方熔断后的冷却时长。
 	AICircuitCooldown time.Duration
-	// AuthMode 是 HTTP 主体认证模式：header（仅开发测试）或 jwt。
+	// Env 是运行环境标识；production 下禁止可伪造主体的 header 模式。
+	Env string
+	// AuthMode 是 HTTP 主体认证模式：header（仅开发测试）、jwt 或 oidc。
 	AuthMode string
 	// AuthJWTSecret 是 HS256 令牌密钥；jwt 模式必填且至少 32 字节。
 	AuthJWTSecret string
 	// AuthJWTIssuer 是令牌签发方，必须与令牌 iss 一致。
 	AuthJWTIssuer string
+	// AuthJWKSURL 是 OIDC JWKS 端点；oidc 模式必填。
+	AuthJWKSURL string
 	// RetentionAuditDays 是审计记录保留天数；0 表示不清理。
 	RetentionAuditDays int
 	// RetentionExecutionDays 是执行记录保留天数；0 表示不清理。
@@ -125,6 +131,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		AICircuitCooldown:    defaultAICooldown,
 		AuthMode:             defaultAuthMode,
 		AuthJWTIssuer:        defaultAuthIssuer,
+		Env:                  "development",
 		RetentionBatchSize:   1000,
 		RetentionMaxBatches:  10,
 		OutboxWebhookTimeout: defaultWebhookTimeout,
@@ -185,8 +192,14 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	if value, ok := lookup("METAWEAVE_AUTH_MODE"); ok && strings.TrimSpace(value) != "" {
 		cfg.AuthMode = strings.ToLower(strings.TrimSpace(value))
 	}
-	if cfg.AuthMode != authModeHeader && cfg.AuthMode != authModeJWT {
-		return Config{}, fmt.Errorf("METAWEAVE_AUTH_MODE must be %q or %q", authModeHeader, authModeJWT)
+	if cfg.AuthMode != authModeHeader && cfg.AuthMode != authModeJWT && cfg.AuthMode != authModeOIDC {
+		return Config{}, fmt.Errorf("METAWEAVE_AUTH_MODE must be %q, %q or %q", authModeHeader, authModeJWT, authModeOIDC)
+	}
+	if value, ok := lookup("METAWEAVE_ENV"); ok && strings.TrimSpace(value) != "" {
+		cfg.Env = strings.ToLower(strings.TrimSpace(value))
+	}
+	if cfg.Env == envProduction && cfg.AuthMode == authModeHeader {
+		return Config{}, errors.New("METAWEAVE_AUTH_MODE=header is not allowed when METAWEAVE_ENV=production")
 	}
 	if value, ok := lookup("METAWEAVE_AUTH_JWT_SECRET"); ok {
 		cfg.AuthJWTSecret = strings.TrimSpace(value)
@@ -194,8 +207,26 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	if value, ok := lookup("METAWEAVE_AUTH_JWT_ISSUER"); ok && strings.TrimSpace(value) != "" {
 		cfg.AuthJWTIssuer = strings.TrimSpace(value)
 	}
+	if value, ok := lookup("METAWEAVE_AUTH_JWKS_URL"); ok {
+		cfg.AuthJWKSURL = strings.TrimSpace(value)
+	}
 	if cfg.AuthMode == authModeJWT && len(cfg.AuthJWTSecret) < 32 {
 		return Config{}, errors.New("METAWEAVE_AUTH_JWT_SECRET must be at least 32 bytes in jwt mode")
+	}
+	if cfg.AuthMode == authModeOIDC {
+		if cfg.AuthJWKSURL == "" {
+			return Config{}, errors.New("METAWEAVE_AUTH_JWKS_URL is required in oidc mode")
+		}
+		parsed, err := url.Parse(cfg.AuthJWKSURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return Config{}, errors.New("METAWEAVE_AUTH_JWKS_URL must be an absolute http(s) URL")
+		}
+		if cfg.Env == envProduction && parsed.Scheme != "https" {
+			return Config{}, errors.New("METAWEAVE_AUTH_JWKS_URL must use https when METAWEAVE_ENV=production")
+		}
+		if cfg.AuthJWTIssuer == "" {
+			return Config{}, errors.New("METAWEAVE_AUTH_JWT_ISSUER is required in oidc mode")
+		}
 	}
 
 	for key, target := range map[string]*int{

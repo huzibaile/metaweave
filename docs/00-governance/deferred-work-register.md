@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **44 项**（已关闭 26 项，余 18 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 4 项、P2 12 项（含 2 项部分完成，计入 P1 与 P2）。
+当前基线共 **44 项**（已关闭 27 项，余 17 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 1 项、P1 4 项、P2 12 项（含 2 项部分完成，计入 P1 与 P2）。
 
 ## 2. 统一管理规则
 
@@ -67,7 +67,7 @@
 | DEF-006 | metadata 仓储 Scan 去重 | 可维护性 | P1 | 已关闭（S1-002） |
 | DEF-007 | 批次 action 表驱动 | 可维护性 | P1 | 已关闭（S2-002） |
 | DEF-008 | 统一审计失败语义 | 契约/审计 | P0 | 已关闭（S6-003） |
-| DEF-009 | 真实认证与可信主体 | 安全 | P0 | 待验证（S6-004） |
+| DEF-009 | 真实认证与可信主体 | 安全 | P0 | 已关闭（S6-004/S6-008） |
 | DEF-010 | 数据范围策略运行时求值 | 安全 | P0 | 待决策 |
 | DEF-011 | 软删除恢复与已删除记录查询 | 生命周期 | P1 | 已关闭（S3-005） |
 | DEF-012 | 软删除保留期与物理清理 | 数据治理 | P2 | 待决策 |
@@ -198,9 +198,9 @@
 - **现状与暂缓原因**：当前 HTTP actor 直接取 `X-Actor-ID`，源码 TODO 明确等待 IAM；调用方可伪造主体，授权和审计不能视为生产安全闭环。
 - **代码证据**：`internal/adapter/httpapi/v1/handler.go` 的 `actor`。
 - **复查时机**：开放非可信调用方、真实用户或任何非隔离环境前；属于生产上线阻断项。
-- **当前进展**：S6-004 已实现 Bearer JWT（HS256）认证、`header`/`jwt` 模式切换、主体上下文与 401 契约，伪造 `X-Actor-ID` 不再覆盖令牌主体；[ADR-032](../02-architecture/adr/ADR-032-http-principal-authentication.md) 与 [S6-004](../09-execution/S6-004-http-authentication.md) 已提交。剩余：接入正式 IdP（OIDC/SSO）、密钥轮换与吊销、服务账号签发策略、生产环境禁止 `header` 模式的启动校验。
+- **当前进展**：S6-004 实现 HS256 与服务账号/匿名拒绝；S6-008 增补 OIDC/JWKS（RS256/ES256）、未知 `kid` 轮换刷新、`METAWEAVE_ENV=production` 禁止 `header` 模式与强制 https；[ADR-032](../02-architecture/adr/ADR-032-http-principal-authentication.md)、[S6-008](../09-execution/S6-008-oidc-jwks-authentication.md) 已提交。
 - **完成判据**：接入经评审的认证机制，主体只能来自已验证会话/令牌；伪造 header 不得覆盖身份；服务账号、匿名拒绝和审计主体有测试；安全文档和部署配置同步。
-- **关闭证据**：待补。
+- **关闭证据**：[S6-008](../09-execution/S6-008-oidc-jwks-authentication.md)；测试 `TestJWKSAuthenticateRS256AndES256`、`TestJWKSRejectsAndRefreshesRotation`、`TestNewJWKSAuthenticatorRejectsUnavailableEndpoint`、`TestLoadOIDCAndProductionGuard`、S6-004 的 401/伪造 header 用例；`make check` 与集成测试通过。
 
 #### DEF-010：数据范围策略运行时求值
 
@@ -578,7 +578,7 @@
 | 2026-12-13 | 关闭 DEF-032；剩余 26 项，P2 降为 14 项。 | [S1-003](../09-execution/S1-003-publish-validation-scope.md)；发布校验 V1–V11 清单与测试对应。 |
 | 2026-12-13 | 关闭 DEF-033；剩余 25 项，P2 降为 13 项。 | [S0-003](../09-execution/S0-003-go-module-path.md)；模块路径对齐公开仓库。 |
 | 2026-12-13 | 关闭 DEF-013；剩余 24 项，P1 降为 9 项。 | [ADR-038](../02-architecture/adr/ADR-038-outbox-webhook-delivery.md) 与 [S5-011](../09-execution/S5-011-outbox-webhook-delivery.md)；签名 Webhook 通道。 |
-| 2026-12-13 | 新增 Markdown 链接检查并同步 RTM/README；关闭 DEF-035（包签名+SBOM），拆分 DEF-046（包仓库/制品分发）；余 18 项（P0 2、P1 4、P2 12）。 | [ADR-043](../02-architecture/adr/ADR-043-package-manifest-signature.md)、[S4-009](../09-execution/S4-009-package-manifest-signature.md)、[S4-010](../09-execution/S4-010-release-sbom.md)。 |
+| 2026-12-13 | 关闭 DEF-009（OIDC/JWKS 与生产模式守卫，S6-008）、DEF-035（包签名+SBOM），新增 DEF-046；余 17 项（P0 1、P1 4、P2 12）。 | [ADR-032](../02-architecture/adr/ADR-032-http-principal-authentication.md)、[S6-008](../09-execution/S6-008-oidc-jwks-authentication.md)、[ADR-043](../02-architecture/adr/ADR-043-package-manifest-signature.md)、[S4-009](../09-execution/S4-009-package-manifest-signature.md)。 |
 | 2026-12-13 | 关闭 DEF-025（可观测性/告警）；余 18 项（P0 2、P1 5、P2 11）。 | [S5-010](../09-execution/S5-010-alertmanager.md) 外发验证、[S5-005](../09-execution/S5-005-dependency-failure-drill.md) 故障演练；新增 AI 降级告警。 |
 | 2026-12-13 | 关闭 DEF-027（独立评审）与 DEF-013、DEF-040 状态同步；余 19 项（P0 2、P1 6、P2 11）。 | [S8-001](../09-execution/S8-001-independent-review-and-remediation.md)；总览表与变更记录对齐。 |
 | 2026-12-13 | 关闭 DEF-044（独立评审整改）；基线更新为 43 项，剩余 21 项。 | 3 项 P1 + 6 项 P2 修复，新增回归测试与运维令牌文档。 |

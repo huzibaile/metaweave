@@ -217,6 +217,33 @@ func TestLoadAuthDefaultsAndOverrides(t *testing.T) {
 	}
 }
 
+func TestLoadOIDCAndProductionGuard(t *testing.T) {
+	cfg, err := load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL":    validDatabaseURL,
+		"METAWEAVE_AUTH_MODE":       "oidc",
+		"METAWEAVE_AUTH_JWKS_URL":   "https://idp.example/.well-known/jwks.json",
+		"METAWEAVE_AUTH_JWT_ISSUER": "https://idp.example",
+	}))
+	if err != nil {
+		t.Fatalf("load oidc config: %v", err)
+	}
+	if cfg.AuthMode != "oidc" || cfg.AuthJWKSURL == "" || cfg.AuthJWTIssuer != "https://idp.example" {
+		t.Fatalf("unexpected oidc config: %+v", cfg)
+	}
+	if _, err := load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL": validDatabaseURL,
+		"METAWEAVE_ENV":          "production",
+	})); err == nil {
+		t.Fatal("expected production header mode to be rejected")
+	}
+	if _, err := load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL": validDatabaseURL,
+		"METAWEAVE_AUTH_MODE":    "oidc",
+	})); err == nil {
+		t.Fatal("expected oidc without jwks url to be rejected")
+	}
+}
+
 func TestLoadRejectsInvalidAuth(t *testing.T) {
 	for name, values := range map[string]map[string]string{
 		"unknown mode": {"METAWEAVE_AUTH_MODE": "oauth"},

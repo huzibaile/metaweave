@@ -197,11 +197,23 @@ func serve(ctx context.Context, cfg config.Config) error {
 		reg.GaugeFunc("metaweave_db_pool_max_conns", "数据库连接池上限",
 			nil, func() float64 { return float64(database.Stat().MaxConns()) })
 	})}
-	if cfg.AuthMode == "jwt" {
+	switch cfg.AuthMode {
+	case "jwt":
 		authenticator, authErr := auth.NewJWTAuthenticator(auth.JWTConfig{
 			Secret: []byte(cfg.AuthJWTSecret),
 			Issuer: cfg.AuthJWTIssuer,
 		})
+		if authErr != nil {
+			return fmt.Errorf("configure authenticator: %w", authErr)
+		}
+		apiOptions = append(apiOptions, httpapi.WithAuthenticator(authenticator))
+	case "oidc":
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		authenticator, authErr := auth.NewJWKSAuthenticator(ctx, auth.JWKSConfig{
+			URL:    cfg.AuthJWKSURL,
+			Issuer: cfg.AuthJWTIssuer,
+		})
+		cancel()
 		if authErr != nil {
 			return fmt.Errorf("configure authenticator: %w", authErr)
 		}
