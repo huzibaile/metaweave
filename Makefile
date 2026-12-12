@@ -1,10 +1,10 @@
 GO := go
 BINARY := bin/metaweave
 
-.PHONY: help fmt-check vet comment-check test test-integration race build cross-build check serve migrate release sbom
+.PHONY: help fmt-check vet comment-check link-check test test-integration race build cross-build check serve migrate release sbom
 
 help:
-	@printf '%s\n' 'Available targets:' '  make fmt-check' '  make vet' '  make comment-check' '  make test' '  make test-integration  # requires METAWEAVE_TEST_DATABASE_URL' '  make race' '  make build' '  make cross-build' '  make check' '  make migrate' '  make serve' '  make release VERSION=0.1.0' '  make sbom'
+	@printf '%s\n' 'Available targets:' '  make fmt-check' '  make vet' '  make comment-check' '  make link-check' '  make test' '  make test-integration  # requires METAWEAVE_TEST_DATABASE_URL' '  make race' '  make build' '  make cross-build' '  make check' '  make migrate' '  make serve' '  make release VERSION=0.1.0' '  make sbom'
 
 fmt-check:
 	@unformatted="$$(gofmt -l cmd internal migrations)"; if [ -n "$$unformatted" ]; then printf 'Files need gofmt:\n%s\n' "$$unformatted"; exit 1; fi
@@ -14,6 +14,9 @@ vet:
 
 comment-check:
 	$(GO) run ./scripts/commentcheck
+
+link-check:
+	$(GO) run ./scripts/linkcheck
 
 test:
 	$(GO) test ./...
@@ -33,7 +36,7 @@ cross-build:
 	GOOS=linux GOARCH=amd64 $(GO) build -trimpath -o bin/metaweave-linux-amd64 ./cmd/metaweave
 	GOOS=linux GOARCH=arm64 $(GO) build -trimpath -o bin/metaweave-linux-arm64 ./cmd/metaweave
 
-check: fmt-check vet comment-check test race build
+check: fmt-check vet comment-check link-check test race build
 	$(GO) build ./...
 
 migrate: build

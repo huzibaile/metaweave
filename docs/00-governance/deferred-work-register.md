@@ -403,7 +403,7 @@
 
 - **责任角色**：运维负责人、开发负责人、安全负责人。
 - **来源**：[S0-002](../09-execution/S0-002-github-remote-and-ci.md) 的非目标。
-- **现状与暂缓原因**：现有 CI 覆盖质量和真实数据库集成，但部署流水线、制品仓库、镜像发布、环境提升、代码签名、SBOM 和依赖漏洞扫描尚未交付。
+- **现状与暂缓原因**：CI 已覆盖质量、真实数据库集成、SBOM 生成与制品构建；部署流水线、制品仓库、镜像发布、环境提升、制品签名和依赖漏洞扫描尚未交付。
 - **复查时机**：构建正式发布制品、部署预发布/生产或引入发布供应链要求时。
 - **完成判据**：版本化不可变制品、SBOM、漏洞扫描、签名和环境提升进入流水线；发布可追踪、可回退；秘密与权限最小化；在测试环境完成一次端到端发布和回退验证。
 - **关闭证据**：待补。
@@ -421,10 +421,10 @@
 
 - **责任角色**：开发负责人、测试负责人。
 - **来源**：`README.md`、`docs/08-traceability/requirements-traceability-matrix.md` 与已交付 S3-002/S3-003 代码和文档的对照。
-- **现状与暂缓原因**：README 当前状态仍停留在 S3-001，并称工作流未实现；追踪矩阵仍有“只有文档基线、没有实现和测试证据”等历史描述。需要按版本系统补齐，而非零散改几句话。
+- **现状与暂缓原因**：已按阶段同步 README 与追踪矩阵；为避免再次漂移，新增 Markdown 相对链接检查并纳入 `make check`/CI。
 - **复查时机**：下一次阶段验收前；此后每次阶段完成必须同步。
 - **完成判据**：README 准确列出已实现与未实现能力；追踪矩阵按需求关联设计、代码、测试和未关闭 DEF 项；不存在把历史状态写成当前状态的表述；链接检查通过。
-- **关闭证据**：待补。
+- **关闭证据**：`make link-check`（`scripts/linkcheck`）校验 README 与 `docs/**` 相对链接，`TestCheckFindsBrokenRelativeLinks` 覆盖缺失链接；README 已列出 S0–S8 交付与未实现边界；RTM 已同步 S6/S7 证据及 DEF-035 签名/SBOM 状态。
 
 #### DEF-033：Go module 路径复审
 
@@ -578,7 +578,7 @@
 | 2026-12-13 | 关闭 DEF-032；剩余 26 项，P2 降为 14 项。 | [S1-003](../09-execution/S1-003-publish-validation-scope.md)；发布校验 V1–V11 清单与测试对应。 |
 | 2026-12-13 | 关闭 DEF-033；剩余 25 项，P2 降为 13 项。 | [S0-003](../09-execution/S0-003-go-module-path.md)；模块路径对齐公开仓库。 |
 | 2026-12-13 | 关闭 DEF-013；剩余 24 项，P1 降为 9 项。 | [ADR-038](../02-architecture/adr/ADR-038-outbox-webhook-delivery.md) 与 [S5-011](../09-execution/S5-011-outbox-webhook-delivery.md)；签名 Webhook 通道。 |
-| 2026-12-13 | 关闭 DEF-035（包签名+SBOM）；拆分 DEF-046（包仓库/制品分发）；余 18 项（P0 2、P1 4、P2 12）。 | [ADR-043](../02-architecture/adr/ADR-043-package-manifest-signature.md)、[S4-009](../09-execution/S4-009-package-manifest-signature.md)、[S4-010](../09-execution/S4-010-release-sbom.md)。 |
+| 2026-12-13 | 新增 Markdown 链接检查并同步 RTM/README；关闭 DEF-035（包签名+SBOM），拆分 DEF-046（包仓库/制品分发）；余 18 项（P0 2、P1 4、P2 12）。 | [ADR-043](../02-architecture/adr/ADR-043-package-manifest-signature.md)、[S4-009](../09-execution/S4-009-package-manifest-signature.md)、[S4-010](../09-execution/S4-010-release-sbom.md)。 |
 | 2026-12-13 | 关闭 DEF-025（可观测性/告警）；余 18 项（P0 2、P1 5、P2 11）。 | [S5-010](../09-execution/S5-010-alertmanager.md) 外发验证、[S5-005](../09-execution/S5-005-dependency-failure-drill.md) 故障演练；新增 AI 降级告警。 |
 | 2026-12-13 | 关闭 DEF-027（独立评审）与 DEF-013、DEF-040 状态同步；余 19 项（P0 2、P1 6、P2 11）。 | [S8-001](../09-execution/S8-001-independent-review-and-remediation.md)；总览表与变更记录对齐。 |
 | 2026-12-13 | 关闭 DEF-044（独立评审整改）；基线更新为 43 项，剩余 21 项。 | 3 项 P1 + 6 项 P2 修复，新增回归测试与运维令牌文档。 |
