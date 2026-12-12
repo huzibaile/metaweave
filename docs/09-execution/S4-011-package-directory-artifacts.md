@@ -40,5 +40,5 @@ METAWEAVE_TEST_DATABASE_URL='postgresql://metaweave@127.0.0.1:55432/metaweave_te
 
 ## 4. 已有限制
 
-- 资产未单独签名（DEF-045）；
+- 资产摘要写入清单 `assets[]` 并由清单签名覆盖，安装端逐项校验；
 - 无资产容量配额与删除回收；按版本保留以支持回滚。

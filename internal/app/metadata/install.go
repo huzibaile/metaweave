@@ -60,6 +60,9 @@ func (s *Service) installPackage(ctx context.Context, raw []byte, assets []domai
 	if err := s.verifyManifestSignature(&m); err != nil {
 		return nil, err
 	}
+	if err := verifyManifestAssets(&m, assets); err != nil {
+		return nil, err
+	}
 	digest, err := manifestDigest(&m)
 	if err != nil {
 		return nil, fmt.Errorf("digest manifest: %w", err)
@@ -1165,6 +1168,39 @@ func labelOr(label, fallback string) string {
 		return fallback
 	}
 	return label
+}
+
+// verifyManifestAssets 要求目录制品的实际资产与清单声明逐项一致。
+// 声明摘要进入清单签名，因此篡改、缺失或多余资产都会被拒绝。
+func verifyManifestAssets(m *domain.Manifest, assets []domain.PackageAsset) error {
+	if len(m.Assets) == 0 {
+		if len(assets) > 0 {
+			return fmt.Errorf("%w: directory artifacts must declare manifest.assets", ErrInvalidInput)
+		}
+		return nil
+	}
+	if len(assets) != len(m.Assets) {
+		return fmt.Errorf("%w: manifest declares %d assets but archive contains %d", ErrInvalidInput, len(m.Assets), len(assets))
+	}
+	declared := make(map[string]string, len(m.Assets))
+	for _, asset := range m.Assets {
+		declared[asset.Path] = asset.SHA256
+	}
+	seen := make(map[string]struct{}, len(assets))
+	for _, asset := range assets {
+		digest, ok := declared[asset.Path]
+		if !ok {
+			return fmt.Errorf("%w: archive contains undeclared asset %q", ErrInvalidInput, asset.Path)
+		}
+		if digest != strings.ToLower(asset.SHA256) {
+			return fmt.Errorf("%w: asset %q digest does not match manifest", ErrInvalidInput, asset.Path)
+		}
+		seen[asset.Path] = struct{}{}
+	}
+	if len(seen) != len(declared) {
+		return fmt.Errorf("%w: manifest declares assets missing from archive", ErrInvalidInput)
+	}
+	return nil
 }
 
 // combinedDigest 把清单摘要与资产摘要绑定到同一版本标识。

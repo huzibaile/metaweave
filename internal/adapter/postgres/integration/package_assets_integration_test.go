@@ -44,7 +44,13 @@ func TestPackageAssetsAreVersionedAndServed(t *testing.T) {
 			SHA256: hex.EncodeToString(digest[:]), Content: []byte(content),
 		}
 	}
-	if _, err := svc.InstallPackageWithAssets(ctx, raw, []domainmeta.PackageAsset{makeAsset("v1")}, "admin"); err != nil {
+	first := makeAsset("v1")
+	manifest.Assets = []domainmeta.ManifestAsset{{Path: first.Path, SHA256: first.SHA256}}
+	raw, err = json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("marshal manifest: %v", err)
+	}
+	if _, err := svc.InstallPackageWithAssets(ctx, raw, []domainmeta.PackageAsset{first}, "admin"); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	asset, err := svc.GetPackageAsset(ctx, "acme", "assets/logo.txt")
@@ -56,7 +62,13 @@ func TestPackageAssetsAreVersionedAndServed(t *testing.T) {
 	}
 
 	// 同一清单版本但资产内容不同属于冲突，必须整体拒绝。
-	_, err = svc.InstallPackageWithAssets(ctx, raw, []domainmeta.PackageAsset{makeAsset("v2")}, "admin")
+	second := makeAsset("v2")
+	manifest.Assets = []domainmeta.ManifestAsset{{Path: second.Path, SHA256: second.SHA256}}
+	raw2, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("marshal second manifest: %v", err)
+	}
+	_, err = svc.InstallPackageWithAssets(ctx, raw2, []domainmeta.PackageAsset{second}, "admin")
 	if !errors.Is(err, appsvc.ErrInstallConflict) {
 		t.Fatalf("expected conflict, got %v", err)
 	}
@@ -82,14 +94,15 @@ func TestPackageAssetsFollowPublishedRevision(t *testing.T) {
 			APIVersion: domainmeta.ManifestAPIVersion, Kind: domainmeta.ManifestKind,
 			Namespace: "acme", Name: "Acme", PackageKind: domainmeta.PackageKindIndustry, Version: version,
 		}
-		raw, err := json.Marshal(manifest)
-		if err != nil {
-			t.Fatalf("marshal manifest: %v", err)
-		}
 		digest := sha256.Sum256([]byte(content))
 		asset := domainmeta.PackageAsset{
 			Path: "assets/logo.txt", MediaType: "text/plain", Size: int64(len(content)),
 			SHA256: hex.EncodeToString(digest[:]), Content: []byte(content),
+		}
+		manifest.Assets = []domainmeta.ManifestAsset{{Path: asset.Path, SHA256: asset.SHA256}}
+		raw, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatalf("marshal manifest: %v", err)
 		}
 		if _, err := svc.InstallPackageWithAssets(ctx, raw, []domainmeta.PackageAsset{asset}, "admin"); err != nil {
 			t.Fatalf("install %s: %v", version, err)

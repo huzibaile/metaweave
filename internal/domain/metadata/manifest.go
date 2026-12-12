@@ -3,8 +3,10 @@ package metadata
 import (
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	pathpkg "path"
 	"strings"
 
 	"github.com/huzibaile/metaweave/internal/platform/semver"
@@ -46,6 +48,16 @@ type Manifest struct {
 	// 去掉本字段后的规范化 JSON；安装端按配置的信任
 	// 公钥验证，未配置信任时拒绝已签名包。
 	Signature *ManifestSignature `json:"signature,omitempty"`
+
+	// Assets 是 ZIP 目录制品中 assets/** 的声明摘要（ADR-045）。
+	// 清单签名覆盖该声明，安装端要求实际资产与声明逐项一致。
+	Assets []ManifestAsset `json:"assets,omitempty"`
+}
+
+// ManifestAsset 是目录制品中单个资产的路径与内容摘要。
+type ManifestAsset struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
 }
 
 // ManifestSignature 是 Ed25519 清单签名。
@@ -213,6 +225,30 @@ func (m *Manifest) Validate() error {
 		if _, err := semver.ParseRange(d.Range); err != nil {
 			return fmt.Errorf("%s.range: %v", path, err)
 		}
+	}
+
+	assetPaths := make(map[string]struct{}, len(m.Assets))
+	for i, asset := range m.Assets {
+		path := fmt.Sprintf("assets[%d]", i)
+		if strings.TrimSpace(asset.Path) == "" {
+			return fmt.Errorf("%s.path is required", path)
+		}
+		if clean := pathpkg.Clean(asset.Path); clean != asset.Path || strings.HasPrefix(asset.Path, "../") || strings.HasPrefix(asset.Path, "/") || strings.Contains(asset.Path, `\`) {
+			return fmt.Errorf("%s.path %q is not a normalized relative path", path, asset.Path)
+		}
+		if !strings.HasPrefix(asset.Path, "assets/") {
+			return fmt.Errorf("%s.path %q must be under assets/", path, asset.Path)
+		}
+		if len(asset.SHA256) != 64 || strings.ToLower(asset.SHA256) != asset.SHA256 {
+			return fmt.Errorf("%s.sha256 must be 64 lowercase hex characters", path)
+		}
+		if _, err := hex.DecodeString(asset.SHA256); err != nil {
+			return fmt.Errorf("%s.sha256: %v", path, err)
+		}
+		if _, dup := assetPaths[asset.Path]; dup {
+			return fmt.Errorf("%s: duplicate asset path %q", path, asset.Path)
+		}
+		assetPaths[asset.Path] = struct{}{}
 	}
 
 	resourceIDs := make(map[string]struct{})
