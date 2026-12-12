@@ -191,3 +191,48 @@ func TestLoadRejectsInvalidAIProviders(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadAuthDefaultsAndOverrides(t *testing.T) {
+	cfg, err := load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL": validDatabaseURL,
+	}))
+	if err != nil {
+		t.Fatalf("load defaults: %v", err)
+	}
+	if cfg.AuthMode != "header" || cfg.AuthJWTIssuer != "metaweave" {
+		t.Fatalf("unexpected auth defaults: %+v", cfg)
+	}
+
+	cfg, err = load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL":    validDatabaseURL,
+		"METAWEAVE_AUTH_MODE":       "JWT",
+		"METAWEAVE_AUTH_JWT_SECRET": "0123456789abcdef0123456789abcdef",
+		"METAWEAVE_AUTH_JWT_ISSUER": "metaweave-prod",
+	}))
+	if err != nil {
+		t.Fatalf("load jwt config: %v", err)
+	}
+	if cfg.AuthMode != "jwt" || cfg.AuthJWTIssuer != "metaweave-prod" || cfg.AuthJWTSecret == "" {
+		t.Fatalf("unexpected auth overrides: %+v", cfg)
+	}
+}
+
+func TestLoadRejectsInvalidAuth(t *testing.T) {
+	for name, values := range map[string]map[string]string{
+		"unknown mode": {"METAWEAVE_AUTH_MODE": "oauth"},
+		"short jwt secret": {
+			"METAWEAVE_AUTH_MODE":       "jwt",
+			"METAWEAVE_AUTH_JWT_SECRET": "short",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := map[string]string{"METAWEAVE_DATABASE_URL": validDatabaseURL}
+			for key, value := range values {
+				env[key] = value
+			}
+			if _, err := load(environment(env)); err == nil {
+				t.Fatal("expected invalid auth configuration to be rejected")
+			}
+		})
+	}
+}

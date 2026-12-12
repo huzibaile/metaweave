@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"metaweave/internal/adapter/httpapi/v1"
+	"metaweave/internal/platform/auth"
 	"metaweave/internal/platform/metrics"
 )
 
@@ -28,8 +29,17 @@ type Services = v1.Services
 type Option func(*handlerConfig)
 
 type handlerConfig struct {
-	collectors []func(*metrics.Registry)
-	registry   *metrics.Registry
+	collectors    []func(*metrics.Registry)
+	registry      *metrics.Registry
+	authenticator auth.Authenticator
+}
+
+// WithAuthenticator 启用 v1 API 的 Bearer 令牌认证；
+// 健康检查、就绪检查与指标端点保持匿名。
+func WithAuthenticator(authenticator auth.Authenticator) Option {
+	return func(c *handlerConfig) {
+		c.authenticator = authenticator
+	}
 }
 
 // WithRegistry 使用外部指标登记表，使同一登记表可同时暴露
@@ -103,7 +113,11 @@ func newHandler(database Pinger, services Services, readinessTimeout time.Durati
 		}
 	})
 
-	api := v1.NewHandler(services)
+	var apiOptions []v1.Option
+	if cfg.authenticator != nil {
+		apiOptions = append(apiOptions, v1.WithAuthenticator(cfg.authenticator))
+	}
+	api := v1.NewHandler(services, apiOptions...)
 	mux.Handle("/api/v1/", http.StripPrefix("/api/v1", api))
 
 	return withObservability(registry, mux)

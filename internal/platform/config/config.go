@@ -15,6 +15,11 @@ import (
 )
 
 const (
+	authModeHeader    = "header"
+	authModeJWT       = "jwt"
+	defaultAuthMode   = authModeHeader
+	defaultAuthIssuer = "metaweave"
+
 	defaultHTTPAddr         = ":8080"
 	defaultLogLevel         = "info"
 	defaultConnectTimeout   = 5 * time.Second
@@ -67,6 +72,12 @@ type Config struct {
 	AIGatewayTimeout time.Duration
 	// AICircuitCooldown 是提供方熔断后的冷却时长。
 	AICircuitCooldown time.Duration
+	// AuthMode 是 HTTP 主体认证模式：header（仅开发测试）或 jwt。
+	AuthMode string
+	// AuthJWTSecret 是 HS256 令牌密钥；jwt 模式必填且至少 32 字节。
+	AuthJWTSecret string
+	// AuthJWTIssuer 是令牌签发方，必须与令牌 iss 一致。
+	AuthJWTIssuer string
 }
 
 // Load 从进程环境读取配置。
@@ -85,6 +96,8 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		OTELInsecure:      true,
 		AIGatewayTimeout:  defaultAITimeout,
 		AICircuitCooldown: defaultAICooldown,
+		AuthMode:          defaultAuthMode,
+		AuthJWTIssuer:     defaultAuthIssuer,
 	}
 
 	if value, ok := lookup("METAWEAVE_HTTP_ADDR"); ok && value != "" {
@@ -137,6 +150,22 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		if err != nil {
 			return Config{}, err
 		}
+	}
+
+	if value, ok := lookup("METAWEAVE_AUTH_MODE"); ok && strings.TrimSpace(value) != "" {
+		cfg.AuthMode = strings.ToLower(strings.TrimSpace(value))
+	}
+	if cfg.AuthMode != authModeHeader && cfg.AuthMode != authModeJWT {
+		return Config{}, fmt.Errorf("METAWEAVE_AUTH_MODE must be %q or %q", authModeHeader, authModeJWT)
+	}
+	if value, ok := lookup("METAWEAVE_AUTH_JWT_SECRET"); ok {
+		cfg.AuthJWTSecret = strings.TrimSpace(value)
+	}
+	if value, ok := lookup("METAWEAVE_AUTH_JWT_ISSUER"); ok && strings.TrimSpace(value) != "" {
+		cfg.AuthJWTIssuer = strings.TrimSpace(value)
+	}
+	if cfg.AuthMode == authModeJWT && len(cfg.AuthJWTSecret) < 32 {
+		return Config{}, errors.New("METAWEAVE_AUTH_JWT_SECRET must be at least 32 bytes in jwt mode")
 	}
 
 	if value, ok := lookup("METAWEAVE_OTEL_ENDPOINT"); ok {

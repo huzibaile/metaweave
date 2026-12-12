@@ -14,6 +14,7 @@ import (
 	domaindoc "metaweave/internal/domain/document"
 	domainmeta "metaweave/internal/domain/metadata"
 	domainperm "metaweave/internal/domain/permission"
+	"metaweave/internal/platform/auth"
 )
 
 // MetadataService 是元数据操作的应用服务。
@@ -64,10 +65,20 @@ type Handler struct {
 	actions    ActionService
 	ai         AIService
 	workflows  WorkflowService
+	// authenticator 非空时强制 Bearer 令牌，忽略 X-Actor-ID。
+	authenticator auth.Authenticator
+}
+
+// Option 配置 v1 处理器。
+type Option func(*Handler)
+
+// WithAuthenticator 启用请求主体认证；未启用时保留开发用 X-Actor-ID。
+func WithAuthenticator(a auth.Authenticator) Option {
+	return func(h *Handler) { h.authenticator = a }
 }
 
 // NewHandler 创建 v1 处理器。
-func NewHandler(services Services) http.Handler {
+func NewHandler(services Services, opts ...Option) http.Handler {
 	h := &Handler{
 		router:     http.NewServeMux(),
 		metadata:   services.Metadata,
@@ -76,6 +87,9 @@ func NewHandler(services Services) http.Handler {
 		actions:    services.Actions,
 		ai:         services.AI,
 		workflows:  services.Workflows,
+	}
+	for _, opt := range opts {
+		opt(h)
 	}
 
 	// 元数据端点
@@ -110,7 +124,25 @@ func NewHandler(services Services) http.Handler {
 	// 工作流端点
 	h.registerWorkflowRoutes()
 
+	if h.authenticator != nil {
+		return h.authenticated(h.router)
+	}
 	return h.router
+}
+
+type principalContextKey struct{}
+
+// authenticated 校验 Bearer 令牌并把主体放入上下文；失败直接 401。
+func (h *Handler) authenticated(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, err := h.authenticator.Authenticate(r)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid credentials")
+			return
+		}
+		ctx := context.WithValue(r.Context(), principalContextKey{}, principal)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 func (h *Handler) registerPackage(w http.ResponseWriter, r *http.Request) {
@@ -328,7 +360,10 @@ func (h *Handler) getDecision(w http.ResponseWriter, r *http.Request) {
 var actorUUIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 func actor(r *http.Request) string {
-	// TODO: IAM 层实现后替换为已认证的主体。
+	if principal, ok := r.Context().Value(principalContextKey{}).(auth.Principal); ok {
+		return principal.ID
+	}
+	// 仅在未启用认证的开发/测试模式下回退到请求头；启用认证后中间件保证上下文有主体。
 	return r.Header.Get("X-Actor-ID")
 }
 

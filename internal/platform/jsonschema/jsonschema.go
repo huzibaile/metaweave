@@ -1,9 +1,8 @@
 // Package jsonschema 提供受控 AI 所需的 JSON Schema 子集校验。
 //
 // 平台不引入第三方 Schema 库，以保证离线构建与供应链可控。
-// 支持的子集包括：type（单一类型）、properties、required、
-// additionalProperties（布尔）、items、enum、const、pattern、
-// minLength/maxLength、minimum/maximum、minItems/maxItems。
+// 支持的子集包括：单一类型、属性、必填、附加属性开关、数组项、
+// 枚举、常量、正则、长度与数值范围及数组长度限制。
 // 未识别的关键字（如 $ref、oneOf、allOf）在编译阶段直接拒绝，
 // 避免“看起来生效、实际未校验”的静默失效。
 package jsonschema

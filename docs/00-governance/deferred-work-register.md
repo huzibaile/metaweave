@@ -67,7 +67,7 @@
 | DEF-006 | metadata 仓储 Scan 去重 | 可维护性 | P1 | 待排期 |
 | DEF-007 | 批次 action 表驱动 | 可维护性 | P1 | 待排期 |
 | DEF-008 | 统一审计失败语义 | 契约/审计 | P0 | 已关闭（S6-003） |
-| DEF-009 | 真实认证与可信主体 | 安全 | P0 | 待决策 |
+| DEF-009 | 真实认证与可信主体 | 安全 | P0 | 待验证（S6-004） |
 | DEF-010 | 数据范围策略运行时求值 | 安全 | P0 | 待决策 |
 | DEF-011 | 软删除恢复与已删除记录查询 | 生命周期 | P1 | 已关闭（S3-005） |
 | DEF-012 | 软删除保留期与物理清理 | 数据治理 | P2 | 待决策 |
@@ -195,6 +195,7 @@
 - **现状与暂缓原因**：当前 HTTP actor 直接取 `X-Actor-ID`，源码 TODO 明确等待 IAM；调用方可伪造主体，授权和审计不能视为生产安全闭环。
 - **代码证据**：`internal/adapter/httpapi/v1/handler.go` 的 `actor`。
 - **复查时机**：开放非可信调用方、真实用户或任何非隔离环境前；属于生产上线阻断项。
+- **当前进展**：S6-004 已实现 Bearer JWT（HS256）认证、`header`/`jwt` 模式切换、主体上下文与 401 契约，伪造 `X-Actor-ID` 不再覆盖令牌主体；[ADR-032](../02-architecture/adr/ADR-032-http-principal-authentication.md) 与 [S6-004](../09-execution/S6-004-http-authentication.md) 已提交。剩余：接入正式 IdP（OIDC/SSO）、密钥轮换与吊销、服务账号签发策略、生产环境禁止 `header` 模式的启动校验。
 - **完成判据**：接入经评审的认证机制，主体只能来自已验证会话/令牌；伪造 header 不得覆盖身份；服务账号、匿名拒绝和审计主体有测试；安全文档和部署配置同步。
 - **关闭证据**：待补。
 
@@ -542,6 +543,7 @@
 | 2026-12-10 | 补登 DEF-039（公式计算结果存储精度）；基线更新为 39 项。 | [S4-004 采购样板](../09-execution/S4-004-purchase-request-sample.md) 交付记录。 |
 | 2026-12-10 | 补登 DEF-040（公式语言缺少日期时间函数）；基线更新为 40 项，P2 16 项。 | [S4-005 设备维修样板](../09-execution/S4-005-repair-ticket-sample.md) 交付记录（SLA 只能存目标分钟数）。 |
 | 2026-12-12 | 关闭 DEF-014（Outbox 多实例协调与消费者幂等）；剩余 36 项。 | [S6-002](../09-execution/S6-002-outbox-multi-instance-lease.md) 与 [ADR-030](../02-architecture/adr/ADR-030-outbox-multi-instance-lease.md) 交付。 |
+| 2026-12-12 | DEF-009 进入待验证（S6-004）：JWT Bearer 认证与 header 回退已实现，IdP/轮换/吊销待接。 | [ADR-032](../02-architecture/adr/ADR-032-http-principal-authentication.md) 与 [S6-004](../09-execution/S6-004-http-authentication.md)。 |
 | 2026-12-12 | 关闭 DEF-008（统一审计失败语义）；剩余 35 项，P0 降为 2 项。 | [S6-003](../09-execution/S6-003-audit-failure-semantics.md) 与 [ADR-031](../02-architecture/adr/ADR-031-audit-failure-semantics.md) 交付；故障注入测试通过。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |

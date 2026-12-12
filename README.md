@@ -101,6 +101,7 @@
 - [S6-001 模型网关与受控 AI 动作](docs/09-execution/S6-001-ai-gateway.md)
 - [S6-002 Outbox 多实例租约与消费者幂等](docs/09-execution/S6-002-outbox-multi-instance-lease.md)
 - [S6-003 统一审计失败语义](docs/09-execution/S6-003-audit-failure-semantics.md)
+- [S6-004 HTTP 主体认证](docs/09-execution/S6-004-http-authentication.md)
 - [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
 - [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
 - [ADR-019 S1 元数据与权限内核](docs/02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)
@@ -116,6 +117,7 @@
 - [ADR-029 模型网关与受控 AI 动作](docs/02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md)
 - [ADR-030 Outbox 多实例租约](docs/02-architecture/adr/ADR-030-outbox-multi-instance-lease.md)
 - [ADR-031 审计失败语义](docs/02-architecture/adr/ADR-031-audit-failure-semantics.md)
+- [ADR-032 HTTP 主体认证](docs/02-architecture/adr/ADR-032-http-principal-authentication.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 

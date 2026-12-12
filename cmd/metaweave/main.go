@@ -34,6 +34,7 @@ import (
 	permsvc "metaweave/internal/app/permission"
 	workflowsvc "metaweave/internal/app/workflow"
 	domainai "metaweave/internal/domain/ai"
+	"metaweave/internal/platform/auth"
 	"metaweave/internal/platform/config"
 	"metaweave/internal/platform/metrics"
 	"metaweave/internal/platform/telemetry"
@@ -149,18 +150,30 @@ func serve(ctx context.Context, cfg config.Config) error {
 		Workflows:  workflowService,
 	}
 
+	apiOptions := []httpapi.Option{httpapi.WithRegistry(registry), httpapi.WithCollectors(func(reg *metrics.Registry) {
+		reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
+			map[string]string{"state": "acquired"}, func() float64 { return float64(database.Stat().AcquiredConns()) })
+		reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
+			map[string]string{"state": "idle"}, func() float64 { return float64(database.Stat().IdleConns()) })
+		reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
+			map[string]string{"state": "total"}, func() float64 { return float64(database.Stat().TotalConns()) })
+		reg.GaugeFunc("metaweave_db_pool_max_conns", "数据库连接池上限",
+			nil, func() float64 { return float64(database.Stat().MaxConns()) })
+	})}
+	if cfg.AuthMode == "jwt" {
+		authenticator, authErr := auth.NewJWTAuthenticator(auth.JWTConfig{
+			Secret: []byte(cfg.AuthJWTSecret),
+			Issuer: cfg.AuthJWTIssuer,
+		})
+		if authErr != nil {
+			return fmt.Errorf("configure authenticator: %w", authErr)
+		}
+		apiOptions = append(apiOptions, httpapi.WithAuthenticator(authenticator))
+	}
+
 	server := &http.Server{
-		Addr: cfg.HTTPAddr,
-		Handler: httpapi.NewHandler(database, services, httpapi.WithRegistry(registry), httpapi.WithCollectors(func(reg *metrics.Registry) {
-			reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
-				map[string]string{"state": "acquired"}, func() float64 { return float64(database.Stat().AcquiredConns()) })
-			reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
-				map[string]string{"state": "idle"}, func() float64 { return float64(database.Stat().IdleConns()) })
-			reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
-				map[string]string{"state": "total"}, func() float64 { return float64(database.Stat().TotalConns()) })
-			reg.GaugeFunc("metaweave_db_pool_max_conns", "数据库连接池上限",
-				nil, func() float64 { return float64(database.Stat().MaxConns()) })
-		})),
+		Addr:              cfg.HTTPAddr,
+		Handler:           httpapi.NewHandler(database, services, apiOptions...),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

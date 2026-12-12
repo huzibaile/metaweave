@@ -24,9 +24,11 @@ type mockMetadataService struct {
 	installRecord  *domainmeta.InstallRecord
 	installRecords []domainmeta.InstallRecord
 	installErr     error
+	lastActor      string
 }
 
 func (m *mockMetadataService) RegisterPackage(ctx context.Context, p domainmeta.Package, actor string) (*domainmeta.Package, error) {
+	m.lastActor = actor
 	p.ID = "pkg-1"
 	m.packages = append(m.packages, &p)
 	return &p, nil
