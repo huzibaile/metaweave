@@ -99,6 +99,26 @@ func (r *fakeRecordRepository) GetByID(ctx context.Context, tableName, id string
 	return rec, nil
 }
 
+func (r *fakeRecordRepository) GetIncludingDeleted(ctx context.Context, tableName, id string) (*domain.Record, error) {
+	rec := r.records[id]
+	if rec == nil {
+		return nil, domain.ErrRecordNotFound
+	}
+	return rec, nil
+}
+
+func (r *fakeRecordRepository) Restore(ctx context.Context, tableName, id string, version int64, actor string, at time.Time) error {
+	rec := r.records[id]
+	if rec == nil || !rec.IsDeleted() || rec.Version != version {
+		return domain.ErrVersionConflict
+	}
+	rec.DeletedAt = nil
+	rec.Version++
+	rec.UpdatedAt = at
+	rec.UpdatedBy = actor
+	return nil
+}
+
 func (r *fakeRecordRepository) Update(ctx context.Context, tableName string, record *domain.Record) error {
 	r.records[record.ID] = record
 	return nil
@@ -113,6 +133,7 @@ func (r *fakeRecordRepository) SoftDelete(ctx context.Context, tableName, id, ac
 	rec.DeletedAt = &now
 	rec.UpdatedAt = at
 	rec.UpdatedBy = actor
+	rec.Version++
 	return nil
 }
 
@@ -1066,5 +1087,73 @@ func TestListMapsFiltersAndDeletedScope(t *testing.T) {
 	}
 	if len(recordRepo.lastListOptions.Filters) != 1 || recordRepo.lastListOptions.Filters[0].Column != "title" {
 		t.Fatalf("filters = %+v, want mapped physical column", recordRepo.lastListOptions.Filters)
+	}
+}
+
+func TestRestoreSoftDeletedDocument(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	table := lifecycleTable()
+	rec := createLifecycleDoc(t, svc, table)
+	ctx := context.Background()
+	originalVersion := rec.Version
+
+	if err := svc.Delete(ctx, table, rec.ID, "admin"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := svc.Get(ctx, table, rec.ID); !errors.Is(err, ErrRecordNotFound) {
+		t.Fatalf("expected deleted record to be hidden, got %v", err)
+	}
+
+	restored, err := svc.Restore(ctx, table, rec.ID, originalVersion+1, "admin")
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if restored.Version != originalVersion+2 {
+		t.Fatalf("expected restored version %d, got %d", originalVersion+2, restored.Version)
+	}
+	if restored.DeletedAt != nil {
+		t.Fatalf("expected deleted_at cleared, got %v", restored.DeletedAt)
+	}
+	if got, err := svc.Get(ctx, table, rec.ID); err != nil || got.ID != rec.ID {
+		t.Fatalf("expected restored record visible, id=%v err=%v", got, err)
+	}
+}
+
+func TestRestoreRejectsLiveDocument(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	table := lifecycleTable()
+	rec := createLifecycleDoc(t, svc, table)
+
+	if _, err := svc.Restore(context.Background(), table, rec.ID, rec.Version, "admin"); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("expected ErrInvalidState, got %v", err)
+	}
+}
+
+func TestRestoreRejectsVersionConflict(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	table := lifecycleTable()
+	rec := createLifecycleDoc(t, svc, table)
+	ctx := context.Background()
+	originalVersion := rec.Version
+	if err := svc.Delete(ctx, table, rec.ID, "admin"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	if _, err := svc.Restore(ctx, table, rec.ID, originalVersion, "admin"); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("expected ErrVersionConflict, got %v", err)
+	}
+}
+
+func TestRestoreRequiresActor(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	table := lifecycleTable()
+	rec := createLifecycleDoc(t, svc, table)
+	ctx := context.Background()
+	if err := svc.Delete(ctx, table, rec.ID, "admin"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	if _, err := svc.Restore(ctx, table, rec.ID, rec.Version, "  "); !errors.Is(err, ErrActorRequired) {
+		t.Fatalf("expected ErrActorRequired, got %v", err)
 	}
 }

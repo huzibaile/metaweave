@@ -40,12 +40,16 @@ type SchemaRepository interface {
 type RecordRepository interface {
 	Create(ctx context.Context, tableName string, record *Record) error
 	GetByID(ctx context.Context, tableName, id string) (*Record, error)
+	// GetIncludingDeleted 按 ID 获取记录，包含已软删除的记录。
+	GetIncludingDeleted(ctx context.Context, tableName, id string) (*Record, error)
 	Update(ctx context.Context, tableName string, record *Record) error
 	// SoftDelete 将记录标记为已删除，但不物理删除。
 	SoftDelete(ctx context.Context, tableName, id, actor string, at time.Time) error
 	// SetDocStatus 在预期版本和当前状态的保护下应用
 	// 生命周期状态转换。
 	SetDocStatus(ctx context.Context, tableName, id string, from, to int, version int64, actor string, at time.Time) error
+	// Restore 清除软删除标记并把版本加一；仅作用于已删除记录。
+	Restore(ctx context.Context, tableName, id string, version int64, actor string, at time.Time) error
 	// SetArchived 在预期版本下归档或取消归档记录。
 	SetArchived(ctx context.Context, tableName, id string, archived bool, version int64, actor string, at time.Time) error
 	// ListByOwner 返回所有者引用列匹配 ownerID 的存活记录，

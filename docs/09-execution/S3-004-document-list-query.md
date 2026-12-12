@@ -79,7 +79,12 @@ S2 只交付最小 CRUD，S3-003 明确把“列表/批量查询”列为非目�
   - `TestDocumentList`：默认排除软删除、`created_at` 升序、稳定分页、字段等值过滤、状态过滤、`deleted=only/include` 与总数。
 - 命令：`go vet ./...`、`go test ./...`、`METAWEAVE_TEST_DATABASE_URL=... go test -tags=integration ./internal/adapter/postgres/integration/`、`go test -race ./internal/app/document/ ./internal/adapter/httpapi/v1/`。
 
-## 7. 风险与后续
+## 7. 部署与验收
+
+- 合并提交 `59d3d36`；N100 通过 `update-from-git.sh`（native 构建）部署，服务 `/readyz` 正常。
+- 公网（nginx + Basic Auth）与回环地址实测：`GET /api/v1/data/purchase/purchase_request?limit=2&sort=-created_at` 返回 `{items,total}`；`sort=secret` 与 `limit=abc` 返回 400；`/healthz` 200。
+
+## 8. 风险与后续
 
 - R2 风险主要集中在动态 SQL；已通过白名单 + 参数化 + 双重标识符校验收敛，集成测试覆盖行为。
 - 后续候选：聚合查询（DEF-019 剩余部分）、字段级权限与组织数据范围（DEF-010）、专用索引与深分页、按关系检索。

@@ -82,6 +82,11 @@ func (m *mockDocumentService) Archive(ctx context.Context, table *domaindoc.Reso
 func (m *mockDocumentService) Unarchive(ctx context.Context, table *domaindoc.ResourceTable, id string, version int64, actor string) (*domaindoc.Record, error) {
 	return m.rec, m.err
 }
+func (m *mockDocumentService) Restore(ctx context.Context, table *domaindoc.ResourceTable, id string, version int64, actor string) (*domaindoc.Record, error) {
+	m.action = "restore"
+	m.actors = append(m.actors, actor)
+	return m.rec, m.err
+}
 func (m *mockDocumentService) Batch(ctx context.Context, table *domaindoc.ResourceTable, action string, items []domaindoc.BatchItem, actor string) ([]domaindoc.BatchResult, error) {
 	m.action = action
 	m.items = items
@@ -250,5 +255,37 @@ func TestListDocumentsMapsInvalidQuery(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
+func TestRestoreDocumentEndpoint(t *testing.T) {
+	svc := &mockDocumentService{rec: &domaindoc.Record{ID: "doc-1", Version: 3}}
+	handler := newDocumentTestHandler(svc)
+
+	req := httptest.NewRequest(http.MethodPost, "/data/ns/article/doc-1/restore", strings.NewReader(`{"version":2}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Actor-ID", "alice")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if svc.action != "restore" || len(svc.actors) == 0 || svc.actors[0] != "alice" {
+		t.Fatalf("unexpected service call: action=%s actors=%v", svc.action, svc.actors)
+	}
+}
+
+func TestRestoreDocumentRequiresActor(t *testing.T) {
+	svc := &mockDocumentService{err: appsdoc.ErrActorRequired}
+	handler := newDocumentTestHandler(svc)
+
+	req := httptest.NewRequest(http.MethodPost, "/data/ns/article/doc-1/restore", strings.NewReader(`{"version":0}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d body=%s", rec.Code, rec.Body.String())
 	}
 }

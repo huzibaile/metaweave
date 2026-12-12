@@ -1334,3 +1334,102 @@ func TestDocumentList(t *testing.T) {
 		t.Fatalf("include deleted total=%d, want 5", includeDeleted.Total)
 	}
 }
+
+// TestDocumentRestore 验证软删除记录的恢复：可见性、重复恢复拒绝、
+// 乐观锁与恢复后列表语义。
+func TestDocumentRestore(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+
+	metaRepo := postgresmeta.NewRepository(pool)
+	auditRepo := postgresaudit.NewRepository(pool)
+	docSchemaRepo := postgresdoc.NewSchemaRepository(pool)
+	docRecordRepo := postgresdoc.NewRecordRepository(pool)
+
+	auditService := auditsvc.NewService(auditRepo)
+	schemaApplier := docsvc.NewSchemaApplier(pool, docSchemaRepo)
+	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier)
+	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
+
+	ctx := context.Background()
+	pkg, err := metaService.RegisterPackage(ctx, domainmeta.Package{Namespace: "restore", Name: "Restore Test", Kind: domainmeta.PackageKindIndustry}, "admin")
+	if err != nil {
+		t.Fatalf("register package: %v", err)
+	}
+	res, err := metaService.RegisterResource(ctx, domainmeta.Resource{
+		PackageID: pkg.ID, LogicalID: "article", Name: "article",
+		Kind: domainmeta.ResourceKindEntity, Label: "Article",
+	}, "admin")
+	if err != nil {
+		t.Fatalf("register resource: %v", err)
+	}
+	if _, err := metaService.RegisterField(ctx, domainmeta.Field{
+		ResourceID: res.ID, LogicalID: "title", Name: "title", Label: "Title",
+		FieldType: domainmeta.FieldTypeString, Required: true,
+	}, "admin"); err != nil {
+		t.Fatalf("register field: %v", err)
+	}
+	if _, err := metaService.PublishPackage(ctx, pkg.ID, "1.0.0", "admin"); err != nil {
+		t.Fatalf("publish package: %v", err)
+	}
+	table, err := docSchemaRepo.GetTable(ctx, res.ID, "")
+	if err != nil || table == nil {
+		t.Fatalf("get table: %v", err)
+	}
+
+	first, err := docService.Create(ctx, table, domaindoc.CreateInput{Data: map[string]any{"title": "one"}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create first: %v", err)
+	}
+	second, err := docService.Create(ctx, table, domaindoc.CreateInput{Data: map[string]any{"title": "two"}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create second: %v", err)
+	}
+	if err := docService.Delete(ctx, table, second.ID, "admin"); err != nil {
+		t.Fatalf("delete second: %v", err)
+	}
+	if _, err := docService.Get(ctx, table, second.ID); !errors.Is(err, docsvc.ErrRecordNotFound) {
+		t.Fatalf("expected deleted record hidden, got %v", err)
+	}
+
+	trash, err := docService.List(ctx, table, domaindoc.ListQuery{Deleted: "only"})
+	if err != nil || trash.Total != 1 || trash.Items[0].ID != second.ID {
+		t.Fatalf("deleted list = %+v err=%v", trash, err)
+	}
+
+	restored, err := docService.Restore(ctx, table, second.ID, trash.Items[0].Version, "admin")
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if restored.DeletedAt != nil || restored.Version != second.Version+2 {
+		t.Fatalf("restored record = %+v", restored)
+	}
+	live, err := docService.List(ctx, table, domaindoc.ListQuery{})
+	if err != nil || live.Total != 2 {
+		t.Fatalf("live list total=%d err=%v", live.Total, err)
+	}
+	trash, err = docService.List(ctx, table, domaindoc.ListQuery{Deleted: "only"})
+	if err != nil || trash.Total != 0 {
+		t.Fatalf("deleted list after restore total=%d err=%v", trash.Total, err)
+	}
+
+	if _, err := docService.Restore(ctx, table, second.ID, restored.Version, "admin"); !errors.Is(err, docsvc.ErrInvalidState) {
+		t.Fatalf("expected ErrInvalidState restoring live record, got %v", err)
+	}
+
+	third, err := docService.Create(ctx, table, domaindoc.CreateInput{Data: map[string]any{"title": "three"}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create third: %v", err)
+	}
+	if err := docService.Delete(ctx, table, third.ID, "admin"); err != nil {
+		t.Fatalf("delete third: %v", err)
+	}
+	if _, err := docService.Restore(ctx, table, third.ID, third.Version, "admin"); !errors.Is(err, docsvc.ErrVersionConflict) {
+		t.Fatalf("expected ErrVersionConflict, got %v", err)
+	}
+	if _, err := docService.Restore(ctx, table, third.ID, 0, ""); !errors.Is(err, docsvc.ErrActorRequired) {
+		t.Fatalf("expected ErrActorRequired, got %v", err)
+	}
+	_ = first
+}
