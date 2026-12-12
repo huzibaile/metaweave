@@ -236,3 +236,52 @@ func TestLoadRejectsInvalidAuth(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadRetentionConfiguration(t *testing.T) {
+	cfg, err := load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL": validDatabaseURL,
+	}))
+	if err != nil {
+		t.Fatalf("load defaults: %v", err)
+	}
+	if cfg.RetentionAuditDays != 0 || cfg.RetentionExecutionDays != 0 || cfg.RetentionOutboxDays != 0 {
+		t.Fatalf("retention must default to disabled: %+v", cfg)
+	}
+	if cfg.RetentionBatchSize != 1000 || cfg.RetentionMaxBatches != 10 {
+		t.Fatalf("unexpected retention batch defaults: %+v", cfg)
+	}
+
+	cfg, err = load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL":             validDatabaseURL,
+		"METAWEAVE_RETENTION_AUDIT_DAYS":     "365",
+		"METAWEAVE_RETENTION_EXECUTION_DAYS": "30",
+		"METAWEAVE_RETENTION_OUTBOX_DAYS":    "14",
+		"METAWEAVE_RETENTION_BATCH_SIZE":     "500",
+		"METAWEAVE_RETENTION_MAX_BATCHES":    "4",
+	}))
+	if err != nil {
+		t.Fatalf("load overrides: %v", err)
+	}
+	if cfg.RetentionAuditDays != 365 || cfg.RetentionExecutionDays != 30 || cfg.RetentionOutboxDays != 14 ||
+		cfg.RetentionBatchSize != 500 || cfg.RetentionMaxBatches != 4 {
+		t.Fatalf("unexpected retention overrides: %+v", cfg)
+	}
+
+	for name, values := range map[string]map[string]string{
+		"negative days": {"METAWEAVE_RETENTION_AUDIT_DAYS": "-1"},
+		"zero batch":    {"METAWEAVE_RETENTION_BATCH_SIZE": "0"},
+		"big batch":     {"METAWEAVE_RETENTION_BATCH_SIZE": "10001"},
+		"zero batches":  {"METAWEAVE_RETENTION_MAX_BATCHES": "0"},
+		"non-integer":   {"METAWEAVE_RETENTION_OUTBOX_DAYS": "soon"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := map[string]string{"METAWEAVE_DATABASE_URL": validDatabaseURL}
+			for key, value := range values {
+				env[key] = value
+			}
+			if _, err := load(environment(env)); err == nil {
+				t.Fatal("expected invalid retention configuration to be rejected")
+			}
+		})
+	}
+}

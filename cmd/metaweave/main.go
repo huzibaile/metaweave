@@ -24,6 +24,7 @@ import (
 	postgresdoc "metaweave/internal/adapter/postgres/document"
 	postgresmeta "metaweave/internal/adapter/postgres/metadata"
 	postgresperm "metaweave/internal/adapter/postgres/permission"
+	postgresretention "metaweave/internal/adapter/postgres/retention"
 	postgresworkflow "metaweave/internal/adapter/postgres/workflow"
 	"metaweave/internal/adapter/seeding"
 	actionsvc "metaweave/internal/app/action"
@@ -32,8 +33,10 @@ import (
 	docsvc "metaweave/internal/app/document"
 	appsvc "metaweave/internal/app/metadata"
 	permsvc "metaweave/internal/app/permission"
+	retentionsvc "metaweave/internal/app/retention"
 	workflowsvc "metaweave/internal/app/workflow"
 	domainai "metaweave/internal/domain/ai"
+	"metaweave/internal/domain/retention"
 	"metaweave/internal/platform/auth"
 	"metaweave/internal/platform/config"
 	"metaweave/internal/platform/metrics"
@@ -141,6 +144,14 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 	}()
 
+	retentionService := retentionsvc.NewService(postgresretention.NewStore(database), retention.Policy{
+		AuditDays:     cfg.RetentionAuditDays,
+		ExecutionDays: cfg.RetentionExecutionDays,
+		OutboxDays:    cfg.RetentionOutboxDays,
+		BatchSize:     cfg.RetentionBatchSize,
+		MaxBatches:    cfg.RetentionMaxBatches,
+	}, retentionsvc.WithMetrics(registry))
+
 	services := httpapi.Services{
 		Metadata:   metaService,
 		Permission: permService,
@@ -148,6 +159,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		Actions:    actionService,
 		AI:         aiService,
 		Workflows:  workflowService,
+		Retention:  retentionService,
 	}
 
 	apiOptions := []httpapi.Option{httpapi.WithRegistry(registry), httpapi.WithCollectors(func(reg *metrics.Registry) {

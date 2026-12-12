@@ -78,6 +78,16 @@ type Config struct {
 	AuthJWTSecret string
 	// AuthJWTIssuer 是令牌签发方，必须与令牌 iss 一致。
 	AuthJWTIssuer string
+	// RetentionAuditDays 是审计记录保留天数；0 表示不清理。
+	RetentionAuditDays int
+	// RetentionExecutionDays 是执行记录保留天数；0 表示不清理。
+	RetentionExecutionDays int
+	// RetentionOutboxDays 是已投递 Outbox 事件保留天数；0 表示不清理。
+	RetentionOutboxDays int
+	// RetentionBatchSize 是单批删除条数。
+	RetentionBatchSize int
+	// RetentionMaxBatches 是单次运行每类最多批次。
+	RetentionMaxBatches int
 }
 
 // Load 从进程环境读取配置。
@@ -87,17 +97,19 @@ func Load() (Config, error) {
 
 func load(lookup func(string) (string, bool)) (Config, error) {
 	cfg := Config{
-		HTTPAddr:          defaultHTTPAddr,
-		LogLevel:          defaultLogLevel,
-		ConnectTimeout:    defaultConnectTimeout,
-		ShutdownTimeout:   defaultShutdownTimeout,
-		MigrationTimeout:  defaultMigrationTimeout,
-		ActionTimeout:     defaultActionTimeout,
-		OTELInsecure:      true,
-		AIGatewayTimeout:  defaultAITimeout,
-		AICircuitCooldown: defaultAICooldown,
-		AuthMode:          defaultAuthMode,
-		AuthJWTIssuer:     defaultAuthIssuer,
+		HTTPAddr:            defaultHTTPAddr,
+		LogLevel:            defaultLogLevel,
+		ConnectTimeout:      defaultConnectTimeout,
+		ShutdownTimeout:     defaultShutdownTimeout,
+		MigrationTimeout:    defaultMigrationTimeout,
+		ActionTimeout:       defaultActionTimeout,
+		OTELInsecure:        true,
+		AIGatewayTimeout:    defaultAITimeout,
+		AICircuitCooldown:   defaultAICooldown,
+		AuthMode:            defaultAuthMode,
+		AuthJWTIssuer:       defaultAuthIssuer,
+		RetentionBatchSize:  1000,
+		RetentionMaxBatches: 10,
 	}
 
 	if value, ok := lookup("METAWEAVE_HTTP_ADDR"); ok && value != "" {
@@ -166,6 +178,31 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if cfg.AuthMode == authModeJWT && len(cfg.AuthJWTSecret) < 32 {
 		return Config{}, errors.New("METAWEAVE_AUTH_JWT_SECRET must be at least 32 bytes in jwt mode")
+	}
+
+	for key, target := range map[string]*int{
+		"METAWEAVE_RETENTION_AUDIT_DAYS":     &cfg.RetentionAuditDays,
+		"METAWEAVE_RETENTION_EXECUTION_DAYS": &cfg.RetentionExecutionDays,
+		"METAWEAVE_RETENTION_OUTBOX_DAYS":    &cfg.RetentionOutboxDays,
+		"METAWEAVE_RETENTION_BATCH_SIZE":     &cfg.RetentionBatchSize,
+		"METAWEAVE_RETENTION_MAX_BATCHES":    &cfg.RetentionMaxBatches,
+	} {
+		if value, ok := lookup(key); ok && strings.TrimSpace(value) != "" {
+			parsed, parseErr := strconv.Atoi(strings.TrimSpace(value))
+			if parseErr != nil {
+				return Config{}, fmt.Errorf("%s must be an integer", key)
+			}
+			*target = parsed
+		}
+	}
+	if cfg.RetentionAuditDays < 0 || cfg.RetentionExecutionDays < 0 || cfg.RetentionOutboxDays < 0 {
+		return Config{}, errors.New("METAWEAVE_RETENTION_*_DAYS must not be negative")
+	}
+	if cfg.RetentionBatchSize < 1 || cfg.RetentionBatchSize > 10000 {
+		return Config{}, errors.New("METAWEAVE_RETENTION_BATCH_SIZE must be between 1 and 10000")
+	}
+	if cfg.RetentionMaxBatches < 1 || cfg.RetentionMaxBatches > 1000 {
+		return Config{}, errors.New("METAWEAVE_RETENTION_MAX_BATCHES must be between 1 and 1000")
 	}
 
 	if value, ok := lookup("METAWEAVE_OTEL_ENDPOINT"); ok {

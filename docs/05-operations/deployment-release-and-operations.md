@@ -351,3 +351,12 @@ CI 建议执行以下控制，具体工具和阻断阈值由安全负责人批�
 以下均为 TBD，不得在发布检查单中默认填“无”：环境与责任人名单、支持的 PostgreSQL/操作系统版本、漏洞阻断阈值、制品与日志保留期、灰度步长和观察窗口、迁移锁/语句超时、job 保留与重试策略、排空超时、容量阈值、备份恢复等级、冻结日历及审批矩阵。
 
 执行具体发布时，复制并填写[发布检查单](../07-templates/release-checklist.md)；具体操作使用经评审的[运维手册](../07-templates/runbook-template.md)，不得仅凭本文执行破坏性命令。
+
+### 16.1 保留期清理（DEF-015）
+
+- 默认全部禁用；`METAWEAVE_RETENTION_AUDIT_DAYS`、`METAWEAVE_RETENTION_EXECUTION_DAYS`、`METAWEAVE_RETENTION_OUTBOX_DAYS` 为正数才启用。
+- 由外部调度每日调用 `POST /api/v1/retention/run`；单次最多 `BatchSize × MaxBatches` 条，按批提交。
+- 只删除过期审计、终态执行记录和**已投递** Outbox 事件；未投递、死信和带租约事件永不删除。
+- 执行记录同时是幂等去重记录：去重窗口等于保留期，调整前需业务确认。
+- 观察 `metaweave_retention_deleted_total{dataset}`；首次启用或调整前完成备份并演练恢复。
+- 法定留存、审计调查或故障复盘期间，将相关天数设为 0 并暂停调度。

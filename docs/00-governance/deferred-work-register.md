@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **42 项**（DEF-002、DEF-008、DEF-011、DEF-014、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 34 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 16 项、P2 16 项（含 1 项部分完成计入 P1）。
+当前基线共 **42 项**（DEF-002、DEF-008、DEF-011、DEF-014、DEF-015、DEF-020、DEF-024、DEF-028、DEF-037 已关闭，余 33 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 16 项、P2 15 项（含 1 项部分完成计入 P1）。
 
 ## 2. 统一管理规则
 
@@ -73,7 +73,7 @@
 | DEF-012 | 软删除保留期与物理清理 | 数据治理 | P2 | 待决策 |
 | DEF-013 | 外部 MQ/Webhook 真实投递 | 集成 | P2 | 待排期 |
 | DEF-014 | Outbox 多实例协调与消费者幂等 | 可靠性 | P1 | 已关闭（S6-002） |
-| DEF-015 | 审计、执行记录与 Outbox 保留策略 | 数据治理 | P2 | 待决策 |
+| DEF-015 | 审计、执行记录与 Outbox 保留策略 | 数据治理 | P2 | 已关闭（S6-006） |
 | DEF-016 | 工作流定义的包版本化与跨环境同步 | 工作流 | P2 | 待决策 |
 | DEF-017 | 流程任务分配、审批路由与超时升级 | 工作流 | P2 | 待决策 |
 | DEF-018 | 文档删除后的流程实例处置 | 工作流/生命周期 | P1 | 待决策 |
@@ -249,10 +249,10 @@
 
 - **责任角色**：运维负责人、安全负责人、架构负责人。
 - **来源**：[ADR-019](../02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)、[ADR-021](../02-architecture/adr/ADR-021-s3-controlled-actions-and-outbox.md)。
-- **现状与暂缓原因**：`mw_audit` 随时间增长，`mw_action_execution` 和 `mw_outbox` 也随调用增长；没有统一保留、归档、清理和追责可用性策略。
-- **复查时机**：生产数据量估算、合规要求确定或进入 S5 运维建设时。
+- **现状与暂缓原因**：S6-006 已交付默认关闭、有界、可观测的保留期清理：审计、终态执行记录、已投递 Outbox 分别按天数分批删除；未投递、死信和带租约事件永不删除；执行记录去重窗口等于保留期。归档到冷存储与法定保留标记仍未实现。
+- **复查时机**：生产数据量达到容量阈值、引入冷归档或法定保留标记时。
 - **完成判据**：按数据类别冻结保留期、归档和删除权限；清理不影响未投递事件、幂等检查或法定审计；有容量指标、测试、运行手册和恢复验证。
-- **关闭证据**：待补。
+- **关闭证据**：[S6-006](../09-execution/S6-006-data-retention.md) 与 [ADR-035](../02-architecture/adr/ADR-035-data-retention-and-purge.md)；测试 `TestRunPurgesEachConfiguredDatasetInBatches`、`TestRunStopsAtMaxBatches`、`TestRetentionStoreDeletesOnlyExpiredTerminalData`；运行手册见部署与运维 §16.1。
 
 #### DEF-029：多租户、组织树、ABAC 与字段脱敏
 
@@ -547,6 +547,7 @@
 | 2026-12-12 | DEF-009 进入待验证（S6-004）：JWT Bearer 认证与 header 回退已实现，IdP/轮换/吊销待接。 | [ADR-032](../02-architecture/adr/ADR-032-http-principal-authentication.md) 与 [S6-004](../09-execution/S6-004-http-authentication.md)。 |
 | 2026-12-12 | 关闭 DEF-008（统一审计失败语义）；剩余 35 项，P0 降为 2 项。 | [S6-003](../09-execution/S6-003-audit-failure-semantics.md) 与 [ADR-031](../02-architecture/adr/ADR-031-audit-failure-semantics.md) 交付；故障注入测试通过。 |
 | 2026-12-13 | DEF-019 补齐受控聚合（S3-006）；列表/查询/排序/分页/聚合已满足，字段级与数据范围权限仍待补。 | [S3-006](../09-execution/S3-006-document-aggregation.md) 与 [ADR-034](../02-architecture/adr/ADR-034-controlled-document-aggregation.md)。 |
+| 2026-12-13 | 关闭 DEF-015（保留期清理）；剩余 33 项，P2 降为 15 项。 | [S6-006](../09-execution/S6-006-data-retention.md) 与 [ADR-035](../02-architecture/adr/ADR-035-data-retention-and-purge.md) 交付；默认关闭、有界删除、真库验证与运行手册。 |
 | 2026-12-12 | 关闭 DEF-002（Outbox 死信隔离与人工重放）；剩余 34 项，P1 降为 16 项。 | [S6-005](../09-execution/S6-005-outbox-dead-letter.md) 与 [ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md) 交付；毒事件隔离、重放与指标集成测试通过。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |

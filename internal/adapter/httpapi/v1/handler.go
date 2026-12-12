@@ -54,6 +54,7 @@ type Services struct {
 	Actions    ActionService
 	AI         AIService
 	Workflows  WorkflowService
+	Retention  RetentionService
 }
 
 // Handler 是 v1 API 处理器。
@@ -65,6 +66,7 @@ type Handler struct {
 	actions    ActionService
 	ai         AIService
 	workflows  WorkflowService
+	retention  RetentionService
 	// authenticator 非空时强制 Bearer 令牌，忽略 X-Actor-ID。
 	authenticator auth.Authenticator
 }
@@ -87,6 +89,7 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 		actions:    services.Actions,
 		ai:         services.AI,
 		workflows:  services.Workflows,
+		retention:  services.Retention,
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -117,6 +120,9 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 
 	// 动作端点
 	h.registerActionRoutes()
+
+	// 运维保留期清理
+	h.registerRetentionRoutes()
 
 	// 受控 AI 端点
 	h.registerAIRoutes()

@@ -103,6 +103,7 @@
 - [S6-003 统一审计失败语义](docs/09-execution/S6-003-audit-failure-semantics.md)
 - [S6-004 HTTP 主体认证](docs/09-execution/S6-004-http-authentication.md)
 - [S6-005 Outbox 死信隔离与重放](docs/09-execution/S6-005-outbox-dead-letter.md)
+- [S6-006 审计、执行记录与 Outbox 保留期清理](docs/09-execution/S6-006-data-retention.md)
 - [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
 - [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
 - [ADR-019 S1 元数据与权限内核](docs/02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)
@@ -121,6 +122,7 @@
 - [ADR-032 HTTP 主体认证](docs/02-architecture/adr/ADR-032-http-principal-authentication.md)
 - [ADR-033 Outbox 死信隔离与重放](docs/02-architecture/adr/ADR-033-outbox-dead-letter.md)
 - [ADR-034 文档受控聚合](docs/02-architecture/adr/ADR-034-controlled-document-aggregation.md)
+- [ADR-035 数据保留期与清理](docs/02-architecture/adr/ADR-035-data-retention-and-purge.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 
