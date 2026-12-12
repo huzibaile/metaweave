@@ -345,11 +345,13 @@ func (s *Service) checkExpandOnly(ctx context.Context, packageID string, m *doma
 		return nil
 	}
 
+	snapshot, err := domain.DecodeSnapshot(rev.Snapshot)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInstallConflict, err)
+	}
 	resourceNames := map[string]string{} // 资源行 id -> logicalId
-	for _, r := range mapSlice(rev.Snapshot["resources"]) {
-		idStr, _ := r["id"].(string)
-		logical, _ := r["logicalId"].(string)
-		resourceNames[idStr] = logical
+	for _, r := range snapshot.Resources {
+		resourceNames[r.ID] = r.LogicalID
 	}
 	manifestResources := make(map[string]domain.ManifestResource, len(m.Resources))
 	for _, r := range m.Resources {
@@ -360,9 +362,9 @@ func (s *Service) checkExpandOnly(ctx context.Context, packageID string, m *doma
 			return fmt.Errorf("%w: upgrade cannot remove resource %q", ErrInstallConflict, logical)
 		}
 	}
-	for _, f := range mapSlice(rev.Snapshot["fields"]) {
-		resLogical := resourceNames[stringField(f, "resourceId")]
-		fieldLogical := stringField(f, "logicalId")
+	for _, f := range snapshot.Fields {
+		resLogical := resourceNames[f.ResourceID]
+		fieldLogical := f.LogicalID
 		res, ok := manifestResources[resLogical]
 		if !ok {
 			continue // 资源删除已报告
@@ -377,11 +379,11 @@ func (s *Service) checkExpandOnly(ctx context.Context, packageID string, m *doma
 		if mf == nil {
 			return fmt.Errorf("%w: upgrade cannot remove field %q of resource %q", ErrInstallConflict, fieldLogical, resLogical)
 		}
-		if typ := stringField(f, "fieldType"); typ != string(mf.Type) {
+		if string(mf.Type) != f.FieldType {
 			return fmt.Errorf("%w: upgrade cannot change type of field %q from %q to %q",
-				ErrInstallConflict, fieldLogical, typ, mf.Type)
+				ErrInstallConflict, fieldLogical, f.FieldType, mf.Type)
 		}
-		if required, _ := f["required"].(bool); !required && mf.Required {
+		if !f.Required && mf.Required {
 			return fmt.Errorf("%w: upgrade cannot make field %q of resource %q required",
 				ErrInstallConflict, fieldLogical, resLogical)
 		}
@@ -433,11 +435,15 @@ func (s *Service) applyManifest(ctx context.Context, m *domain.Manifest, existin
 		if err := validateForPublish(loaded); err != nil {
 			return err
 		}
+		snapshot, err := buildSnapshot(loaded, m.Seeds)
+		if err != nil {
+			return err
+		}
 		rev := domain.Revision{
 			ID:             id.New(),
 			PackageID:      pkg.ID,
 			Version:        m.Version,
-			Snapshot:       buildSnapshot(loaded, m.Seeds),
+			Snapshot:       snapshot,
 			ManifestDigest: digest,
 			CreatedAt:      now,
 			CreatedBy:      actor,
@@ -772,20 +778,4 @@ func labelOr(label, fallback string) string {
 		return fallback
 	}
 	return label
-}
-
-// stringField 从快照 map 中读取字符串键。内存中构建的快照
-// 携带类型化的值（如 domain.FieldType），而从 JSONB 加载的
-// 快照携带普通字符串，因此两者都接受。
-func stringField(m map[string]any, key string) string {
-	switch v := m[key].(type) {
-	case string:
-		return v
-	case fmt.Stringer:
-		return v.String()
-	case nil:
-		return ""
-	default:
-		return fmt.Sprintf("%v", v)
-	}
 }

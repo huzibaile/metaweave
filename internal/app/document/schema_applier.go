@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -145,37 +144,30 @@ func physicalTableName(namespace, resourceLogicalID string) string {
 // extractMasterDetailRelations 返回源为指定资源的
 // master_detail 绑定，并附带确定性的子表名和
 // 取自快照的 owner 字段。
-func extractMasterDetailRelations(snapshot map[string]any, namespace, sourceResourceID string) ([]domain.TableRelation, error) {
-	relList := mapSlice(snapshot["relations"])
-	if relList == nil {
-		return nil, nil
+func extractMasterDetailRelations(raw map[string]any, namespace, sourceResourceID string) ([]domain.TableRelation, error) {
+	snapshot, err := metadata.DecodeSnapshot(raw)
+	if err != nil {
+		return nil, err
 	}
-	resList := mapSlice(snapshot["resources"])
-	logicalByID := make(map[string]string, len(resList))
-	for _, resMap := range resList {
-		logicalByID[stringValue(resMap["id"])] = stringValue(resMap["logicalId"])
-	}
-
 	now := time.Now().UTC()
 	var relations []domain.TableRelation
-	for _, rm := range relList {
-		if stringValue(rm["sourceResourceId"]) != sourceResourceID {
+	for _, rel := range snapshot.Relations {
+		if rel.SourceResourceID != sourceResourceID {
 			continue
 		}
-		if metadata.RelationKind(stringValue(rm["kind"])) != metadata.RelationKindMasterDetail {
+		if metadata.RelationKind(rel.Kind) != metadata.RelationKindMasterDetail {
 			continue
 		}
-		targetID := stringValue(rm["targetResourceId"])
-		childLogicalID := logicalByID[targetID]
-		if childLogicalID == "" {
-			return nil, fmt.Errorf("relation %q target resource is not in snapshot", stringValue(rm["name"]))
+		target, ok := snapshot.ResourceByID(rel.TargetResourceID)
+		if !ok {
+			return nil, fmt.Errorf("relation %q target resource is not in snapshot", rel.Name)
 		}
 		relations = append(relations, domain.TableRelation{
 			ID:               id.New(),
-			Name:             stringValue(rm["name"]),
-			TargetResourceID: targetID,
-			ChildTableName:   physicalTableName(namespace, childLogicalID),
-			OwnerField:       stringValue(rm["ownerField"]),
+			Name:             rel.Name,
+			TargetResourceID: rel.TargetResourceID,
+			ChildTableName:   physicalTableName(namespace, target.LogicalID),
+			OwnerField:       rel.OwnerField,
 			CreatedAt:        now,
 		})
 	}
@@ -252,102 +244,20 @@ func jsonIndexName(fieldLogicalID string, unique bool) string {
 	return prefix + hex.EncodeToString(sum[:8])
 }
 
-func extractFields(snapshot map[string]any, resourceLogicalID string) ([]metadata.Field, error) {
-	resList := mapSlice(snapshot["resources"])
-	if resList == nil {
-		return nil, fmt.Errorf("snapshot resources invalid")
+func extractFields(raw map[string]any, resourceLogicalID string) ([]metadata.Field, error) {
+	snapshot, err := metadata.DecodeSnapshot(raw)
+	if err != nil {
+		return nil, err
 	}
-
-	var targetResourceID string
-	for _, resMap := range resList {
-		if stringValue(resMap["logicalId"]) != resourceLogicalID {
-			continue
-		}
-		targetResourceID = stringValue(resMap["id"])
-		break
-	}
-	if targetResourceID == "" {
+	target, ok := snapshot.Resource(resourceLogicalID)
+	if !ok {
 		return nil, fmt.Errorf("resource %s not found in snapshot", resourceLogicalID)
 	}
-
-	fieldList := mapSlice(snapshot["fields"])
-	if fieldList == nil {
-		return nil, nil
-	}
-	var fields []metadata.Field
-	for _, fm := range fieldList {
-		if stringValue(fm["resourceId"]) != targetResourceID {
-			continue
-		}
-		f, err := fieldFromMap(fm)
-		if err != nil {
-			return nil, err
-		}
-		fields = append(fields, f)
+	fields := make([]metadata.Field, 0, len(snapshot.Fields))
+	for _, field := range snapshot.FieldsFor(target.ID) {
+		fields = append(fields, field.Field())
 	}
 	return fields, nil
-}
-
-func mapSlice(v any) []map[string]any {
-	switch s := v.(type) {
-	case []map[string]any:
-		return s
-	case []any:
-		var out []map[string]any
-		for _, item := range s {
-			if m, ok := item.(map[string]any); ok {
-				out = append(out, m)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
-func fieldFromMap(m map[string]any) (metadata.Field, error) {
-	f := metadata.Field{
-		ID:                  stringValue(m["id"]),
-		ResourceID:          stringValue(m["resourceId"]),
-		LogicalID:           stringValue(m["logicalId"]),
-		Name:                stringValue(m["name"]),
-		Label:               stringValue(m["label"]),
-		FieldType:           metadata.FieldType(stringValue(m["fieldType"])),
-		Formula:             stringValue(m["formula"]),
-		ReferenceResourceID: stringValue(m["referenceResourceId"]),
-		DefaultValue:        stringValue(m["defaultValue"]),
-		ReadPermission:      stringValue(m["readPermission"]),
-		WritePermission:     stringValue(m["writePermission"]),
-	}
-	if v, ok := m["required"].(bool); ok {
-		f.Required = v
-	}
-	if v, ok := m["unique"].(bool); ok {
-		f.Unique = v
-	}
-	if v, ok := m["indexed"].(bool); ok {
-		f.Indexed = v
-	}
-	if v, ok := numberValue(m["sortOrder"]); ok {
-		f.SortOrder = v
-	}
-	return f, nil
-}
-
-func numberValue(v any) (int, bool) {
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case int64:
-		return int(n), true
-	case float64:
-		return int(n), true
-	case json.Number:
-		i, err := n.Int64()
-		return int(i), err == nil
-	default:
-		return 0, false
-	}
 }
 
 func stringValue(v any) string {

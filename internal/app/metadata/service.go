@@ -144,7 +144,10 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 		return nil, err
 	}
 
-	snapshot := buildSnapshot(pkg, nil)
+	snapshot, err := buildSnapshot(pkg, nil)
+	if err != nil {
+		return nil, err
+	}
 
 	rev := domain.Revision{
 		ID:        id.New(),
@@ -452,102 +455,72 @@ func validateRelationsForPublish(pkg *domain.PublishedPackage) error {
 	return nil
 }
 
-func buildSnapshot(pkg *domain.PublishedPackage, seeds *domain.ManifestSeeds) map[string]any {
-	snapshot := map[string]any{
-		"package": packageToMap(pkg.Package),
+func buildSnapshot(pkg *domain.PublishedPackage, seeds *domain.ManifestSeeds) (map[string]any, error) {
+	snapshot := &domain.Snapshot{
+		Package: domain.SnapshotPackage{
+			ID:          pkg.Package.ID,
+			Namespace:   pkg.Package.Namespace,
+			Name:        pkg.Package.Name,
+			Kind:        string(pkg.Package.Kind),
+			Description: pkg.Package.Description,
+			Version:     pkg.Package.Version,
+		},
+		Resources: make([]domain.SnapshotResource, 0, len(pkg.Resources)),
+		Fields:    make([]domain.SnapshotField, 0, len(pkg.Fields)),
+		Relations: make([]domain.SnapshotRelation, 0, len(pkg.Relations)),
+		Seeds:     seeds,
 	}
-	resources := make([]map[string]any, 0, len(pkg.Resources))
 	for _, r := range pkg.Resources {
-		resources = append(resources, resourceToMap(r))
+		snapshot.Resources = append(snapshot.Resources, domain.SnapshotResource{
+			ID: r.ID, PackageID: r.PackageID, LogicalID: r.LogicalID, Name: r.Name,
+			Kind: string(r.Kind), Description: r.Description, Label: r.Label, PluralLabel: r.PluralLabel,
+		})
 	}
-	snapshot["resources"] = resources
-
-	fields := make([]map[string]any, 0, len(pkg.Fields))
 	for _, f := range pkg.Fields {
-		fields = append(fields, fieldToMap(f))
+		snapshot.Fields = append(snapshot.Fields, domain.SnapshotField{
+			ID: f.ID, ResourceID: f.ResourceID, LogicalID: f.LogicalID, Name: f.Name, Label: f.Label,
+			FieldType: string(f.FieldType), Required: f.Required, Unique: f.Unique, Indexed: f.Indexed,
+			DefaultValue: f.DefaultValue, Formula: f.Formula, ReferenceResourceID: f.ReferenceResourceID,
+			ReadPermission: f.ReadPermission, WritePermission: f.WritePermission, SortOrder: f.SortOrder,
+		})
 	}
-	snapshot["fields"] = fields
-
-	relations := make([]map[string]any, 0, len(pkg.Relations))
 	for _, r := range pkg.Relations {
-		relations = append(relations, relationToMap(r))
+		snapshot.Relations = append(snapshot.Relations, domain.SnapshotRelation{
+			ID: r.ID, PackageID: r.PackageID, Name: r.Name,
+			SourceResourceID: r.SourceResourceID, TargetResourceID: r.TargetResourceID,
+			Kind: string(r.Kind), OwnerField: r.OwnerField,
+		})
 	}
-	snapshot["relations"] = relations
-	if seeds != nil {
-		snapshot["seeds"] = seeds
-	}
-	return snapshot
+	return snapshot.Encode()
 }
 
-func extractResourceUISchema(snapshot map[string]any, resourceLogicalID string) (*UISchema, error) {
-	resList := mapSlice(snapshot["resources"])
-	if resList == nil {
+func extractResourceUISchema(raw map[string]any, resourceLogicalID string) (*UISchema, error) {
+	snapshot, err := domain.DecodeSnapshot(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	target, ok := snapshot.Resource(resourceLogicalID)
+	if !ok {
 		return nil, ErrNotFound
 	}
-	var target map[string]any
-	for _, res := range resList {
-		if asString(res["logicalId"]) == resourceLogicalID {
-			target = res
-			break
-		}
-	}
-	if target == nil {
-		return nil, ErrNotFound
-	}
-
 	schema := &UISchema{
-		ResourceID: asString(target["id"]),
-		Name:       asString(target["name"]),
-		Label:      asString(target["label"]),
+		ResourceID: target.ID,
+		Name:       target.Name,
+		Label:      target.Label,
 	}
-
-	fieldList := mapSlice(snapshot["fields"])
-	if fieldList == nil {
-		return schema, nil
-	}
-	for _, f := range fieldList {
-		if asString(f["resourceId"]) != asString(target["id"]) {
-			continue
-		}
+	for _, field := range snapshot.FieldsFor(target.ID) {
 		schema.Fields = append(schema.Fields, UIField{
-			ID:              asString(f["id"]),
-			Name:            asString(f["name"]),
-			Label:           asString(f["label"]),
-			Type:            asString(f["fieldType"]),
-			Required:        asBool(f["required"]),
-			Formula:         asString(f["formula"]),
-			ReadPermission:  asString(f["readPermission"]),
-			WritePermission: asString(f["writePermission"]),
+			ID:              field.ID,
+			Name:            field.Name,
+			Label:           field.Label,
+			Type:            field.FieldType,
+			Required:        field.Required,
+			Formula:         field.Formula,
+			ReadPermission:  field.ReadPermission,
+			WritePermission: field.WritePermission,
 		})
 	}
 	return schema, nil
-}
-
-func mapSlice(v any) []map[string]any {
-	switch s := v.(type) {
-	case []map[string]any:
-		return s
-	case []any:
-		var out []map[string]any
-		for _, item := range s {
-			if m, ok := item.(map[string]any); ok {
-				out = append(out, m)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
-func asString(v any) string {
-	s, _ := v.(string)
-	return s
-}
-
-func asBool(v any) bool {
-	b, _ := v.(bool)
-	return b
 }
 
 func packageToMap(p domain.Package) map[string]any {
@@ -591,18 +564,6 @@ func fieldToMap(f domain.Field) map[string]any {
 		"referenceResourceId": f.ReferenceResourceID,
 		"readPermission":      f.ReadPermission,
 		"writePermission":     f.WritePermission,
-	}
-}
-
-func relationToMap(r domain.Relation) map[string]any {
-	return map[string]any{
-		"id":               r.ID,
-		"packageId":        r.PackageID,
-		"name":             r.Name,
-		"sourceResourceId": r.SourceResourceID,
-		"targetResourceId": r.TargetResourceID,
-		"kind":             r.Kind,
-		"ownerField":       r.OwnerField,
 	}
 }
 

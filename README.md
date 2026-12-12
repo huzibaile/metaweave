@@ -111,6 +111,7 @@
 - [S6-005 Outbox 死信隔离与重放](docs/09-execution/S6-005-outbox-dead-letter.md)
 - [S6-006 审计、执行记录与 Outbox 保留期清理](docs/09-execution/S6-006-data-retention.md)
 - [S7-001 字段级读写权限与脱敏](docs/09-execution/S7-001-field-level-permissions.md)
+- [S7-002 元数据发布快照 DTO 化](docs/09-execution/S7-002-metadata-snapshot-dto.md)
 - [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
 - [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
 - [ADR-019 S1 元数据与权限内核](docs/02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)
@@ -135,6 +136,7 @@
 - [ADR-038 Outbox Webhook 投递](docs/02-architecture/adr/ADR-038-outbox-webhook-delivery.md)
 - [ADR-039 公式日期时间](docs/02-architecture/adr/ADR-039-formula-datetime.md)
 - [ADR-040 字段级读写权限与脱敏](docs/02-architecture/adr/ADR-040-field-level-permissions.md)
+- [ADR-041 元数据发布快照 DTO 化](docs/02-architecture/adr/ADR-041-metadata-snapshot-dto.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 

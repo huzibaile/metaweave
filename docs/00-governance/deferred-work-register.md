@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-006、DEF-007、DEF-008、DEF-011、DEF-013、DEF-014、DEF-015、DEF-018、DEF-020、DEF-024、DEF-028、DEF-030、DEF-032、DEF-033、DEF-037、DEF-040 已关闭，余 22 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 8 项、P2 12 项（含 1 项部分完成计入 P1）。
+当前基线共 **42 项**（DEF-001、DEF-002、DEF-003、DEF-004、DEF-005、DEF-006、DEF-007、DEF-008、DEF-011、DEF-013、DEF-014、DEF-015、DEF-018、DEF-020、DEF-024、DEF-028、DEF-030、DEF-032、DEF-033、DEF-037、DEF-040 已关闭，余 21 项可继续推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 2 项、P1 7 项、P2 12 项（含 1 项部分完成计入 P1）。
 
 ## 2. 统一管理规则
 
@@ -63,7 +63,7 @@
 | DEF-002 | Outbox 毒事件隔离与死信处理 | 可靠性 | P1 | 已关闭（S6-005） |
 | DEF-003 | JSONB 模式下 Unique/Indexed 落地 | 数据完整性 | P1 | 已关闭（S4-006） |
 | DEF-004 | 收敛文档生命周期 mutate 流程 | 可维护性 | P1 | 已关闭（S2-002） |
-| DEF-005 | 元数据快照 DTO 化 | 可维护性 | P1 | 待排期 |
+| DEF-005 | 元数据快照 DTO 化 | 可维护性 | P1 | 已关闭（S7-002） |
 | DEF-006 | metadata 仓储 Scan 去重 | 可维护性 | P1 | 已关闭（S1-002） |
 | DEF-007 | 批次 action 表驱动 | 可维护性 | P1 | 已关闭（S2-002） |
 | DEF-008 | 统一审计失败语义 | 契约/审计 | P0 | 已关闭（S6-003） |
@@ -151,11 +151,11 @@
 
 - **责任角色**：架构负责人、开发负责人。
 - **来源**：提交 `e1cc98a` 的重构暂缓记录，本次从原“结构性 P1”拆出。
-- **现状与暂缓原因**：元数据发布与文档 schema 应用之间反复使用 `map[string]any` 和断言解析快照，字段遗漏或类型错误只能延迟暴露。DTO 化牵涉快照兼容和错误边界，因此单独实施。
-- **代码证据**：`internal/app/metadata/service.go`、`internal/app/document/schema_applier.go`。
+- **现状与暂缓原因**：S7-002 已用 `internal/domain/metadata/snapshot.go` 的显式 DTO 统一快照边界；发布、安装、UI Schema、物理表、升级校验和种子回放均先 `DecodeSnapshot`。缺失字段取零值、未知字段忽略、类型错误返回稳定解析错误；存储仍为 JSONB，旧快照无需迁移。
+- **代码证据**：`internal/domain/metadata/snapshot.go`、`internal/app/metadata/service.go`、`internal/app/document/schema_applier.go`。
 - **复查时机**：扩展快照字段、默认值或唯一/索引能力前；与 DEF-001、DEF-003 协调。
 - **完成判据**：快照边界使用显式类型和统一解析/校验；旧快照兼容或迁移策略明确；缺失字段、未知字段和类型错误有稳定行为；现有发布与 schema 集成测试通过。
-- **关闭证据**：待补。
+- **关闭证据**：[ADR-041](../02-architecture/adr/ADR-041-metadata-snapshot-dto.md)、[S7-002](../09-execution/S7-002-metadata-snapshot-dto.md)；单元、vet 与 PostgreSQL 集成套件通过。
 
 #### DEF-006：metadata 仓储 Scan 去重
 

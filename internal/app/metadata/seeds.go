@@ -2,7 +2,6 @@ package metadata
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
@@ -68,23 +67,18 @@ func (s *Service) syncSeeds(ctx context.Context, seeds *domain.ManifestSeeds, re
 // syncSnapshotSeeds 重新应用版本快照中记录的种子，
 // 从而在回滚包时也恢复其权限与工作流种子。
 func (s *Service) syncSnapshotSeeds(ctx context.Context, rev *domain.Revision, actor string) error {
-	raw, ok := rev.Snapshot["seeds"]
-	if !ok || raw == nil {
+	snapshot, err := domain.DecodeSnapshot(rev.Snapshot)
+	if err != nil {
+		return fmt.Errorf("decode revision snapshot: %w", err)
+	}
+	if snapshot.Seeds == nil {
 		return nil
 	}
-	encoded, err := json.Marshal(raw)
-	if err != nil {
-		return fmt.Errorf("read revision seeds: %w", err)
+	resourceIDs := make(map[string]string, len(snapshot.Resources))
+	for _, res := range snapshot.Resources {
+		resourceIDs[res.LogicalID] = res.ID
 	}
-	var seeds domain.ManifestSeeds
-	if err := json.Unmarshal(encoded, &seeds); err != nil {
-		return fmt.Errorf("decode revision seeds: %w", err)
-	}
-	resourceIDs := make(map[string]string)
-	for _, res := range mapSlice(rev.Snapshot["resources"]) {
-		resourceIDs[asString(res["logicalId"])] = asString(res["id"])
-	}
-	return s.syncSeeds(ctx, &seeds, resourceIDs, actor)
+	return s.syncSeeds(ctx, snapshot.Seeds, resourceIDs, actor)
 }
 
 // seedCounts 报告某个种子块中包含多少角色、授权和工作流。
