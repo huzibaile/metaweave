@@ -13,9 +13,11 @@ type fakeStore struct {
 	auditCalls     int
 	executionCalls int
 	outboxCalls    int
+	documentCalls  int
 	auditSizes     []int64
 	executionSizes []int64
 	outboxSizes    []int64
+	documentSizes  []int64
 	err            error
 	cutoffs        []time.Time
 }
@@ -47,6 +49,11 @@ func (f *fakeStore) DeleteOutboxBefore(_ context.Context, cutoff time.Time, _ in
 	return f.next(f.outboxSizes, &f.outboxCalls)
 }
 
+func (f *fakeStore) DeleteDocumentsBefore(_ context.Context, cutoff time.Time, _ int) (int64, error) {
+	f.cutoffs = append(f.cutoffs, cutoff)
+	return f.next(f.documentSizes, &f.documentCalls)
+}
+
 func TestRunDisabledPurgesNothing(t *testing.T) {
 	store := &fakeStore{}
 	svc := NewService(store, retention.Policy{})
@@ -54,7 +61,7 @@ func TestRunDisabledPurgesNothing(t *testing.T) {
 	if !errors.Is(err, ErrDisabled) {
 		t.Fatalf("err = %v, want ErrDisabled", err)
 	}
-	if report.Total() != 0 || store.auditCalls+store.executionCalls+store.outboxCalls != 0 {
+	if report.Total() != 0 || store.auditCalls+store.executionCalls+store.outboxCalls+store.documentCalls != 0 {
 		t.Fatalf("store touched: %+v", store)
 	}
 }
@@ -92,6 +99,30 @@ func TestRunPurgesEachConfiguredDatasetInBatches(t *testing.T) {
 	// 审计第一批返回满批，触发第二批；执行记录不足一批立即停止。
 	if store.auditCalls != 2 || store.executionCalls != 1 || store.outboxCalls != 2 {
 		t.Fatalf("calls audit=%d execution=%d outbox=%d", store.auditCalls, store.executionCalls, store.outboxCalls)
+	}
+}
+
+func TestRunPurgesSoftDeletedDocuments(t *testing.T) {
+	now := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	store := &fakeStore{documentSizes: []int64{2, 0}}
+	svc := NewService(store, retention.Policy{
+		DocumentDays: 90,
+		BatchSize:    2,
+		MaxBatches:   5,
+	}, WithClock(func() time.Time { return now }))
+
+	report, err := svc.Run(context.Background())
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if report.DocumentDeleted != 2 || report.Total() != 2 {
+		t.Fatalf("report = %+v", report)
+	}
+	if !report.DocumentCutoff.Equal(now.Add(-90 * 24 * time.Hour)) {
+		t.Fatalf("cutoff = %v", report.DocumentCutoff)
+	}
+	if store.documentCalls != 2 {
+		t.Fatalf("document calls = %d, want 2", store.documentCalls)
 	}
 }
 

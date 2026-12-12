@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **44 项**（已关闭 27 项，余 17 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 1 项、P1 4 项、P2 12 项（含 2 项部分完成，计入 P1 与 P2）。
+当前基线共 **44 项**（已关闭 28 项，余 16 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 1 项、P1 4 项、P2 11 项（含 2 项部分完成，计入 P1 与 P2）。
 
 ## 2. 统一管理规则
 
@@ -70,7 +70,7 @@
 | DEF-009 | 真实认证与可信主体 | 安全 | P0 | 已关闭（S6-004/S6-008） |
 | DEF-010 | 数据范围策略运行时求值 | 安全 | P0 | 待决策 |
 | DEF-011 | 软删除恢复与已删除记录查询 | 生命周期 | P1 | 已关闭（S3-005） |
-| DEF-012 | 软删除保留期与物理清理 | 数据治理 | P2 | 待决策 |
+| DEF-012 | 软删除保留期与物理清理 | 数据治理 | P2 | 已关闭（S6-006） |
 | DEF-013 | 外部 MQ/Webhook 真实投递 | 集成 | P2 | 已关闭（S6-007） |
 | DEF-014 | Outbox 多实例协调与消费者幂等 | 可靠性 | P1 | 已关闭（S6-002） |
 | DEF-015 | 审计、执行记录与 Outbox 保留策略 | 数据治理 | P2 | 已关闭（S6-006） |
@@ -224,10 +224,10 @@
 
 - **责任角色**：产品负责人、运维负责人、架构负责人。
 - **来源**：[ADR-023](../02-architecture/adr/ADR-023-s3-document-lifecycle-and-batch.md)。
-- **现状与暂缓原因**：软删除数据没有保留期、清理任务和物理删除策略；长期增长及合规影响尚未处理。
+- **现状与暂缓原因**：S6-006 已交付默认关闭、有界、可观测的软删除文档清理：仅删除超过保留期的 `deleted_at` 行，活动与归档文档不受影响；保留期、批量与扫描表数均可配置。主子表按资源表独立清理，不提供定向删除。
 - **复查时机**：确定数据保留/合规要求、软删除数据持续增长或生产上线前。
 - **完成判据**：冻结保留期、例外、清理权限和审计规则；清理任务可观测、可重试、可回退或有安全保障；与备份恢复及流程实例处置一致；测试和运行手册齐备。
-- **关闭证据**：待补。
+- **关闭证据**：[S6-006](../09-execution/S6-006-data-retention.md)、[ADR-035](../02-architecture/adr/ADR-035-data-retention-and-purge.md)；测试 `TestRunPurgesSoftDeletedDocuments`、`TestRetentionStoreDeletesOnlyExpiredSoftDeletedDocuments`；运行手册见部署与运维 §16.1。备份恢复与法定例外仍由合规评审决定，默认关闭。
 
 #### DEF-013：外部 MQ/Webhook 真实投递
 
@@ -578,7 +578,7 @@
 | 2026-12-13 | 关闭 DEF-032；剩余 26 项，P2 降为 14 项。 | [S1-003](../09-execution/S1-003-publish-validation-scope.md)；发布校验 V1–V11 清单与测试对应。 |
 | 2026-12-13 | 关闭 DEF-033；剩余 25 项，P2 降为 13 项。 | [S0-003](../09-execution/S0-003-go-module-path.md)；模块路径对齐公开仓库。 |
 | 2026-12-13 | 关闭 DEF-013；剩余 24 项，P1 降为 9 项。 | [ADR-038](../02-architecture/adr/ADR-038-outbox-webhook-delivery.md) 与 [S5-011](../09-execution/S5-011-outbox-webhook-delivery.md)；签名 Webhook 通道。 |
-| 2026-12-13 | 关闭 DEF-009（OIDC/JWKS 与生产模式守卫，S6-008）、DEF-035（包签名+SBOM），新增 DEF-046；余 17 项（P0 1、P1 4、P2 12）。 | [ADR-032](../02-architecture/adr/ADR-032-http-principal-authentication.md)、[S6-008](../09-execution/S6-008-oidc-jwks-authentication.md)、[ADR-043](../02-architecture/adr/ADR-043-package-manifest-signature.md)、[S4-009](../09-execution/S4-009-package-manifest-signature.md)。 |
+| 2026-12-13 | 关闭 DEF-012（软删除文档保留期清理，S6-006）、DEF-009（OIDC/JWKS 与生产模式守卫，S6-008）、DEF-035（包签名+SBOM），新增 DEF-046；余 16 项（P0 1、P1 4、P2 11）。 | [ADR-032](../02-architecture/adr/ADR-032-http-principal-authentication.md)、[S6-008](../09-execution/S6-008-oidc-jwks-authentication.md)、[ADR-043](../02-architecture/adr/ADR-043-package-manifest-signature.md)、[S4-009](../09-execution/S4-009-package-manifest-signature.md)。 |
 | 2026-12-13 | 关闭 DEF-025（可观测性/告警）；余 18 项（P0 2、P1 5、P2 11）。 | [S5-010](../09-execution/S5-010-alertmanager.md) 外发验证、[S5-005](../09-execution/S5-005-dependency-failure-drill.md) 故障演练；新增 AI 降级告警。 |
 | 2026-12-13 | 关闭 DEF-027（独立评审）与 DEF-013、DEF-040 状态同步；余 19 项（P0 2、P1 6、P2 11）。 | [S8-001](../09-execution/S8-001-independent-review-and-remediation.md)；总览表与变更记录对齐。 |
 | 2026-12-13 | 关闭 DEF-044（独立评审整改）；基线更新为 43 项，剩余 21 项。 | 3 项 P1 + 6 项 P2 修复，新增回归测试与运维令牌文档。 |

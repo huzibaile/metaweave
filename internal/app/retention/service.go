@@ -27,6 +27,7 @@ type Store interface {
 	DeleteAuditBefore(ctx context.Context, cutoff time.Time, limit int) (int64, error)
 	DeleteExecutionsBefore(ctx context.Context, cutoff time.Time, limit int) (int64, error)
 	DeleteOutboxBefore(ctx context.Context, cutoff time.Time, limit int) (int64, error)
+	DeleteDocumentsBefore(ctx context.Context, cutoff time.Time, limit int) (int64, error)
 }
 
 // Service 按策略执行一轮有界清理。
@@ -76,7 +77,7 @@ func (s *Service) Policy() retention.Policy { return s.policy }
 
 // Enabled 报告是否存在任何已配置的保留期。
 func (s *Service) Enabled() bool {
-	return s.policy.AuditDays > 0 || s.policy.ExecutionDays > 0 || s.policy.OutboxDays > 0
+	return s.policy.AuditDays > 0 || s.policy.ExecutionDays > 0 || s.policy.OutboxDays > 0 || s.policy.DocumentDays > 0
 }
 
 // Run 执行一轮清理。每类最多删除 BatchSize*MaxBatches 条，
@@ -118,11 +119,22 @@ func (s *Service) Run(ctx context.Context) (retention.Report, error) {
 			return report, fmt.Errorf("purge outbox: %w", err)
 		}
 	}
+	if s.policy.DocumentDays > 0 {
+		report.DocumentCutoff = now.Add(-time.Duration(s.policy.DocumentDays) * 24 * time.Hour)
+		deleted, err := s.purge(ctx, "document", func(cutoff time.Time, limit int) (int64, error) {
+			return s.store.DeleteDocumentsBefore(ctx, cutoff, limit)
+		}, report.DocumentCutoff)
+		report.DocumentDeleted = deleted
+		if err != nil {
+			return report, fmt.Errorf("purge documents: %w", err)
+		}
+	}
 
 	slog.InfoContext(ctx, "retention run completed",
 		"audit_deleted", report.AuditDeleted,
 		"execution_deleted", report.ExecutionDeleted,
 		"outbox_deleted", report.OutboxDeleted,
+		"document_deleted", report.DocumentDeleted,
 	)
 	return report, nil
 }

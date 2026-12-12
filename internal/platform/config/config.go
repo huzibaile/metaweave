@@ -95,6 +95,8 @@ type Config struct {
 	RetentionExecutionDays int
 	// RetentionOutboxDays 是已投递 Outbox 事件保留天数；0 表示不清理。
 	RetentionOutboxDays int
+	// RetentionDocumentDays 是软删除文档保留天数；0 表示不清理。
+	RetentionDocumentDays int
 	// RetentionBatchSize 是单批删除条数。
 	RetentionBatchSize int
 	// RetentionMaxBatches 是单次运行每类最多批次。
@@ -238,6 +240,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		"METAWEAVE_RETENTION_AUDIT_DAYS":     &cfg.RetentionAuditDays,
 		"METAWEAVE_RETENTION_EXECUTION_DAYS": &cfg.RetentionExecutionDays,
 		"METAWEAVE_RETENTION_OUTBOX_DAYS":    &cfg.RetentionOutboxDays,
+		"METAWEAVE_RETENTION_DOCUMENT_DAYS":  &cfg.RetentionDocumentDays,
 		"METAWEAVE_RETENTION_BATCH_SIZE":     &cfg.RetentionBatchSize,
 		"METAWEAVE_RETENTION_MAX_BATCHES":    &cfg.RetentionMaxBatches,
 	} {
@@ -249,7 +252,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			*target = parsed
 		}
 	}
-	if cfg.RetentionAuditDays < 0 || cfg.RetentionExecutionDays < 0 || cfg.RetentionOutboxDays < 0 {
+	if cfg.RetentionAuditDays < 0 || cfg.RetentionExecutionDays < 0 || cfg.RetentionOutboxDays < 0 || cfg.RetentionDocumentDays < 0 {
 		return Config{}, errors.New("METAWEAVE_RETENTION_*_DAYS must not be negative")
 	}
 	if cfg.RetentionBatchSize < 1 || cfg.RetentionBatchSize > 10000 {

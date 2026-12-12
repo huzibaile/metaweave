@@ -272,7 +272,7 @@ func TestLoadRetentionConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load defaults: %v", err)
 	}
-	if cfg.RetentionAuditDays != 0 || cfg.RetentionExecutionDays != 0 || cfg.RetentionOutboxDays != 0 {
+	if cfg.RetentionAuditDays != 0 || cfg.RetentionExecutionDays != 0 || cfg.RetentionOutboxDays != 0 || cfg.RetentionDocumentDays != 0 {
 		t.Fatalf("retention must default to disabled: %+v", cfg)
 	}
 	if cfg.RetentionBatchSize != 1000 || cfg.RetentionMaxBatches != 10 {
@@ -284,13 +284,14 @@ func TestLoadRetentionConfiguration(t *testing.T) {
 		"METAWEAVE_RETENTION_AUDIT_DAYS":     "365",
 		"METAWEAVE_RETENTION_EXECUTION_DAYS": "30",
 		"METAWEAVE_RETENTION_OUTBOX_DAYS":    "14",
+		"METAWEAVE_RETENTION_DOCUMENT_DAYS":  "120",
 		"METAWEAVE_RETENTION_BATCH_SIZE":     "500",
 		"METAWEAVE_RETENTION_MAX_BATCHES":    "4",
 	}))
 	if err != nil {
 		t.Fatalf("load overrides: %v", err)
 	}
-	if cfg.RetentionAuditDays != 365 || cfg.RetentionExecutionDays != 30 || cfg.RetentionOutboxDays != 14 ||
+	if cfg.RetentionAuditDays != 365 || cfg.RetentionExecutionDays != 30 || cfg.RetentionOutboxDays != 14 || cfg.RetentionDocumentDays != 120 ||
 		cfg.RetentionBatchSize != 500 || cfg.RetentionMaxBatches != 4 {
 		t.Fatalf("unexpected retention overrides: %+v", cfg)
 	}

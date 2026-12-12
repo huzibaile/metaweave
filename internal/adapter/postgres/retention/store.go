@@ -2,9 +2,12 @@ package retention
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -55,4 +58,60 @@ func (s *Store) delete(ctx context.Context, dataset, query string, cutoff time.T
 		return 0, fmt.Errorf("delete %s before %s: %w", dataset, cutoff.Format(time.RFC3339), err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// maxDocumentTables 限制单轮扫描的物理表数量，使运行时间有界。
+const maxDocumentTables = 200
+
+// DeleteDocumentsBefore 删除截止时间之前软删除的文档行。
+// 表名来自受控元数据注册表，并再次过滤为存在 deleted_at 的物理表；
+// 每张表单批最多 limit 行，避免单表长事务。
+func (s *Store) DeleteDocumentsBefore(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT t.table_name
+		FROM mw_resource_table t
+		WHERE EXISTS (
+			SELECT 1 FROM information_schema.columns c
+			WHERE c.table_schema = current_schema()
+			  AND c.table_name = t.table_name
+			  AND c.column_name = 'deleted_at'
+		)
+		ORDER BY t.table_name
+		LIMIT $1`, maxDocumentTables)
+	if err != nil {
+		return 0, fmt.Errorf("list document tables: %w", err)
+	}
+	tables := make([]string, 0, maxDocumentTables)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan document table: %w", err)
+		}
+		tables = append(tables, name)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("list document tables: %w", err)
+	}
+
+	var total int64
+	for _, table := range tables {
+		identifier := pgx.Identifier{table}.Sanitize()
+		query := fmt.Sprintf(`DELETE FROM %s WHERE id IN (
+			SELECT id FROM %s
+			WHERE deleted_at IS NOT NULL AND deleted_at < $1
+			ORDER BY deleted_at LIMIT $2
+		)`, identifier, identifier)
+		tag, err := s.pool.Exec(ctx, query, cutoff, limit)
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+				// 表在扫描后被删除：跳过而不是让整轮失败。
+				continue
+			}
+			return total, fmt.Errorf("delete documents from %s before %s: %w", table, cutoff.Format(time.RFC3339), err)
+		}
+		total += tag.RowsAffected()
+	}
+	return total, nil
 }

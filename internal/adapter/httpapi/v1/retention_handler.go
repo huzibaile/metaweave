@@ -54,6 +54,7 @@ func (h *Handler) runRetention(w http.ResponseWriter, r *http.Request) {
 			"auditDeleted":     report.AuditDeleted,
 			"executionDeleted": report.ExecutionDeleted,
 			"outboxDeleted":    report.OutboxDeleted,
+			"documentDeleted":  report.DocumentDeleted,
 		},
 	})
 	writeJSON(w, http.StatusOK, report)

@@ -185,6 +185,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		AuditDays:     cfg.RetentionAuditDays,
 		ExecutionDays: cfg.RetentionExecutionDays,
 		OutboxDays:    cfg.RetentionOutboxDays,
+		DocumentDays:  cfg.RetentionDocumentDays,
 		BatchSize:     cfg.RetentionBatchSize,
 		MaxBatches:    cfg.RetentionMaxBatches,
 	}, retentionsvc.WithMetrics(registry))
