@@ -248,3 +248,69 @@ func TestDateTimeFunctionsRejectInvalidInput(t *testing.T) {
 		}
 	}
 }
+
+func TestStringAndNumericFunctions(t *testing.T) {
+	cases := []struct {
+		src  string
+		want any
+	}{
+		{"upper(\"MetaWeave\")", StringValue("METAWEAVE")},
+		{"lower(\"MetaWeave\")", StringValue("metaweave")},
+		{"trim(\"  x  \")", StringValue("x")},
+		{"length(\"审批单\")", IntValue(3)},
+		{"concat(\"a\", 1, null, \"b\")", StringValue("a1b")},
+		{"abs(-2.5)", decimal.New(-25, 1).Neg()},
+		{"floor(2.9)", IntValue(2)},
+		{"floor(-2.1)", IntValue(-3)},
+		{"ceil(2.1)", IntValue(3)},
+		{"ceil(-2.9)", IntValue(-2)},
+		{"round(2.345, 2)", decimal.New(235, 2)},
+		{"round(-2.5)", decimal.New(-3, 0)},
+	}
+	for _, c := range cases {
+		v := evalExpr(t, c.src, MapContext{})
+		switch want := c.want.(type) {
+		case decimal.Decimal:
+			got, ok := v.(decimal.Decimal)
+			if !ok || got.Cmp(want) != 0 {
+				t.Fatalf("%s = %v, want %v", c.src, v, want)
+			}
+		case IntValue:
+			if v != want {
+				t.Fatalf("%s = %v, want %v", c.src, v, want)
+			}
+		default:
+			if v != want {
+				t.Fatalf("%s = %v, want %v", c.src, v, want)
+			}
+		}
+	}
+}
+
+func TestFormulaFunctionsRejectInvalidInput(t *testing.T) {
+	for _, src := range []string{
+		"upper(1)",
+		"length(true)",
+		"abs(\"x\")",
+		"round(1.2, -1)",
+		"round(1.2, 1, 2)",
+		"concat()",
+	} {
+		node, err := NewParser(src).Parse()
+		if err != nil {
+			continue
+		}
+		if _, err := NewEvaluator().Eval(node, MapContext{}); err == nil {
+			t.Fatalf("%s should fail", src)
+		}
+	}
+}
+
+func TestStringFunctionsPropagateNull(t *testing.T) {
+	for _, src := range []string{"upper(null)", "length(null)", "round(null)"} {
+		v := evalExpr(t, src, MapContext{})
+		if _, ok := v.(NullValue); !ok {
+			t.Fatalf("%s = %v, want null", src, v)
+		}
+	}
+}

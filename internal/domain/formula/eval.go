@@ -3,6 +3,7 @@ package formula
 import (
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -250,6 +251,16 @@ func (s *evalState) evalCall(n Call) (any, error) {
 			return args[1], nil
 		}
 		return args[2], nil
+	case "upper", "lower", "trim":
+		return stringUnary(n.Name, args)
+	case "length":
+		return stringLength(args)
+	case "concat":
+		return concat(args)
+	case "abs", "floor", "ceil":
+		return numericUnary(n.Name, args)
+	case "round":
+		return roundValue(args)
 	default:
 		return nil, fmt.Errorf("unknown function %q", n.Name)
 	}
@@ -748,4 +759,153 @@ func compareInt(a, b IntValue) int {
 		return 1
 	}
 	return 0
+}
+
+// stringUnary 实现 upper/lower/trim；null 原样传播。
+func stringUnary(name string, args []any) (any, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("%s requires 1 argument, got %d", name, len(args))
+	}
+	if _, ok := args[0].(NullValue); ok {
+		return Null, nil
+	}
+	value, ok := args[0].(StringValue)
+	if !ok {
+		if raw, isString := args[0].(string); isString {
+			value = StringValue(raw)
+		} else {
+			return nil, fmt.Errorf("%s requires a string argument", name)
+		}
+	}
+	switch name {
+	case "upper":
+		return StringValue(strings.ToUpper(string(value))), nil
+	case "lower":
+		return StringValue(strings.ToLower(string(value))), nil
+	default:
+		return StringValue(strings.TrimSpace(string(value))), nil
+	}
+}
+
+// stringLength 返回字符串的 Unicode 字符数。
+func stringLength(args []any) (any, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("length requires 1 argument, got %d", len(args))
+	}
+	if _, ok := args[0].(NullValue); ok {
+		return Null, nil
+	}
+	value, ok := args[0].(StringValue)
+	if !ok {
+		if raw, isString := args[0].(string); isString {
+			value = StringValue(raw)
+		} else {
+			return nil, fmt.Errorf("length requires a string argument")
+		}
+	}
+	return IntValue(int64(len([]rune(string(value))))), nil
+}
+
+// concat 把参数按文本拼接；null 视为空串，数字使用其规范文本。
+func concat(args []any) (any, error) {
+	if len(args) == 0 {
+		return nil, fmt.Errorf("concat requires at least 1 argument")
+	}
+	var builder strings.Builder
+	for _, arg := range args {
+		switch value := arg.(type) {
+		case NullValue, nil:
+			continue
+		case StringValue:
+			builder.WriteString(string(value))
+		case IntValue:
+			builder.WriteString(strconv.FormatInt(int64(value), 10))
+		case DecimalValue:
+			builder.WriteString(value.String())
+		case BoolValue:
+			builder.WriteString(strconv.FormatBool(bool(value)))
+		case DateTimeValue:
+			builder.WriteString(value.UTC().Format(time.RFC3339Nano))
+		default:
+			return nil, fmt.Errorf("concat does not support %T", arg)
+		}
+	}
+	return StringValue(builder.String()), nil
+}
+
+func numericUnary(name string, args []any) (any, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("%s requires 1 argument, got %d", name, len(args))
+	}
+	if _, ok := args[0].(NullValue); ok {
+		return Null, nil
+	}
+	value, ok := toDecimal(args[0])
+	if !ok {
+		return nil, fmt.Errorf("%s requires a numeric argument", name)
+	}
+	if name == "abs" {
+		if value.Sign() < 0 {
+			return DecimalValue(value.Neg()), nil
+		}
+		return DecimalValue(value), nil
+	}
+	rat := value.Rat()
+	q, rem := new(big.Int).QuoRem(rat.Num(), rat.Denom(), new(big.Int))
+	if rem.Sign() != 0 {
+		if name == "floor" && value.Sign() < 0 {
+			q.Sub(q, big.NewInt(1))
+		}
+		if name == "ceil" && value.Sign() > 0 {
+			q.Add(q, big.NewInt(1))
+		}
+	}
+	if !q.IsInt64() {
+		return nil, fmt.Errorf("%s result out of integer range", name)
+	}
+	return IntValue(q.Int64()), nil
+}
+
+func roundValue(args []any) (any, error) {
+	if len(args) != 1 && len(args) != 2 {
+		return nil, fmt.Errorf("round requires 1 or 2 arguments, got %d", len(args))
+	}
+	if _, ok := args[0].(NullValue); ok {
+		return Null, nil
+	}
+	value, ok := toDecimal(args[0])
+	if !ok {
+		return nil, fmt.Errorf("round requires a numeric argument")
+	}
+	digits := int64(0)
+	if len(args) == 2 {
+		parsed, isInt := toInteger(args[1])
+		if !isInt || parsed < 0 || parsed > 10 {
+			return nil, fmt.Errorf("round digits must be an integer between 0 and 10")
+		}
+		digits = parsed
+	}
+	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(digits), nil)
+	scaled := value.Rat()
+	scaled = new(big.Rat).Mul(scaled, new(big.Rat).SetInt(scale))
+	num, den := scaled.Num(), scaled.Denom()
+	q, rem := new(big.Int).QuoRem(num, den, new(big.Int))
+	// 四舍五入（远离零）：余数绝对值达到半个单位时进位。
+	twice := new(big.Int).Lsh(new(big.Int).Abs(rem), 1)
+	if twice.Cmp(den) >= 0 {
+		if num.Sign() < 0 {
+			q.Sub(q, big.NewInt(1))
+		} else {
+			q.Add(q, big.NewInt(1))
+		}
+	}
+	rounded, err := decimal.FromString(fmt.Sprintf("%s/%s", q.String(), scale.String()))
+	if err != nil {
+		return nil, fmt.Errorf("round: %w", err)
+	}
+	return DecimalValue(rounded), nil
+}
+
+func decimalFromInt(value int64) decimal.Decimal {
+	return decimal.New(value, 0)
 }
