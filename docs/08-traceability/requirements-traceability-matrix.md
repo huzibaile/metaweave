@@ -1,12 +1,12 @@
 # 需求追踪矩阵
 
-> 文档编号：RTM-001　版本：v0.1.0　状态：草案　更新日期：2026-11-28
+> 文档编号：RTM-001　版本：v0.2.0　状态：草案　更新日期：2026-12-13
 
 ## 1. 目的和当前证据边界
 
 本矩阵连接需求、设计、验证方向和运维证据，防止“写了需求但无人实现”或“做了功能但无依据”。
 
-**当前项目只有文档基线，没有实现和测试证据。** 下文“验证重点”是计划，不是已执行用例；“待实现”不代表需求未确认。每次迭代应补充真实用例 ID、代码/变更、测试报告和发布记录。
+**S0–S7 后端切片已实现并留有执行文档、提交与测试证据；前端运行时、生产运维证据与部分行业/扩展能力仍未交付。** 下文“验证重点”是计划口径，具体已执行用例见对应 `docs/09-execution` 文档；“待实现”表示该需求整体尚未达到验收，不代表没有部分实现。每次迭代应继续补充真实用例 ID、代码/变更、测试报告和发布记录。
 
 状态分别维护：
 
@@ -19,8 +19,8 @@
 
 | 需求 ID | 需求状态 | 主要设计依据 | 验证重点（计划） | 发布/运维证据（待补） | 实现状态 |
 |---|---|---|---|---|---|
-| GEN-001 | 已确认 | [总体架构](../02-architecture/overall-architecture.md)、[开发规范](../03-engineering/development-standards.md) | 目标平台构建、Go 测试、静态检查、可重复制品 | 制品摘要、SBOM、目标平台安装记录 | 待实现 |
-| GEN-002 | 已确认 | [架构决策](../02-architecture/architecture-decisions.md)、[术语表](../01-product/glossary.md) | 评审借鉴/改造/放弃项，不检查同名模块数量 | 架构评审和 ADR 记录 | 待实现 |
+| GEN-001 | 已确认 | [总体架构](../02-architecture/overall-architecture.md)、[开发规范](../03-engineering/development-standards.md)、[S0-001 实施](../09-execution/S0-001-engineering-skeleton.md)、[S5-004 实施](../09-execution/S5-004-reproducible-offline-artifacts.md) | 目标平台构建、Go 测试、静态检查、可重复制品 | 制品摘要、SBOM、目标平台安装记录 | 部分实现（Makefile/CI/`make check`、可重复离线构建与依赖锁定；SBOM 与多平台安装记录待补，见 DEF-035） |
+| GEN-002 | 已确认 | [架构决策](../02-architecture/architecture-decisions.md)、[术语表](../01-product/glossary.md)、[ADR 目录](../02-architecture/adr/) | 评审借鉴/改造/放弃项，不检查同名模块数量 | 架构评审和 ADR 记录 | 已实现（ADR-001–042 与架构决策索引持续维护） |
 | GEN-003 | 已确认 | [总体架构](../02-architecture/overall-architecture.md)、[应用包规范](../02-architecture/application-package-and-industry-extension.md) | 移除行业包后构建运行；内核无行业依赖 | 内核独立制品和依赖检查 | 待实现 |
 | GEN-004 | 已确认 | [应用包规范](../02-architecture/application-package-and-industry-extension.md)、[路线图](../01-product/roadmap-and-acceptance.md) | 不改内核安装两个行业/应用样板；包冲突和升级 | 包版本、安装升级及回退记录 | 待实现 |
 | HOS-001 | 已确认，长期 | [产品范围](../01-product/product-vision-and-scope.md)、[路线图](../01-product/roadmap-and-acceptance.md) | 医院样板分阶段验收；高风险领域独立评审 | 各医院应用独立发布与验收，不在平台首发代替 | 待实现 |
@@ -28,14 +28,14 @@
 | XC-001 | 已确认，矩阵待定 | [信创兼容规范](../02-architecture/xinchuang-compatibility.md) | 明确 CPU/OS/DB/浏览器组合的构建、离线、迁移、长稳和恢复 | 完整兼容声明、真实环境报告和已知限制 | 待实现 |
 | AI-001 | 已确认 | [AI 架构](../02-architecture/ai-architecture.md)、[安全基线](../06-security/security-and-compliance-baseline.md)、[ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md)、[S6-001 实施](../09-execution/S6-001-ai-gateway.md) | 设计草稿审批、工具权限、RAG 裁剪、注入、重试和模型降级 | 模型/Prompt/工具版本、评测集、告警和独立降级记录 | 部分实现（S6-001：受控 AI 动作注册/资源授权/配额/幂等/输入输出 Schema、OpenAI 兼容网关、超时/重试/熔断/数据分级与降级、注入防护与审计；设计态 AI 与人工审批见 DEF-041，RAG/工具执行/评测集与降级告警运营证据见 DEF-042） |
 | FRM-001 | 已确认 | [公式与动作语言](../02-architecture/formula-and-action-language.md)、[S4-002 实施](../09-execution/S4-002-master-detail-and-reference-integrity.md) | 解析、类型、函数、依赖、AST 限制、模糊/差分和 golden | 公式/函数版本、兼容报告和前端运行环境 | 部分实现（S2/S4-002：算术/条件/字符串/聚合与依赖校验；采购样板端到端使用聚合公式，见 S4-004；明细独立写入的聚合刷新见 ADR-027；日期时间函数（ADR-039/S4-007）；完整函数集与双端 golden 待补，见 DEF-021） |
-| FRM-002 | 已确认，边界待批准 | [公式与动作语言](../02-architecture/formula-and-action-language.md)、[数据设计](../02-architecture/data-and-postgresql-design.md) | 授权 CRUD、越权、注入、事务、批量、幂等、重试和审计 | 动作权限、迁移、审计和异常恢复证据 | 待实现 |
+| FRM-002 | 已确认，边界待批准 | [公式与动作语言](../02-architecture/formula-and-action-language.md)、[数据设计](../02-architecture/data-and-postgresql-design.md)、[ADR-021](../02-architecture/adr/ADR-021-s3-controlled-actions-and-outbox.md)、[S3-001 实施](../09-execution/S3-001-controlled-actions-and-outbox.md) | 授权 CRUD、越权、注入、事务、批量、幂等、重试和审计 | 动作权限、迁移、审计和异常恢复证据 | 部分实现（S3-001：受控动作注册/授权/幂等/超时/事务内 outbox 与审计；通用脚本动作与长任务见 DEF-022） |
 | FRM-003 | 已确认 | [公式与动作语言](../02-architecture/formula-and-action-language.md)、[测试策略](../04-quality/test-strategy-and-standards.md) | 前后端 golden、错误类别、前端绕过、服务端重算 | 目标浏览器报告和发布阻断记录 | 待实现 |
 | META-001 | 方案基线 | [总体架构](../02-architecture/overall-architecture.md)、[应用包规范](../02-architecture/application-package-and-industry-extension.md)、[S4-002 实施](../09-execution/S4-002-master-detail-and-reference-integrity.md) | 草稿/发布隔离、不可变版本、非法引用、并发和缓存切换 | 元数据版本、发布审批、迁移与回退记录 | 部分实现（S1/S4-001/S4-002：暂存/发布隔离、不可变快照、关系与引用校验；发布审批与缓存切换待补） |
 | DOC-001 | 方案基线 | [总体架构](../02-architecture/overall-architecture.md)、[数据设计](../02-architecture/data-and-postgresql-design.md)、[ADR-023](../02-architecture/adr/ADR-023-s3-document-lifecycle-and-batch.md)、[S3-003 实施](../09-execution/S3-003-document-lifecycle-and-batch.md)、[S4-002 实施](../09-execution/S4-002-master-detail-and-reference-integrity.md)、[S3-004 实施](../09-execution/S3-004-document-list-query.md)、[S3-005 实施](../09-execution/S3-005-document-restore.md)、[ADR-034](../02-architecture/adr/ADR-034-controlled-document-aggregation.md)、[S3-006 实施](../09-execution/S3-006-document-aggregation.md) | 主子表 CRUD、状态、乐观锁、约束、事务和故障 | 文档运行时版本、数据一致性和审计证据 | 部分实现（S3-003/S4-002/S3-004/S3-006：生命周期、软删除、批量、主子表与引用完整性、列表检索/排序/分页、受控聚合；字段级与数据范围权限待补，见 DEF-019、DEF-010） |
 | WF-001 | 方案基线 | [总体架构](../02-architecture/overall-architecture.md)、[公式与动作语言](../02-architecture/formula-and-action-language.md)、[ADR-022](../02-architecture/adr/ADR-022-s3-workflow-and-state-machine.md)、[S3-002 实施](../09-execution/S3-002-workflow-and-state-machine.md) | 非法跃迁、条件授权、系统主体、重试、取消和状态分离 | 流程版本、实例恢复、任务积压和人工处置记录 | 部分实现（S3-002：定义/实例/迁移/历史；S3-008：删除/恢复与实例处置；任务分配与超时待补） |
 | IAM-001 | 方案基线 | [安全基线](../06-security/security-and-compliance-baseline.md)、[数据设计](../02-architecture/data-and-postgresql-design.md)、[ADR-032](../02-architecture/adr/ADR-032-http-principal-authentication.md)、[S6-004 实施](../09-execution/S6-004-http-authentication.md)、[S7-001 字段级权限](../09-execution/S7-001-field-level-permissions.md) | RBAC/ABAC/组织/字段矩阵、IDOR、缓存撤销、全入口同权 | 权限审批、定期复核、高风险授权和安全事件记录 | 部分实现（S1–S7-001：RBAC 决策与授审计、Bearer JWT 主体认证、伪造 header 拒绝、字段级读写策略与脱敏；OIDC/SSO、组织级策略、令牌轮换/吊销、审批与复核证据待补，见 DEF-009、DEF-010、DEF-031） |
 | PKG-001 | 方案基线 | [应用包规范](../02-architecture/application-package-and-industry-extension.md)、[ADR-024](../02-architecture/adr/ADR-024-s4-package-manifest-and-installation.md)、[S4-001 实施](../09-execution/S4-001-package-manifest-and-installation.md)、[ADR-026](../02-architecture/adr/ADR-026-s4-package-seeds.md)、[S4-003 实施](../09-execution/S4-003-package-seeds.md) | 依赖、签名/摘要、覆盖冲突、迁移、客户扩展和升级矩阵 | 包清单、SBOM、权限差异、安装升级和恢复证据 | 部分实现（S4-001/S4-003：清单/依赖/扩展式升级/停用/回滚/安装日志、权限与工作流种子随安装分发；签名、SBOM 与结构删除待补，见 DEF-035、DEF-036、DEF-038） |
-| API-001 | 方案基线 | [API 与事件规范](../03-engineering/api-and-event-standards.md)、[数据设计](../02-architecture/data-and-postgresql-design.md) | UI/API Schema、参数化查询、错误契约、版本、权限和限流 | API 版本、兼容/弃用记录和发布契约测试 | 待实现 |
+| API-001 | 方案基线 | [API 与事件规范](../03-engineering/api-and-event-standards.md)、[数据设计](../02-architecture/data-and-postgresql-design.md)、[S3-004 实施](../09-execution/S3-004-document-list-query.md) | UI/API Schema、参数化查询、错误契约、版本、权限和限流 | API 版本、兼容/弃用记录和发布契约测试 | 部分实现（`/api/v1` 契约、错误码、参数化列表/聚合、认证与字段权限；OpenAPI 发布物、兼容/弃用流程与限流待补） |
 | INT-001 | 方案基线 | [API 与事件规范](../03-engineering/api-and-event-standards.md)、[数据设计](../02-architecture/data-and-postgresql-design.md)、[ADR-030](../02-architecture/adr/ADR-030-outbox-multi-instance-lease.md)、[ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md)、[S6-002 实施](../09-execution/S6-002-outbox-multi-instance-lease.md)、[S6-005 实施](../09-execution/S6-005-outbox-dead-letter.md) | Outbox 原子性、至少一次、乱序、重放、死信、Webhook 和 SSRF | 事件版本、中继/消费者监控、死信处置和恢复记录 | Webhook 真实投递（ADR-038/S5-011）；部分实现（S3-001/S6-002/S6-005：事务性 outbox、至少一次投递、多实例租约抢占、租约过期重领、重试上限、死信隔离/列表/人工重放与指标；Webhook 已签名投递；外部 MQ 与 SSRF 白名单另行立项） |
 | AUD-001 | 方案基线 | [安全基线](../06-security/security-and-compliance-baseline.md)、[可观测性与恢复](../05-operations/observability-backup-and-dr.md)、[ADR-031](../02-architecture/adr/ADR-031-audit-failure-semantics.md)、[S6-003 实施](../09-execution/S6-003-audit-failure-semantics.md) | 配置、权限、关键数据、公式、任务和 AI 审计完整性与脱敏 | 审计访问、保留、归档、异常告警和恢复证据 | 部分实现（S1–S6-003：关键操作审计写入、事务内 fail-closed 边界、拒绝类 best-effort、失败指标 `metaweave_audit_write_failures_total`；审计访问控制、保留/归档、异常告警阈值与恢复演练证据待补） |
 | OPS-001 | 方案基线 | [部署发布与运维](../05-operations/deployment-release-and-operations.md)、[可观测性与恢复](../05-operations/observability-backup-and-dr.md) | 不可变离线制品、迁移锁、升级、优雅停机、监控、备份和真实恢复 | 发布检查单、运行手册、巡检、恢复和事件记录 | 部分实现（S5-001 监控、S5-002 备份恢复、S5-003 调度与停机、S5-004 离线制品、S5-005 依赖故障、S5-006 升级回退、S6-006 保留期清理；告警、RPO/RTO、异地加密保留待补） |
