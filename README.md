@@ -27,6 +27,12 @@
 
 ## 2. 文档导航
 
+### 使用手册
+
+- [手册总览](docs/10-manual/README.md)：面向操作者的阅读路径
+- [快速上手](docs/10-manual/quick-start.md)：本机/测试环境启动，安装样板包并跑通审批
+- [控制台操作手册](docs/10-manual/console.md)：`/console` 逐按钮说明、操作顺序与错误速查
+
 ### 治理与产品
 
 - [文档、需求与决策治理](docs/00-governance/documentation-and-decision-guide.md)
