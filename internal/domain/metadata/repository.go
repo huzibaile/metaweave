@@ -36,4 +36,10 @@ type Repository interface {
 
 	CreateInstallRecord(ctx context.Context, r *InstallRecord) error
 	ListInstallRecords(ctx context.Context, packageID string) ([]InstallRecord, error)
+
+	// ReplacePackageAssets 用给定资产整体替换某版本的资产集合；
+	// 空切片表示该版本没有资产。
+	ReplacePackageAssets(ctx context.Context, revisionID string, assets []PackageAsset) error
+	// GetPackageAsset 读取某版本下指定路径的资产。
+	GetPackageAsset(ctx context.Context, revisionID, path string) (*PackageAsset, error)
 }

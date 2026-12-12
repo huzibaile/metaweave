@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **44 项**（已关闭 28 项，余 16 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 1 项、P1 4 项、P2 11 项（含 2 项部分完成，计入 P1 与 P2）。
+当前基线共 **45 项**（已关闭 29 项，余 16 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 1 项、P1 4 项、P2 11 项（含 2 项部分完成，计入 P1 与 P2）。
 
 ## 2. 统一管理规则
 
@@ -96,13 +96,14 @@
 | DEF-035 | 包签名与 SBOM | 发布工程/安全 | P1 | 已关闭（S4-009 签名、S4-010 SBOM） |
 | DEF-036 | 包 Contract 结构删除机制 | 数据模型 | P1 | 已关闭（S7-003） |
 | DEF-037 | 包内权限与工作流种子分发 | 包管理 | P2 | 已关闭（S4-003） |
-| DEF-038 | 多文件目录制品安装 | 包管理 | P2 | 待排期 |
+| DEF-038 | 多文件目录制品安装 | 包管理 | P2 | 已关闭（目录制品） |
 | DEF-046 | 包仓库与签名制品分发 | 发布工程/安全 | P2 | 待决策 |
 | DEF-039 | 公式计算结果的存储精度 | 数据模型 | P2 | 待决策 |
 | DEF-040 | 公式语言缺少日期时间函数 | 数据模型 | P2 | 已关闭（S4-007） |
 | DEF-041 | 设计态 AI 生成与人工审批流 | AI | P1 | 待排期 |
 | DEF-042 | AI 运营证据：RAG、工具执行与评测告警 | AI | P1 | 待排期 |
 | DEF-044 | 独立评审批次整改（S6-003…S7-002） | 安全/可靠性 | P1 | 已关闭（评审整改） |
+| DEF-045 | 包资产内容签名 | 包管理/安全 | P2 | 待排期 |
 
 ## 4. 事项明细
 
@@ -478,15 +479,14 @@
 - **完成判据**：清单模型扩展权限/工作流种子段并通过 ADR；安装事务内落种子且可回滚；升级/停用/回滚语义一致；集成测试覆盖；追踪矩阵同步。
 - **关闭证据**：S4-003 交付记录（[执行文档](../09-execution/S4-003-package-seeds.md)）；单元用例 `TestManifestValidateSeeds`、`TestInstallPackageSeedsInstalled`、`TestInstallPackageSeedsRequireSink`、`TestRollbackReappliesSeeds`；集成用例 `TestPackageSeedInstallation`；`go vet`、全量单元、`-race` 与真库集成通过。
 
-#### DEF-038：多文件目录制品安装
+#### DEF-038：多文件目录制品安装 — 已关闭
 
 - **责任角色**：开发负责人。
 - **来源**：[ADR-024](../02-architecture/adr/ADR-024-s4-package-manifest-and-installation.md) 非目标。
-- **现状与暂缓原因**：当前只接受单文件 JSON 清单；应用包规范中的目录式制品（manifest + 翻译 + 资源文件）不支持。涉及归档格式、大小限制、安全解压和部分失败语义。
-- **代码证据**：`internal/adapter/httpapi/v1/install_handler.go`。
-- **复查时机**：包内容超出单一清单可表达范围（如内嵌翻译、模板文件）时。
-- **完成判据**：冻结制品格式与安全限制；安装入口支持目录制品并保持清单语义一致；测试覆盖格式错误、超限和部分失败；文档与追踪矩阵同步。
-- **关闭证据**：待补。
+- **关闭结论**：ZIP 目录制品（根 `manifest.json` + `assets/**`）已支持；压缩包/文件数/单文件/总量限额、安全解压、资产按版本存储与回滚、同版本资产冲突检测均已实现。
+- **代码证据**：`internal/adapter/httpapi/v1/package_archive.go`、`internal/app/metadata/install.go`、`internal/adapter/postgres/metadata/repository.go`、`migrations/000021_s4_package_assets.sql`。
+- **关闭证据**：[ADR-045](../02-architecture/adr/ADR-045-package-directory-artifacts.md)、[S4-011](../09-execution/S4-011-package-directory-artifacts.md)；单测 6 组、真库测试 2 组；`make check` 与全量集成测试通过；资产签名缺口登记为 DEF-045。
+- **剩余限制**：资产未单独签名、无容量配额与删除回收（见 DEF-045）。
 
 #### DEF-039：公式计算结果的存储精度
 
@@ -538,6 +538,16 @@
 - **完成判据**：P1 全部关闭且有回归测试；P2 有明确处置（修复或文档化）；文档与运行手册同步。
 - **关闭证据**：`unreadableFields` 读策略闭包复用于过滤/聚合；停用/启用审计移入事务并新增 `TestDeactivateAuditFailureFailsClosed`；运维令牌 `METAWEAVE_OPERATIONS_TOKEN` + `opsAudit`；租约按批次推导、写回限定 worker、死信清扫跳过有效租约；聚合返回 `truncated`；深度超限 fail-closed；执行记录仅删终态并要求影响行数；`go test ./...` 与集成编译通过。
 
+#### DEF-045：包资产内容签名
+
+- **责任角色**：安全负责人、开发负责人。
+- **来源**：[ADR-045](../02-architecture/adr/ADR-045-package-directory-artifacts.md) 已知限制。
+- **现状与暂缓原因**：目录制品已支持，但清单签名仅覆盖 `manifest.json`，`assets/**` 未单独签名或进入签名清单；传输安全与安装调用者认证是当前信任边界。
+- **代码证据**：`internal/adapter/httpapi/v1/package_archive.go`、`internal/app/metadata/install.go`、`internal/domain/metadata/asset.go`。
+- **复查时机**：对外分发不可信包、引入包仓库或需要端到端供应链证明时。
+- **完成判据**：资产摘要进入签名载荷（或逐文件签名），安装端校验并拒绝被篡改资产；测试覆盖篡改与缺失；文档与追踪矩阵同步。
+- **关闭证据**：待补。
+
 ## 5. 新事项模板
 
 复制以下结构，使用下一个未占用的 `DEF-NNN`；不得直接保留模板中的说明文字作为正式条目。
@@ -582,6 +592,7 @@
 | 2026-12-13 | 关闭 DEF-025（可观测性/告警）；余 18 项（P0 2、P1 5、P2 11）。 | [S5-010](../09-execution/S5-010-alertmanager.md) 外发验证、[S5-005](../09-execution/S5-005-dependency-failure-drill.md) 故障演练；新增 AI 降级告警。 |
 | 2026-12-13 | 关闭 DEF-027（独立评审）与 DEF-013、DEF-040 状态同步；余 19 项（P0 2、P1 6、P2 11）。 | [S8-001](../09-execution/S8-001-independent-review-and-remediation.md)；总览表与变更记录对齐。 |
 | 2026-12-13 | 关闭 DEF-044（独立评审整改）；基线更新为 43 项，剩余 21 项。 | 3 项 P1 + 6 项 P2 修复，新增回归测试与运维令牌文档。 |
+| 2026-12-13 | 关闭 DEF-038（目录制品 ZIP），新增 DEF-045（资产签名）；基线 45 项，已关闭 29，余 16（P0 1、P1 4、P2 11）。 | [ADR-045](../02-architecture/adr/ADR-045-package-directory-artifacts.md)、[S4-011](../09-execution/S4-011-package-directory-artifacts.md)；安全解压、限额、按版本资产、回滚与冲突测试。 |
 | 2026-12-13 | 关闭 DEF-040；剩余 23 项，P2 降为 12 项。 | [ADR-039](../02-architecture/adr/ADR-039-formula-datetime.md) 与 [S4-007](../09-execution/S4-007-formula-datetime.md)；公式日期时间函数。 |
 | 2026-12-12 | 关闭 DEF-002（Outbox 死信隔离与人工重放）；剩余 34 项，P1 降为 16 项。 | [S6-005](../09-execution/S6-005-outbox-dead-letter.md) 与 [ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md) 交付；毒事件隔离、重放与指标集成测试通过。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |

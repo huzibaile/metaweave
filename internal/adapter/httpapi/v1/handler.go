@@ -26,6 +26,8 @@ type MetadataService interface {
 	PublishPackage(ctx context.Context, packageID, version, actor string) (*domainmeta.PublishRecord, error)
 	GetPublishedResourceSchema(ctx context.Context, packageNamespace, resourceLogicalID string) (*appsvc.UISchema, error)
 	InstallPackage(ctx context.Context, manifest []byte, actor string) (*domainmeta.InstallRecord, error)
+	InstallPackageWithAssets(ctx context.Context, manifest []byte, assets []domainmeta.PackageAsset, actor string) (*domainmeta.InstallRecord, error)
+	GetPackageAsset(ctx context.Context, namespace, path string) (*domainmeta.PackageAsset, error)
 	DeactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error)
 	ReactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error)
 	RollbackPackage(ctx context.Context, namespace, revisionID, actor string) (*domainmeta.InstallRecord, error)

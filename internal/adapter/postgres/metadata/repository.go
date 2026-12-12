@@ -519,3 +519,34 @@ func (r *Repository) tableExists(ctx context.Context, table string) (bool, error
 	}
 	return exists, nil
 }
+
+// ReplacePackageAssets 用给定资产整体替换某版本的资产集合。
+func (r *Repository) ReplacePackageAssets(ctx context.Context, revisionID string, assets []domain.PackageAsset) error {
+	db := dbtx.From(ctx, r.pool)
+	if _, err := db.Exec(ctx, `DELETE FROM mw_package_asset WHERE revision_id = $1`, revisionID); err != nil {
+		return fmt.Errorf("delete package assets: %w", err)
+	}
+	for _, asset := range assets {
+		if _, err := db.Exec(ctx,
+			`INSERT INTO mw_package_asset (revision_id, path, media_type, size, sha256, content) VALUES ($1::uuid,$2,$3,$4,$5,$6)`,
+			revisionID, asset.Path, asset.MediaType, asset.Size, asset.SHA256, asset.Content); err != nil {
+			return fmt.Errorf("insert package asset %s: %w", asset.Path, err)
+		}
+	}
+	return nil
+}
+
+// GetPackageAsset 读取某版本下指定路径的资产。
+func (r *Repository) GetPackageAsset(ctx context.Context, revisionID, path string) (*domain.PackageAsset, error) {
+	asset := domain.PackageAsset{}
+	err := dbtx.From(ctx, r.pool).QueryRow(ctx,
+		`SELECT path, media_type, size, sha256, content, created_at FROM mw_package_asset WHERE revision_id = $1::uuid AND path = $2`,
+		revisionID, path).Scan(&asset.Path, &asset.MediaType, &asset.Size, &asset.SHA256, &asset.Content, &asset.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get package asset: %w", err)
+	}
+	return &asset, nil
+}

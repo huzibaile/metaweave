@@ -1,8 +1,11 @@
 package v1
 
 import (
+	"errors"
 	"io"
+	"mime"
 	"net/http"
+	"path"
 	"strings"
 
 	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
@@ -28,25 +31,78 @@ func (h *Handler) registerInstallRoutes() {
 	h.router.HandleFunc("POST /packages/{namespace}/reactivate", h.reactivatePackage)
 	h.router.HandleFunc("POST /packages/{namespace}/rollback", h.rollbackPackage)
 	h.router.HandleFunc("GET /packages/{namespace}/installations", h.listInstallations)
+	h.router.HandleFunc("GET /apps/{namespace}/assets/{path...}", h.getPackageAsset)
 }
 
-// installPackage 接收请求体中的包清单。
+// installPackage 接收包清单或目录制品（ZIP）。
 func (h *Handler) installPackage(w http.ResponseWriter, r *http.Request) {
-	if !strings.Contains(r.Header.Get("Content-Type"), "application/json") {
-		writeError(w, http.StatusBadRequest, "invalid_input", "content type must be application/json")
-		return
+	contentType := r.Header.Get("Content-Type")
+	switch {
+	case strings.Contains(contentType, "application/json"):
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "cannot read manifest body")
+			return
+		}
+		rec, err := h.metadata.InstallPackage(r.Context(), body, actor(r))
+		if err != nil {
+			mapMetadataError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toInstallRecordResponse(rec))
+	case strings.Contains(contentType, "application/zip") || strings.Contains(contentType, "application/x-zip-compressed"):
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxPackageArchiveBytes+1))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "cannot read package archive")
+			return
+		}
+		manifest, assets, err := readPackageArchive(body)
+		if err != nil {
+			if errors.Is(err, ErrInvalidArchive) {
+				writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
+				return
+			}
+			writeError(w, http.StatusBadRequest, "invalid_input", "invalid package archive")
+			return
+		}
+		rec, err := h.metadata.InstallPackageWithAssets(r.Context(), manifest, assets, actor(r))
+		if err != nil {
+			mapMetadataError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toInstallRecordResponse(rec))
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_input", "content type must be application/json or application/zip")
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_input", "cannot read manifest body")
-		return
-	}
-	rec, err := h.metadata.InstallPackage(r.Context(), body, actor(r))
+}
+
+// getPackageAsset 返回已发布版本的只读资产文件。
+func (h *Handler) getPackageAsset(w http.ResponseWriter, r *http.Request) {
+	assetPath := "assets/" + r.PathValue("path")
+	asset, err := h.metadata.GetPackageAsset(r.Context(), r.PathValue("namespace"), assetPath)
 	if err != nil {
 		mapMetadataError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toInstallRecordResponse(rec))
+	etag := `"` + asset.SHA256 + `"`
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", asset.MediaType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Set("ETag", etag)
+	disposition := "attachment"
+	if strings.HasPrefix(asset.MediaType, "image/") {
+		disposition = "inline"
+	}
+	if value := mime.FormatMediaType(disposition, map[string]string{"filename": path.Base(asset.Path)}); value != "" {
+		w.Header().Set("Content-Disposition", value)
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(asset.Content)
 }
 
 func (h *Handler) deactivatePackage(w http.ResponseWriter, r *http.Request) {

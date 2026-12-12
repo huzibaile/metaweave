@@ -25,6 +25,8 @@ type mockMetadataService struct {
 	installRecord  *domainmeta.InstallRecord
 	installRecords []domainmeta.InstallRecord
 	installErr     error
+	assets         map[string]*domainmeta.PackageAsset
+	lastAssets     []domainmeta.PackageAsset
 	lastActor      string
 }
 
@@ -59,6 +61,21 @@ func (m *mockMetadataService) GetPublishedResourceSchema(ctx context.Context, pa
 
 func (m *mockMetadataService) InstallPackage(ctx context.Context, manifest []byte, actor string) (*domainmeta.InstallRecord, error) {
 	return m.installRecord, m.installErr
+}
+
+func (m *mockMetadataService) InstallPackageWithAssets(ctx context.Context, manifest []byte, assets []domainmeta.PackageAsset, actor string) (*domainmeta.InstallRecord, error) {
+	m.lastAssets = assets
+	return m.installRecord, m.installErr
+}
+
+func (m *mockMetadataService) GetPackageAsset(ctx context.Context, namespace, path string) (*domainmeta.PackageAsset, error) {
+	if m.installErr != nil {
+		return nil, m.installErr
+	}
+	if asset, ok := m.assets[namespace+"/"+path]; ok {
+		return asset, nil
+	}
+	return nil, domainmeta.ErrNotFound
 }
 
 func (m *mockMetadataService) DeactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error) {

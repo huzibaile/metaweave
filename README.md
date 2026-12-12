@@ -100,6 +100,7 @@
 - [S4-007 公式日期时间函数](docs/09-execution/S4-007-formula-datetime.md)
 - [S4-008 公式字符串与数值函数](docs/09-execution/S4-008-formula-string-and-math-functions.md)
 - [S4-009 包清单签名验证](docs/09-execution/S4-009-package-manifest-signature.md)
+- [S4-011 包目录制品（ZIP）安装与资产读取](docs/09-execution/S4-011-package-directory-artifacts.md)
 - [S4-010 发布制品 SBOM 生成](docs/09-execution/S4-010-release-sbom.md)
 - [S5-001 可观测性基线](docs/09-execution/S5-001-observability-baseline.md)
 - [S5-002 备份与恢复演练](docs/09-execution/S5-002-backup-restore-drill.md)

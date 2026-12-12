@@ -40,6 +40,16 @@ var (
 // 物理 schema 和安装日志条目在同一个
 // 事务中提交；日志会为每次被拒绝的尝试记录一条失败条目。
 func (s *Service) InstallPackage(ctx context.Context, raw []byte, actor string) (*domain.InstallRecord, error) {
+	return s.installPackage(ctx, raw, nil, actor)
+}
+
+// InstallPackageWithAssets 安装带目录制品的包：raw 是 manifest.json，
+// assets 是已通过归档安全校验的文件。资产与元数据版本在同一事务中提交。
+func (s *Service) InstallPackageWithAssets(ctx context.Context, raw []byte, assets []domain.PackageAsset, actor string) (*domain.InstallRecord, error) {
+	return s.installPackage(ctx, raw, assets, actor)
+}
+
+func (s *Service) installPackage(ctx context.Context, raw []byte, assets []domain.PackageAsset, actor string) (*domain.InstallRecord, error) {
 	var m domain.Manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("%w: manifest is not valid JSON: %v", ErrInvalidInput, err)
@@ -53,6 +63,9 @@ func (s *Service) InstallPackage(ctx context.Context, raw []byte, actor string) 
 	digest, err := manifestDigest(&m)
 	if err != nil {
 		return nil, fmt.Errorf("digest manifest: %w", err)
+	}
+	if len(assets) > 0 {
+		digest = combinedDigest(digest, assets)
 	}
 
 	// 预先确保包行存在，以便每次被拒绝的尝试都能
@@ -104,7 +117,7 @@ func (s *Service) InstallPackage(ctx context.Context, raw []byte, actor string) 
 		removals = plan
 	}
 
-	rec, err := s.applyManifest(ctx, &m, pkg, digest, op, fromVersion, actor, removals)
+	rec, err := s.applyManifest(ctx, &m, pkg, digest, assets, op, fromVersion, actor, removals)
 	if err != nil {
 		return fail(err)
 	}
@@ -713,7 +726,7 @@ func (s *Service) applyRemovals(ctx context.Context, plan *removalPlan, actor st
 
 // applyManifest 更新插入包定义、发布新版本并
 // 记录日志，全部在同一个事务中完成。
-func (s *Service) applyManifest(ctx context.Context, m *domain.Manifest, existing *domain.Package, digest string, op domain.InstallOperation, fromVersion, actor string, removals *removalPlan) (*domain.InstallRecord, error) {
+func (s *Service) applyManifest(ctx context.Context, m *domain.Manifest, existing *domain.Package, digest string, assets []domain.PackageAsset, op domain.InstallOperation, fromVersion, actor string, removals *removalPlan) (*domain.InstallRecord, error) {
 	now := s.now()
 	pkg := *existing
 	pkg.Name = m.Name
@@ -773,6 +786,11 @@ func (s *Service) applyManifest(ctx context.Context, m *domain.Manifest, existin
 		}
 		if err := s.repo.CreateRevision(ctx, &rev); err != nil {
 			return err
+		}
+		if len(assets) > 0 {
+			if err := s.repo.ReplacePackageAssets(ctx, rev.ID, assets); err != nil {
+				return err
+			}
 		}
 		pr := domain.PublishRecord{
 			ID:          id.New(),
@@ -1147,4 +1165,36 @@ func labelOr(label, fallback string) string {
 		return fallback
 	}
 	return label
+}
+
+// combinedDigest 把清单摘要与资产摘要绑定到同一版本标识。
+func combinedDigest(manifestDigest string, assets []domain.PackageAsset) string {
+	h := sha256.New()
+	h.Write([]byte(manifestDigest))
+	for _, asset := range assets {
+		h.Write([]byte{0})
+		h.Write([]byte(asset.Path))
+		h.Write([]byte{0})
+		h.Write([]byte(asset.SHA256))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// GetPackageAsset 返回包当前已发布版本的资产。
+func (s *Service) GetPackageAsset(ctx context.Context, namespace, path string) (*domain.PackageAsset, error) {
+	pkg, err := s.repo.GetPackageByNamespace(ctx, namespace)
+	if err != nil {
+		return nil, err
+	}
+	if pkg == nil {
+		return nil, domain.ErrNotFound
+	}
+	publish, err := s.repo.GetPublishedRevision(ctx, pkg.ID)
+	if err != nil {
+		return nil, err
+	}
+	if publish == nil {
+		return nil, domain.ErrNotFound
+	}
+	return s.repo.GetPackageAsset(ctx, publish.RevisionID, path)
 }
