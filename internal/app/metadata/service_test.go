@@ -2,6 +2,8 @@ package metadata
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -205,5 +207,28 @@ func TestFieldToMapExposesDefaultValue(t *testing.T) {
 	mapped := fieldToMap(domain.Field{LogicalID: "qty", FieldType: domain.FieldTypeInteger, DefaultValue: "5"})
 	if mapped["defaultValue"] != "5" {
 		t.Fatalf("defaultValue = %#v", mapped["defaultValue"])
+	}
+}
+
+func TestValidateForPublishRejectsFormulaIndexes(t *testing.T) {
+	pkg := &domain.PublishedPackage{
+		Fields: []domain.Field{
+			{ResourceID: "r1", LogicalID: "amount", FieldType: domain.FieldTypeDecimal},
+			{ResourceID: "r1", LogicalID: "total", FieldType: domain.FieldTypeFormula, Formula: "amount * 2", Unique: true},
+		},
+	}
+	if err := validateForPublish(pkg); !errors.Is(err, ErrValidation) || !strings.Contains(err.Error(), "cannot be unique or indexed") {
+		t.Fatalf("err = %v, want formula index validation", err)
+	}
+}
+
+func TestValidateForPublishRejectsRelationFieldCollision(t *testing.T) {
+	pkg := &domain.PublishedPackage{
+		Resources: []domain.Resource{{ID: "r1", LogicalID: "order"}},
+		Fields:    []domain.Field{{ResourceID: "r1", LogicalID: "lines", FieldType: domain.FieldTypeString}},
+		Relations: []domain.Relation{{Name: "lines", SourceResourceID: "r1", TargetResourceID: "r2"}},
+	}
+	if err := validateForPublish(pkg); !errors.Is(err, ErrValidation) || !strings.Contains(err.Error(), "collides") {
+		t.Fatalf("err = %v, want relation collision validation", err)
 	}
 }

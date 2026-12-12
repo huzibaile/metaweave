@@ -316,6 +316,9 @@ func validateForPublish(pkg *domain.PublishedPackage) error {
 		}
 		knownByResource[f.ResourceID][f.LogicalID] = struct{}{}
 		if f.FieldType == domain.FieldTypeFormula {
+			if f.Unique || f.Indexed {
+				return fmt.Errorf("%w: formula field %q cannot be unique or indexed", ErrValidation, f.LogicalID)
+			}
 			if byResource[f.ResourceID] == nil {
 				byResource[f.ResourceID] = make(map[string]string)
 			}
@@ -328,6 +331,9 @@ func validateForPublish(pkg *domain.PublishedPackage) error {
 	for _, rel := range pkg.Relations {
 		if knownByResource[rel.SourceResourceID] == nil {
 			knownByResource[rel.SourceResourceID] = make(map[string]struct{})
+		}
+		if _, collides := knownByResource[rel.SourceResourceID][rel.Name]; collides {
+			return fmt.Errorf("%w: relation %q collides with an existing field name", ErrValidation, rel.Name)
 		}
 		knownByResource[rel.SourceResourceID][rel.Name] = struct{}{}
 	}
