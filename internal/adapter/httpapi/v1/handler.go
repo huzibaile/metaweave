@@ -56,6 +56,7 @@ type Services struct {
 	Documents  DocumentServices
 	Actions    ActionService
 	AI         AIService
+	AIDesign   AIDesignService
 	Workflows  WorkflowService
 	Retention  RetentionService
 	// OpsAudit 记录运维接口（保留期清理、死信重放）的审计。
@@ -75,6 +76,7 @@ type Handler struct {
 	documents  DocumentServices
 	actions    ActionService
 	ai         AIService
+	aiDesign   AIDesignService
 	workflows  WorkflowService
 	retention  RetentionService
 	// authenticator 非空时强制 Bearer 令牌，忽略 X-Actor-ID。
@@ -108,6 +110,7 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 		documents:  services.Documents,
 		actions:    services.Actions,
 		ai:         services.AI,
+		aiDesign:   services.AIDesign,
 		workflows:  services.Workflows,
 		retention:  services.Retention,
 		opsAudit:   services.OpsAudit,
@@ -147,6 +150,7 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 
 	// 受控 AI 端点
 	h.registerAIRoutes()
+	h.registerAIDesignRoutes()
 
 	// 工作流端点
 	h.registerWorkflowRoutes()

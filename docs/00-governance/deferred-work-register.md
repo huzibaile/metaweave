@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **45 项**（已关闭 30 项，余 15 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 1 项、P1 4 项、P2 10 项（含 2 项部分完成，计入 P1 与 P2）。
+当前基线共 **45 项**（已关闭 31 项，余 14 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 1 项、P1 3 项、P2 10 项（含 2 项部分完成，计入 P1 与 P2）。
 
 ## 2. 统一管理规则
 
@@ -100,7 +100,7 @@
 | DEF-046 | 包仓库与签名制品分发 | 发布工程/安全 | P2 | 待决策 |
 | DEF-039 | 公式计算结果的存储精度 | 数据模型 | P2 | 待决策 |
 | DEF-040 | 公式语言缺少日期时间函数 | 数据模型 | P2 | 已关闭（S4-007） |
-| DEF-041 | 设计态 AI 生成与人工审批流 | AI | P1 | 待排期 |
+| DEF-041 | 设计态 AI 生成与人工审批流 | AI | P1 | 已关闭（S6-010） |
 | DEF-042 | AI 运营证据：RAG、工具执行与评测告警 | AI | P1 | 待排期 |
 | DEF-044 | 独立评审批次整改（S6-003…S7-002） | 安全/可靠性 | P1 | 已关闭（评审整改） |
 | DEF-045 | 包资产内容签名 | 包管理/安全 | P2 | 已关闭（清单声明签名） |
@@ -513,10 +513,10 @@
 - **责任角色**：产品负责人、架构负责人、开发负责人。
 - **来源**：[S6-001 模型网关与受控 AI 动作](../09-execution/S6-001-ai-gateway.md) 边界记录。
 - **现状与暂缓原因**：S6-001 已交付运行态 AI 动作注册、模型网关、权限/配额/幂等/降级与审计，但 AI-001 验收要求的设计态能力——自然语言生成实体/字段/公式/流程草稿、差异预览、人工确认后发布——尚未实现。该链路涉及设计器界面、草稿版本与发布审批，超出当前后端范围。
-- **代码证据**：`internal/app/ai/service.go`、`internal/adapter/ai/gateway`、`docs/02-architecture/ai-architecture.md` 第 3 节。
-- **复查时机**：启动低代码设计器/建模 UI，或准备 AI-001 验收时。
+- **代码证据**：`internal/app/ai/design.go`、`internal/adapter/httpapi/v1/design_handler.go`、`internal/app/metadata/design.go`、`migrations/000022_ai_design_drafts.sql`。
+- **复查时机**：扩展设计器 UI、存量包 AI 增量设计或资源级授权内建时重新评估。
 - **完成判据**：生成→差异预览→人工确认→草稿落库→发布审批全链路可追踪；记录模型、Prompt 版本、审批人与确认内容；测试覆盖拒绝、篡改、超时与越权；追踪矩阵与实施文档同步。
-- **关闭证据**：待补。
+- **关闭证据**：S6-010 与 ADR-046。`POST /ai/design-drafts` 生成完整 `PackageManifest` 提案并落库（模型能力 `design.package`、Prompt 版本 `design.package.v1`、提案 SHA-256、结构化 diff）；`POST /ai/design-drafts/{id}/decision` 实施四眼审批与哈希校验；`POST /ai/design-drafts/{id}/apply` 由审批人调用既有安装事务发布。测试覆盖：提案校验/命名空间不一致/已存在命名空间拒绝、创建人自批拒绝、非审批人应用拒绝、哈希篡改冲突、拒绝后不可应用、重复应用冲突、超时/无路由/网关不可用映射、真实仓储往返。首版仅支持新命名空间，存量包增量设计作为后续事项在文档中记录。
 
 #### DEF-042：AI 运营证据：RAG、工具执行与评测告警
 
@@ -595,6 +595,7 @@
 | 2026-12-13 | 关闭 DEF-045（资产声明与校验）；基线 45 项，已关闭 30，余 15（P0 1、P1 4、P2 10）。 | 清单 `assets[]` 进入签名载荷；安装端逐项校验，篡改/缺失/多余资产测试与全量集成通过。 |
 | 2026-12-13 | 关闭 DEF-040；剩余 23 项，P2 降为 12 项。 | [ADR-039](../02-architecture/adr/ADR-039-formula-datetime.md) 与 [S4-007](../09-execution/S4-007-formula-datetime.md)；公式日期时间函数。 |
 | 2026-12-12 | 关闭 DEF-002（Outbox 死信隔离与人工重放）；剩余 34 项，P1 降为 16 项。 | [S6-005](../09-execution/S6-005-outbox-dead-letter.md) 与 [ADR-033](../02-architecture/adr/ADR-033-outbox-dead-letter.md) 交付；毒事件隔离、重放与指标集成测试通过。 |
+| 2026-12-13 | 关闭 DEF-041（设计态 AI 草案、四眼审批与安装发布）。 | [S6-010](../09-execution/S6-010-ai-design-draft-approval.md) 与 [ADR-046](../02-architecture/adr/ADR-046-ai-design-draft-approval.md) 交付；AI-001 设计态链路补齐。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |
 | 2026-12-10 | 关闭 DEF-037（包内权限与工作流种子分发）；剩余 36 项。 | [S4-003](../09-execution/S4-003-package-seeds.md) 与 [ADR-026](../02-architecture/adr/ADR-026-s4-package-seeds.md) 交付。 |

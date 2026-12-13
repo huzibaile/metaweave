@@ -146,6 +146,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		aigateway.WithCircuitCooldown(cfg.AICircuitCooldown),
 	)
 	aiService := aisvc.NewService(aiRepo, aiGateway, permService, auditService)
+	aiDesignService := aisvc.NewDesignService(aiRepo, aiGateway, metaService, auditService)
 
 	var publisher actionsvc.EventHandler
 	if cfg.OutboxWebhookURL != "" {
@@ -196,6 +197,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		Documents:  v1.DocumentServices{Schema: docSchemaRepo, Service: docService},
 		Actions:    actionService,
 		AI:         aiService,
+		AIDesign:   aiDesignService,
 		Workflows:  workflowService,
 		Retention:  retentionService,
 		OpsAudit:   auditService,

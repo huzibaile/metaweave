@@ -120,6 +120,7 @@
 - [S6-006 审计、执行记录与 Outbox 保留期清理](docs/09-execution/S6-006-data-retention.md)
 - [S6-008 OIDC/JWKS 认证](docs/09-execution/S6-008-oidc-jwks-authentication.md)
 - [S6-009 AI 动作离线评测](docs/09-execution/S6-009-ai-offline-eval.md)
+- [S6-010 设计态 AI 草案与人工审批](docs/09-execution/S6-010-ai-design-draft-approval.md)
 - [S7-001 字段级读写权限与脱敏](docs/09-execution/S7-001-field-level-permissions.md)
 - [S7-002 元数据发布快照 DTO 化](docs/09-execution/S7-002-metadata-snapshot-dto.md)
 - [S7-003 包结构弃用与删除](docs/09-execution/S7-003-package-structure-deprecation-and-removal.md)
@@ -148,6 +149,10 @@
 - [ADR-039 公式日期时间](docs/02-architecture/adr/ADR-039-formula-datetime.md)
 - [ADR-040 字段级读写权限与脱敏](docs/02-architecture/adr/ADR-040-field-level-permissions.md)
 - [ADR-041 元数据发布快照 DTO 化](docs/02-architecture/adr/ADR-041-metadata-snapshot-dto.md)
+- [ADR-042 包结构弃用与删除](docs/02-architecture/adr/ADR-042-package-contract-deprecation-and-removal.md)
+- [ADR-043 包清单签名](docs/02-architecture/adr/ADR-043-package-manifest-signature.md)
+- [ADR-045 包目录制品](docs/02-architecture/adr/ADR-045-package-directory-artifacts.md)
+- [ADR-046 设计态 AI 草案与四眼审批](docs/02-architecture/adr/ADR-046-ai-design-draft-approval.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 
