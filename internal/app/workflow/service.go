@@ -32,13 +32,24 @@ type AuditWriter interface {
 	Write(ctx context.Context, record audit.Record) error
 }
 
+// DocumentAccess 在工作流入口校验关联业务行是否在主体数据范围内。
+type DocumentAccess interface {
+	AuthorizeDocument(ctx context.Context, resourceID, documentID, action, principalID string) error
+}
+
 // Service 注册工作流并驱动文档实例。
 type Service struct {
 	repo       domain.Repository
 	permission PermissionDecider
+	documents  DocumentAccess
 	audit      AuditWriter
 	now        func() time.Time
 	runInTx    func(ctx context.Context, fn func(context.Context) error) error
+}
+
+// SetDocumentAccess 注册业务行范围校验器。未注册时保持兼容模式。
+func (s *Service) SetDocumentAccess(d DocumentAccess) {
+	s.documents = d
 }
 
 // NewService 创建一个工作流服务。
@@ -101,6 +112,11 @@ func (s *Service) Start(ctx context.Context, workflowID, documentID, actor strin
 	}
 	if def == nil {
 		return nil, domain.ErrDefinitionNotFound
+	}
+	if s.documents != nil {
+		if err := s.documents.AuthorizeDocument(ctx, def.ResourceID, documentID, "document.update", actor); err != nil {
+			return nil, err
+		}
 	}
 
 	now := s.now()
@@ -183,6 +199,11 @@ func (s *Service) Transition(ctx context.Context, instanceID, action, actor, ide
 	}
 	if err := s.authorize(ctx, actor, def.ResourceID, tr.Permission); err != nil {
 		return nil, nil, err
+	}
+	if s.documents != nil {
+		if err := s.documents.AuthorizeDocument(ctx, def.ResourceID, inst.DocumentID, "document.update", actor); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	now := s.now()

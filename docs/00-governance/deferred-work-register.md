@@ -209,7 +209,7 @@
 - **状态**：已关闭（S8-002，2026-12-13）。
 - **来源**：[ADR-019](../02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)、[ADR-020](../02-architecture/adr/ADR-020-s2-crud-and-formula-engine.md)、[数据与 PostgreSQL 设计](../02-architecture/data-and-postgresql-design.md)。
 - **完成判据**：冻结策略模型和默认拒绝语义；CRUD、查询、批量、动作及工作流相关访问统一施加行级范围；动态 SQL 标识符白名单化、值参数化；测试覆盖允许、拒绝和跨范围访问。
-- **关闭证据**：[ADR-047](../02-architecture/adr/ADR-047-organization-and-row-data-scope.md)、[S8-002](../09-execution/S8-002-organization-and-data-scope.md)。单一授权点求值（`all/self/org/org_subtree`，最宽 allow 合并、deny 优先），资源首次配置授权后默认拒绝；`internal/app/document/access.go` 在 CRUD、列表、聚合、批量与动作链路统一校验，列表/聚合把范围下推 SQL；测试覆盖可见性矩阵、列表下推、批量整批拒绝、真实库组织子树。工作流实例控制面读取仍只校验动作权限，边界记录在 S8-002 §6。
+- **关闭证据**：[ADR-047](../02-architecture/adr/ADR-047-organization-and-row-data-scope.md)、[S8-002](../09-execution/S8-002-organization-and-data-scope.md)。单一授权点求值（`all/self/org/org_subtree`，最宽 allow 合并、deny 优先），资源首次配置授权后默认拒绝；`internal/app/document/access.go` 在 CRUD、列表、聚合、批量与动作链路统一校验，列表/聚合把范围下推 SQL；测试覆盖可见性矩阵、列表下推、批量整批拒绝、真实库组织子树。工作流启动/流转已校验关联业务行范围；实例只读接口仍只校验动作权限，边界记录在 S8-002 §6。
 
 #### DEF-011：软删除恢复与已删除记录查询
 

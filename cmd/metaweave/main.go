@@ -140,6 +140,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 	docService.SetFieldAuthorizer(permService)
 	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService, actionsvc.WithTimeout(cfg.ActionTimeout))
 	workflowService := workflowsvc.NewService(workflowRepo, permService, auditService)
+	// 工作流启动/流转前校验关联业务行的行级范围。
+	workflowService.SetDocumentAccess(docService)
 	docService.SetLifecycleListener(workflowService)
 
 	aiGateway := aigateway.New(aiProviderSpecs(cfg.AIProviders),

@@ -446,3 +446,40 @@ func TestDisposeDocumentBlocksAndRestoreReopens(t *testing.T) {
 		t.Fatalf("dispose history = %d, want 1", disposeHistory)
 	}
 }
+
+type fakeDocumentAccess struct {
+	err   error
+	calls int
+}
+
+func (f *fakeDocumentAccess) AuthorizeDocument(ctx context.Context, resourceID, documentID, action, principalID string) error {
+	f.calls++
+	return f.err
+}
+
+func TestStartChecksDocumentDataScope(t *testing.T) {
+	svc, _, _, _ := newTestService(t)
+	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	access := &fakeDocumentAccess{err: errors.New("out of scope")}
+	svc.SetDocumentAccess(access)
+	if _, err := svc.Start(context.Background(), def.ID, "doc-1", "admin"); err == nil {
+		t.Fatal("expected document access error")
+	}
+	if access.calls != 1 {
+		t.Fatalf("calls = %d", access.calls)
+	}
+}
+
+func TestTransitionChecksDocumentDataScope(t *testing.T) {
+	svc, _, _, _ := newTestService(t)
+	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	inst, _ := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	access := &fakeDocumentAccess{err: errors.New("out of scope")}
+	svc.SetDocumentAccess(access)
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); err == nil {
+		t.Fatal("expected document access error")
+	}
+	if access.calls != 1 {
+		t.Fatalf("calls = %d", access.calls)
+	}
+}

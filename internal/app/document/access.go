@@ -118,3 +118,23 @@ func (s *Service) preflightBatch(ctx context.Context, table *domaindoc.ResourceT
 	}
 	return nil
 }
+
+// AuthorizeDocument 按资源 ID 解析物理表并校验指定记录的可见性。
+// 供工作流等跨模块入口在读写业务行前调用，避免重复解析资源表。
+func (s *Service) AuthorizeDocument(ctx context.Context, resourceID, documentID, action, principalID string) error {
+	table, err := s.schema.GetTable(ctx, resourceID, "")
+	if err != nil {
+		return fmt.Errorf("resolve resource table: %w", err)
+	}
+	if table == nil {
+		return fmt.Errorf("%w: resource %s has no physical table", ErrRecordNotFound, resourceID)
+	}
+	rec, err := s.records.GetByID(ctx, table.TableName, documentID)
+	if err != nil {
+		return fmt.Errorf("load document: %w", err)
+	}
+	if rec == nil {
+		return ErrRecordNotFound
+	}
+	return s.requireVisible(ctx, table, rec, action, principalID)
+}
