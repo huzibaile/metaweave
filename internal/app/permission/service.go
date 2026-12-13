@@ -123,6 +123,12 @@ func (s *Service) CreateGrant(ctx context.Context, g domain.Grant, actor string)
 	if g.Effect != domain.EffectAllow && g.Effect != domain.EffectDeny {
 		return nil, fmt.Errorf("%w: effect must be allow or deny", ErrInvalidInput)
 	}
+	if g.DataScope == "" {
+		g.DataScope = domain.DataScopeAll
+	}
+	if !validDataScope(g.DataScope) {
+		return nil, fmt.Errorf("%w: unsupported dataScope %q", ErrInvalidInput, g.DataScope)
+	}
 	g.ID = id.New()
 	g.CreatedAt = s.now()
 	g.CreatedBy = actor
@@ -192,6 +198,7 @@ func (s *Service) decide(ctx context.Context, principalID, resourceID, action st
 	}
 
 	var allowed bool
+	scope := domain.DataScope("")
 	for _, g := range grants {
 		if g.Action != action && g.Action != "*" {
 			continue
@@ -206,16 +213,195 @@ func (s *Service) decide(ctx context.Context, principalID, resourceID, action st
 			}, nil
 		}
 		allowed = true
+		if scopeStrength(g.DataScope) > scopeStrength(scope) {
+			scope = g.DataScope
+		}
 	}
 
 	if allowed {
+		if scope == "" {
+			scope = domain.DataScopeAll
+		}
+		orgIDs, err := s.resolveScopeOrgs(ctx, principalID, scope)
+		if err != nil {
+			return domain.Decision{}, err
+		}
 		return domain.Decision{
-			Allowed:    true,
-			Effect:     domain.EffectAllow,
-			ResourceID: resourceID,
-			Action:     action,
-			Reason:     "granted",
+			Allowed:     true,
+			Effect:      domain.EffectAllow,
+			ResourceID:  resourceID,
+			Action:      action,
+			DataScope:   scope,
+			ScopeOrgIDs: orgIDs,
+			Reason:      "granted",
 		}, nil
 	}
 	return defaultDeny, nil
+}
+
+// CreateOrgUnit 创建组织树节点；根节点 parentId 为空。
+func (s *Service) CreateOrgUnit(ctx context.Context, name, parentID, actor string) (*domain.OrgUnit, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, fmt.Errorf("%w: name is required", ErrInvalidInput)
+	}
+	depth := 0
+	if parentID != "" {
+		parent, err := s.repo.GetOrgUnit(ctx, parentID)
+		if err != nil {
+			return nil, err
+		}
+		if parent == nil || !parent.Active {
+			return nil, fmt.Errorf("%w: parent org unit not found or inactive", ErrInvalidInput)
+		}
+		depth = parent.Depth + 1
+		if depth > 20 {
+			return nil, fmt.Errorf("%w: org unit depth exceeds 20", ErrInvalidInput)
+		}
+	}
+	units, err := s.repo.ListOrgUnits(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range units {
+		if units[i].ParentID == parentID && units[i].Name == name {
+			return nil, fmt.Errorf("%w: org unit name %q already exists under the parent", ErrInvalidInput, name)
+		}
+	}
+	unit := domain.OrgUnit{
+		ID:        id.New(),
+		ParentID:  parentID,
+		Name:      name,
+		Depth:     depth,
+		Active:    true,
+		CreatedAt: s.now(),
+	}
+	unit.UpdatedAt = unit.CreatedAt
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.CreateOrgUnit(ctx, &unit); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, "permission.create_org_unit", audit.ResourceKindPrincipal, unit.ID, actor,
+			map[string]any{"name": unit.Name, "parentId": unit.ParentID, "depth": unit.Depth})
+	}); err != nil {
+		return nil, err
+	}
+	return &unit, nil
+}
+
+// ListOrgUnits 返回组织树。
+func (s *Service) ListOrgUnits(ctx context.Context) ([]domain.OrgUnit, error) {
+	return s.repo.ListOrgUnits(ctx)
+}
+
+// AssignPrincipalOrg 将主体加入组织；primary 为真时替换既有主组织。
+func (s *Service) AssignPrincipalOrg(ctx context.Context, principalID, orgUnitID string, primary bool, actor string) (*domain.PrincipalOrg, error) {
+	if strings.TrimSpace(principalID) == "" || strings.TrimSpace(orgUnitID) == "" {
+		return nil, fmt.Errorf("%w: principalId and orgUnitId are required", ErrInvalidInput)
+	}
+	principal, err := s.repo.GetPrincipal(ctx, principalID)
+	if err != nil {
+		return nil, err
+	}
+	if principal == nil {
+		return nil, fmt.Errorf("%w: principal not found", ErrNotFound)
+	}
+	unit, err := s.repo.GetOrgUnit(ctx, orgUnitID)
+	if err != nil {
+		return nil, err
+	}
+	if unit == nil || !unit.Active {
+		return nil, fmt.Errorf("%w: org unit not found or inactive", ErrInvalidInput)
+	}
+	m := domain.PrincipalOrg{
+		PrincipalID: principalID,
+		OrgUnitID:   orgUnitID,
+		Primary:     primary,
+		CreatedAt:   s.now(),
+	}
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.AssignPrincipalOrg(ctx, &m); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, "permission.assign_org", audit.ResourceKindPrincipal, principalID, actor,
+			map[string]any{"orgUnitId": orgUnitID, "primary": primary})
+	}); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// ListPrincipalOrgs 返回主体的组织成员关系。
+func (s *Service) ListPrincipalOrgs(ctx context.Context, principalID string) ([]domain.PrincipalOrg, error) {
+	return s.repo.ListPrincipalOrgs(ctx, principalID)
+}
+
+// PrimaryOrgID 返回主体主组织 ID；未设置时返回空串。
+func (s *Service) PrimaryOrgID(ctx context.Context, principalID string) (string, error) {
+	return s.repo.GetPrimaryOrgID(ctx, principalID)
+}
+
+func validDataScope(scope domain.DataScope) bool {
+	switch scope {
+	case domain.DataScopeAll, domain.DataScopeSelf, domain.DataScopeOrg, domain.DataScopeOrgSubtree:
+		return true
+	}
+	return false
+}
+
+func scopeStrength(scope domain.DataScope) int {
+	switch scope {
+	case domain.DataScopeAll:
+		return 4
+	case domain.DataScopeOrgSubtree:
+		return 3
+	case domain.DataScopeOrg:
+		return 2
+	case domain.DataScopeSelf:
+		return 1
+	}
+	return 0
+}
+
+// resolveScopeOrgs 计算数据范围对应的组织 ID 集合。
+func (s *Service) resolveScopeOrgs(ctx context.Context, principalID string, scope domain.DataScope) ([]string, error) {
+	switch scope {
+	case domain.DataScopeOrg:
+		orgID, err := s.repo.GetPrimaryOrgID(ctx, principalID)
+		if err != nil {
+			return nil, err
+		}
+		if orgID == "" {
+			return []string{}, nil
+		}
+		return []string{orgID}, nil
+	case domain.DataScopeOrgSubtree:
+		orgID, err := s.repo.GetPrimaryOrgID(ctx, principalID)
+		if err != nil {
+			return nil, err
+		}
+		if orgID == "" {
+			return []string{}, nil
+		}
+		return s.repo.ListOrgSubtreeIDs(ctx, orgID)
+	default:
+		return nil, nil
+	}
+}
+
+// HasGrantsForResource 报告主体是否在该资源上配置了任何授权。
+// 用于区分“未配置权限的兼容模式”和“已配置后默认拒绝”。
+func (s *Service) HasGrantsForResource(ctx context.Context, principalID, resourceID string) (bool, error) {
+	roleIDs, err := s.repo.ListRoleIDsByPrincipal(ctx, principalID)
+	if err != nil {
+		return false, err
+	}
+	if len(roleIDs) == 0 {
+		return false, nil
+	}
+	grants, err := s.repo.ListGrantsByRolesAndResource(ctx, roleIDs, resourceID)
+	if err != nil {
+		return false, err
+	}
+	return len(grants) > 0, nil
 }

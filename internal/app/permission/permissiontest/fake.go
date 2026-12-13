@@ -15,6 +15,8 @@ type Repository struct {
 	Assignments       map[string]*domain.RoleAssignment
 	Grants            map[string]*domain.Grant
 	DataScopePolicies map[string]*domain.DataScopePolicy
+	OrgUnits          map[string]*domain.OrgUnit
+	PrincipalOrgs     map[string][]*domain.PrincipalOrg
 }
 
 // NewRepository 返回一个新的假仓储。
@@ -25,6 +27,8 @@ func NewRepository() *Repository {
 		Assignments:       make(map[string]*domain.RoleAssignment),
 		Grants:            make(map[string]*domain.Grant),
 		DataScopePolicies: make(map[string]*domain.DataScopePolicy),
+		OrgUnits:          make(map[string]*domain.OrgUnit),
+		PrincipalOrgs:     make(map[string][]*domain.PrincipalOrg),
 	}
 }
 
@@ -100,6 +104,9 @@ func (r *Repository) ListRoleIDsByPrincipal(ctx context.Context, principalID str
 
 // CreateGrant 存储或替换授权。
 func (r *Repository) CreateGrant(ctx context.Context, g *domain.Grant) error {
+	if g.DataScope == "" {
+		g.DataScope = domain.DataScopeAll
+	}
 	key := g.RoleID + ":" + g.ResourceID + ":" + g.Action
 	r.Grants[key] = g
 	return nil
@@ -131,4 +138,104 @@ func (r *Repository) GetDataScopePolicy(ctx context.Context, id string) (*domain
 		return p, nil
 	}
 	return nil, nil
+}
+
+// CreateOrgUnit 存储 u。
+func (r *Repository) CreateOrgUnit(ctx context.Context, u *domain.OrgUnit) error {
+	r.OrgUnits[u.ID] = u
+	return nil
+}
+
+// GetOrgUnit 返回该 ID 的组织单元。
+func (r *Repository) GetOrgUnit(ctx context.Context, id string) (*domain.OrgUnit, error) {
+	if u, ok := r.OrgUnits[id]; ok {
+		return u, nil
+	}
+	return nil, nil
+}
+
+// ListOrgUnits 返回全部组织单元。
+func (r *Repository) ListOrgUnits(ctx context.Context) ([]domain.OrgUnit, error) {
+	units := make([]domain.OrgUnit, 0, len(r.OrgUnits))
+	for _, u := range r.OrgUnits {
+		units = append(units, *u)
+	}
+	return units, nil
+}
+
+// AssignPrincipalOrg 存储成员关系，并保证主组织唯一。
+func (r *Repository) AssignPrincipalOrg(ctx context.Context, m *domain.PrincipalOrg) error {
+	if m.Primary {
+		if err := r.ClearPrimaryOrg(ctx, m.PrincipalID); err != nil {
+			return err
+		}
+	}
+	list := r.PrincipalOrgs[m.PrincipalID]
+	for i, existing := range list {
+		if existing.OrgUnitID == m.OrgUnitID {
+			list[i] = m
+			r.PrincipalOrgs[m.PrincipalID] = list
+			return nil
+		}
+	}
+	r.PrincipalOrgs[m.PrincipalID] = append(list, m)
+	return nil
+}
+
+// ClearPrimaryOrg 清除该主体的主组织标记。
+func (r *Repository) ClearPrimaryOrg(ctx context.Context, principalID string) error {
+	for _, m := range r.PrincipalOrgs[principalID] {
+		m.Primary = false
+	}
+	return nil
+}
+
+// ListPrincipalOrgs 返回该主体的组织成员关系。
+func (r *Repository) ListPrincipalOrgs(ctx context.Context, principalID string) ([]domain.PrincipalOrg, error) {
+	list := r.PrincipalOrgs[principalID]
+	out := make([]domain.PrincipalOrg, 0, len(list))
+	for _, m := range list {
+		out = append(out, *m)
+	}
+	return out, nil
+}
+
+// GetPrimaryOrgID 返回主组织 ID。
+func (r *Repository) GetPrimaryOrgID(ctx context.Context, principalID string) (string, error) {
+	for _, m := range r.PrincipalOrgs[principalID] {
+		if m.Primary {
+			return m.OrgUnitID, nil
+		}
+	}
+	return "", nil
+}
+
+// ListOrgSubtreeIDs 返回根节点及后代 ID。
+func (r *Repository) ListOrgSubtreeIDs(ctx context.Context, rootID string) ([]string, error) {
+	if _, ok := r.OrgUnits[rootID]; !ok {
+		return nil, nil
+	}
+	ids := []string{rootID}
+	for {
+		added := false
+		for id, u := range r.OrgUnits {
+			if u.ParentID != "" && contains(ids, u.ParentID) && !contains(ids, id) {
+				ids = append(ids, id)
+				added = true
+			}
+		}
+		if !added {
+			break
+		}
+	}
+	return ids, nil
+}
+
+func contains(list []string, value string) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
 }

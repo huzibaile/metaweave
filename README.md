@@ -16,9 +16,9 @@
 - S5 可观测性基线、备份与恢复演练、每日备份调度、优雅停机、依赖故障演练、离线制品与升级回退演练
 - S6 AI 网关、签名 Webhook 投递、Outbox 多实例租约/死信、审计失败语义、HTTP 认证、保留期清理
 - S7 字段级读写权限与脱敏、元数据快照 DTO、包结构弃用/删除、包停用/启用审计
-- S8 已交付高风险切片独立评审与整改（S8-001）
+- S8 已交付高风险切片独立评审与整改（S8-001）、组织模型与行级数据范围（S8-002）
 
-详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)、[S6-001](docs/09-execution/S6-001-ai-gateway.md)、[S7-001](docs/09-execution/S7-001-field-level-permissions.md)、[S8-001](docs/09-execution/S8-001-independent-review-and-remediation.md)。设计器、多租户、真实 IdP、数据范围权限、包仓库、AI 运营闭环仍未实现；本文档不代表已通过任何认证或生产就绪。
+详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)、[S6-001](docs/09-execution/S6-001-ai-gateway.md)、[S7-001](docs/09-execution/S7-001-field-level-permissions.md)、[S8-001](docs/09-execution/S8-001-independent-review-and-remediation.md)、[S8-002](docs/09-execution/S8-002-organization-and-data-scope.md)。设计器、多租户、真实 IdP、包仓库、AI 运营闭环仍未实现；本文档不代表已通过任何认证或生产就绪。
 
 ## 1. 阅读顺序
 
@@ -124,6 +124,7 @@
 - [S7-001 字段级读写权限与脱敏](docs/09-execution/S7-001-field-level-permissions.md)
 - [S7-002 元数据发布快照 DTO 化](docs/09-execution/S7-002-metadata-snapshot-dto.md)
 - [S7-003 包结构弃用与删除](docs/09-execution/S7-003-package-structure-deprecation-and-removal.md)
+- [S8-002 组织模型与行级数据范围](docs/09-execution/S8-002-organization-and-data-scope.md)
 - [测试环境部署拓扑](docs/09-execution/test-environment-topology.md)
 - [ADR-018 S0 工程基线](docs/02-architecture/adr/ADR-018-s0-engineering-baseline.md)
 - [ADR-019 S1 元数据与权限内核](docs/02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)
@@ -153,6 +154,7 @@
 - [ADR-043 包清单签名](docs/02-architecture/adr/ADR-043-package-manifest-signature.md)
 - [ADR-045 包目录制品](docs/02-architecture/adr/ADR-045-package-directory-artifacts.md)
 - [ADR-046 设计态 AI 草案与四眼审批](docs/02-architecture/adr/ADR-046-ai-design-draft-approval.md)
+- [ADR-047 组织树与行级数据范围](docs/02-architecture/adr/ADR-047-organization-and-row-data-scope.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 

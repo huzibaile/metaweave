@@ -31,6 +31,9 @@ type ListOptions struct {
 	Status  *int
 	Deleted string
 	Filters []ListFilter
+	// OrgUnitIDs 与 SelfOnly 由数据范围求值注入，不属于调用方可控参数。
+	OrgUnitIDs    []string
+	SelfPrincipal string
 }
 
 // ListResult 是一页记录及其匹配总数。
@@ -73,4 +76,7 @@ type AggregateOptions struct {
 	Deleted string
 	Status  *int
 	Filters []ListFilter
+	// OrgUnitIDs 与 SelfOnly 由数据范围求值注入。
+	OrgUnitIDs    []string
+	SelfPrincipal string
 }

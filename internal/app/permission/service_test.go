@@ -85,3 +85,91 @@ func TestWildCardAction(t *testing.T) {
 		}
 	}
 }
+
+func TestDecideResolvesOrgSubtreeScope(t *testing.T) {
+	repo := permissiontest.NewRepository()
+	svc := NewService(repo)
+	ctx := context.Background()
+
+	root, err := svc.CreateOrgUnit(ctx, "总部", "", "admin")
+	if err != nil {
+		t.Fatalf("create root: %v", err)
+	}
+	child, err := svc.CreateOrgUnit(ctx, "华东", root.ID, "admin")
+	if err != nil {
+		t.Fatalf("create child: %v", err)
+	}
+	if _, err := svc.CreateOrgUnit(ctx, "上海", child.ID, "admin"); err != nil {
+		t.Fatalf("create grandchild: %v", err)
+	}
+	principal, _ := svc.CreatePrincipal(ctx, domain.Principal{Name: "Dana", Kind: domain.PrincipalKindUser})
+	if _, err := svc.AssignPrincipalOrg(ctx, principal.ID, root.ID, true, "admin"); err != nil {
+		t.Fatalf("assign org: %v", err)
+	}
+	role, _ := svc.CreateRole(ctx, domain.Role{Name: "org-reader"})
+	svc.AssignRole(ctx, principal.ID, role.ID, "admin")
+	if _, err := svc.CreateGrant(ctx, domain.Grant{
+		RoleID: role.ID, ResourceID: "res-1", Action: "read", Effect: domain.EffectAllow, DataScope: domain.DataScopeOrgSubtree,
+	}, "admin"); err != nil {
+		t.Fatalf("create grant: %v", err)
+	}
+
+	decision, err := svc.Decide(ctx, principal.ID, "res-1", "read")
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	if !decision.Allowed || decision.DataScope != domain.DataScopeOrgSubtree {
+		t.Fatalf("decision = %+v", decision)
+	}
+	if len(decision.ScopeOrgIDs) != 3 {
+		t.Fatalf("scope orgs = %v, want 3 nodes", decision.ScopeOrgIDs)
+	}
+}
+
+func TestDecideSelfScope(t *testing.T) {
+	repo := permissiontest.NewRepository()
+	svc := NewService(repo)
+	ctx := context.Background()
+	principal, _ := svc.CreatePrincipal(ctx, domain.Principal{Name: "Eve", Kind: domain.PrincipalKindUser})
+	role, _ := svc.CreateRole(ctx, domain.Role{Name: "own-reader"})
+	svc.AssignRole(ctx, principal.ID, role.ID, "admin")
+	if _, err := svc.CreateGrant(ctx, domain.Grant{
+		RoleID: role.ID, ResourceID: "res-1", Action: "read", Effect: domain.EffectAllow, DataScope: domain.DataScopeSelf,
+	}, "admin"); err != nil {
+		t.Fatalf("create grant: %v", err)
+	}
+	decision, err := svc.Decide(ctx, principal.ID, "res-1", "read")
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	if decision.DataScope != domain.DataScopeSelf || decision.ScopeOrgIDs != nil {
+		t.Fatalf("decision = %+v", decision)
+	}
+}
+
+func TestCreateGrantRejectsUnknownDataScope(t *testing.T) {
+	repo := permissiontest.NewRepository()
+	svc := NewService(repo)
+	_, err := svc.CreateGrant(context.Background(), domain.Grant{
+		RoleID: "role-1", ResourceID: "res-1", Action: "read", Effect: domain.EffectAllow, DataScope: "tenant",
+	}, "admin")
+	if err == nil {
+		t.Fatal("expected invalid data scope error")
+	}
+}
+
+func TestHasGrantsForResource(t *testing.T) {
+	repo := permissiontest.NewRepository()
+	svc := NewService(repo)
+	ctx := context.Background()
+	principal, _ := svc.CreatePrincipal(ctx, domain.Principal{Name: "Finn", Kind: domain.PrincipalKindUser})
+	if ok, err := svc.HasGrantsForResource(ctx, principal.ID, "res-1"); err != nil || ok {
+		t.Fatalf("ok=%v err=%v, want false", ok, err)
+	}
+	role, _ := svc.CreateRole(ctx, domain.Role{Name: "reader"})
+	svc.AssignRole(ctx, principal.ID, role.ID, "admin")
+	svc.CreateGrant(ctx, domain.Grant{RoleID: role.ID, ResourceID: "res-1", Action: "read", Effect: domain.EffectAllow}, "admin")
+	if ok, err := svc.HasGrantsForResource(ctx, principal.ID, "res-1"); err != nil || !ok {
+		t.Fatalf("ok=%v err=%v, want true", ok, err)
+	}
+}

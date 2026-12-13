@@ -18,6 +18,14 @@ type Repository interface {
 	CreateGrant(ctx context.Context, g *Grant) error
 	ListGrantsByRolesAndResource(ctx context.Context, roleIDs []string, resourceID string) ([]Grant, error)
 
+	CreateOrgUnit(ctx context.Context, u *OrgUnit) error
+	GetOrgUnit(ctx context.Context, id string) (*OrgUnit, error)
+	ListOrgUnits(ctx context.Context) ([]OrgUnit, error)
+	AssignPrincipalOrg(ctx context.Context, m *PrincipalOrg) error
+	ListPrincipalOrgs(ctx context.Context, principalID string) ([]PrincipalOrg, error)
+	GetPrimaryOrgID(ctx context.Context, principalID string) (string, error)
+	ListOrgSubtreeIDs(ctx context.Context, rootID string) ([]string, error)
+
 	CreateDataScopePolicy(ctx context.Context, p *DataScopePolicy) error
 	GetDataScopePolicy(ctx context.Context, id string) (*DataScopePolicy, error)
 }

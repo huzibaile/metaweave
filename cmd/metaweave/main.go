@@ -135,6 +135,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 		appsvc.WithPackageTrust(packageKeys, cfg.RequirePackageSignature))
 	permService := permsvc.NewService(permRepo, permsvc.WithAudit(auditService))
 	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
+	// 未配置任何授权时保持兼容放行；配置授权后动作权限与数据范围立即生效。
+	docService.SetAccessResolver(permService)
 	docService.SetFieldAuthorizer(permService)
 	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService, actionsvc.WithTimeout(cfg.ActionTimeout))
 	workflowService := workflowsvc.NewService(workflowRepo, permService, auditService)

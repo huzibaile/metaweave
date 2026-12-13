@@ -81,6 +81,7 @@ type Record struct {
 	UpdatedAt  time.Time      `json:"updatedAt"`
 	CreatedBy  string         `json:"createdBy"`
 	UpdatedBy  string         `json:"updatedBy"`
+	OrgUnitID  string         `json:"orgUnitId"`
 }
 
 // BatchItem 标识一个文档及其预期版本。

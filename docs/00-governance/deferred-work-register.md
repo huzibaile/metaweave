@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **45 项**（已关闭 31 项，余 14 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 1 项、P1 3 项、P2 10 项（含 2 项部分完成，计入 P1 与 P2）。
+当前基线共 **45 项**（已关闭 34 项，余 11 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据。未关闭项优先级为 P0 0 项、P1 1 项、P2 10 项（含 1 项部分完成，计入 P2）。
 
 ## 2. 统一管理规则
 
@@ -68,7 +68,7 @@
 | DEF-007 | 批次 action 表驱动 | 可维护性 | P1 | 已关闭（S2-002） |
 | DEF-008 | 统一审计失败语义 | 契约/审计 | P0 | 已关闭（S6-003） |
 | DEF-009 | 真实认证与可信主体 | 安全 | P0 | 已关闭（S6-004/S6-008） |
-| DEF-010 | 数据范围策略运行时求值 | 安全 | P0 | 待决策 |
+| DEF-010 | 数据范围策略运行时求值 | 安全 | P0 | 已关闭（S8-002） |
 | DEF-011 | 软删除恢复与已删除记录查询 | 生命周期 | P1 | 已关闭（S3-005） |
 | DEF-012 | 软删除保留期与物理清理 | 数据治理 | P2 | 已关闭（S6-006） |
 | DEF-013 | 外部 MQ/Webhook 真实投递 | 集成 | P2 | 已关闭（S6-007） |
@@ -77,7 +77,7 @@
 | DEF-016 | 工作流定义的包版本化与跨环境同步 | 工作流 | P2 | 待决策 |
 | DEF-017 | 流程任务分配、审批路由与超时升级 | 工作流 | P2 | 待决策 |
 | DEF-018 | 文档删除后的流程实例处置 | 工作流/生命周期 | P1 | 已关闭（S3-008） |
-| DEF-019 | 文档列表、查询、排序、分页与聚合 | 查询能力 | P1 | 部分完成（S3-004：列表/查询/排序/分页；聚合、字段与数据范围权限待补） |
+| DEF-019 | 文档列表、查询、排序、分页与聚合 | 查询能力 | P1 | 已关闭（S3-004/S3-006/S7-001/S8-002） |
 | DEF-020 | 关系、主子文档与引用完整性 | 数据模型 | P1 | 已关闭（S4-002） |
 | DEF-021 | 完整公式函数与双端 golden cases | 公式 | P2 | 部分完成（后端函数库；双端待前端） |
 | DEF-022 | 通用脚本动作与长任务 Job | 动作/任务 | P2 | 待决策 |
@@ -89,7 +89,7 @@
 | DEF-028 | README 与需求追踪矩阵现状漂移 | 文档治理 | P1 | 已关闭（2026-12-11 同步 S3–S5 与执行文档索引） |
 | DEF-029 | 多租户、组织树、ABAC 与字段脱敏 | 权限演进 | P2 | 待决策 |
 | DEF-030 | 业务数据字段级读写权限与脱敏 | 安全 | P1 | 已关闭（S7-001） |
-| DEF-031 | 组织级批量权限校验 | 安全 | P1 | 待决策 |
+| DEF-031 | 组织级批量权限校验 | 安全 | P1 | 已关闭（S8-002） |
 | DEF-032 | 元数据发布校验范围澄清 | 元数据 | P2 | 已关闭（S1-003） |
 | DEF-033 | Go module 路径复审 | 发布工程 | P2 | 已关闭（S0-003） |
 | DEF-034 | 前端运行时与可视化设计器边界 | 产品/前端 | P2 | 待决策 |
@@ -203,14 +203,13 @@
 - **完成判据**：接入经评审的认证机制，主体只能来自已验证会话/令牌；伪造 header 不得覆盖身份；服务账号、匿名拒绝和审计主体有测试；安全文档和部署配置同步。
 - **关闭证据**：[S6-008](../09-execution/S6-008-oidc-jwks-authentication.md)；测试 `TestJWKSAuthenticateRS256AndES256`、`TestJWKSRejectsAndRefreshesRotation`、`TestNewJWKSAuthenticatorRejectsUnavailableEndpoint`、`TestLoadOIDCAndProductionGuard`、S6-004 的 401/伪造 header 用例；`make check` 与集成测试通过。
 
-#### DEF-010：数据范围策略运行时求值
+#### DEF-010：数据范围策略运行时求值 — 已关闭
 
 - **责任角色**：安全负责人、架构负责人、开发负责人。
+- **状态**：已关闭（S8-002，2026-12-13）。
 - **来源**：[ADR-019](../02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md)、[ADR-020](../02-architecture/adr/ADR-020-s2-crud-and-formula-engine.md)、[数据与 PostgreSQL 设计](../02-architecture/data-and-postgresql-design.md)。
-- **现状与暂缓原因**：S1 只保存策略定义，S2/S3 主要执行动作级授权，数据范围模型尚未冻结；不能阻止同一动作权限下的越权行访问。
-- **复查时机**：多用户、多组织或真实业务数据上线前；与 DEF-029 的组织模型协调。
 - **完成判据**：冻结策略模型和默认拒绝语义；CRUD、查询、批量、动作及工作流相关访问统一施加行级范围；动态 SQL 标识符白名单化、值参数化；测试覆盖允许、拒绝和跨范围访问。
-- **关闭证据**：待补。
+- **关闭证据**：[ADR-047](../02-architecture/adr/ADR-047-organization-and-row-data-scope.md)、[S8-002](../09-execution/S8-002-organization-and-data-scope.md)。单一授权点求值（`all/self/org/org_subtree`，最宽 allow 合并、deny 优先），资源首次配置授权后默认拒绝；`internal/app/document/access.go` 在 CRUD、列表、聚合、批量与动作链路统一校验，列表/聚合把范围下推 SQL；测试覆盖可见性矩阵、列表下推、批量整批拒绝、真实库组织子树。工作流实例控制面读取仍只校验动作权限，边界记录在 S8-002 §6。
 
 #### DEF-011：软删除恢复与已删除记录查询
 
@@ -262,6 +261,7 @@
 - **责任角色**：产品负责人、安全负责人、架构负责人。
 - **来源**：[ADR-019](../02-architecture/adr/ADR-019-s1-metadata-permission-kernel.md) 的非目标及 `DATA-TBD-01`。
 - **现状与暂缓原因**：完整多租户/组织树、复杂 ABAC 和字段脱敏未冻结也未实现；现有 RBAC 与字段可见性不能替代这些能力。
+- **进展**：S8-002 已交付单租户组织树、主组织与 `all/self/org/org_subtree` 行级数据范围；多租户隔离、ABAC 属性条件与跨租户共享仍未交付。
 - **复查时机**：引入多组织客户、复杂属性条件或敏感字段分级前；与 DEF-010 同步设计。
 - **完成判据**：通过需求和 ADR 冻结租户隔离、组织继承、属性求值和脱敏口径；默认拒绝及跨租户测试通过；缓存、审计、UI Schema、API 和数据库行为一致。
 - **关闭证据**：待补。
@@ -276,15 +276,12 @@
 - **完成判据**：字段级读/写/脱敏规则经 ADR 冻结；CRUD、查询、动作和 Outbox 载荷一致施加；越权读写被拒绝且有审计；测试覆盖允许、拒绝与脱敏场景。
 - **关闭证据**：[ADR-040](../02-architecture/adr/ADR-040-field-level-permissions.md)、[S7-001](../09-execution/S7-001-field-level-permissions.md)；单元、HTTP 契约与真库集成测试通过。
 
-#### DEF-031：组织级批量权限校验
+#### DEF-031：组织级批量权限校验 — 已关闭
 
 - **责任角色**：安全负责人、开发负责人。
+- **状态**：已关闭（S8-002，2026-12-13）。
 - **来源**：[S3-003](../09-execution/S3-003-document-lifecycle-and-batch.md) 遗留清单。
-- **现状与暂缓原因**：生命周期批量操作逐条执行各自守卫与审计，但没有额外的组织级批量权限检查；依赖组织模型未冻结（DATA-TBD-01）。
-- **代码证据**：`internal/app/document/service.go` 中 `Batch`。
-- **复查时机**：组织/数据范围模型冻结（DEF-010、DEF-029）后；批量操作对多组织开放前。
-- **完成判据**：批量动作的组织范围判定规则明确；跨范围批量被拒绝或有明确语义；测试覆盖允许、拒绝和部分范围场景；与数据范围求值一致。
-- **关闭证据**：待补。
+- **关闭证据**：[ADR-047](../02-architecture/adr/ADR-047-organization-and-row-data-scope.md)、[S8-002](../09-execution/S8-002-organization-and-data-scope.md)。`Service.Batch` 在逐条执行前调用 `preflightBatch`：只要任一条目不在主体数据范围，整批返回 403，不产生部分成功；范围条件与单条/列表共用同一 `AccessResolver`。测试 `TestBatchRejectsOutOfScopeItemAtomically` 覆盖跨范围整批拒绝。
 
 #### DEF-032：元数据发布校验范围澄清
 
@@ -325,14 +322,12 @@
 - **完成判据**：冻结软删除、恢复和物理删除时的实例状态与审计规则；实现一致的级联、应用服务或后台处置；测试覆盖删除、恢复、重复操作和失败回滚。
 - **关闭证据**：待补。
 
-#### DEF-019：文档列表、查询、排序、分页与聚合
+#### DEF-019：文档列表、查询、排序、分页与聚合 — 已关闭
 
 - **责任角色**：产品负责人、架构负责人、开发负责人。
+- **状态**：已关闭（S8-002，2026-12-13）。
 - **来源**：[ADR-020](../02-architecture/adr/ADR-020-s2-crud-and-formula-engine.md) 与 [S2-001](../09-execution/S2-001-crud-and-formula-engine.md) 的非目标。
-- **现状与暂缓原因**：S2 只交付最小 CRUD；S3-004 已交付通用列表（受控过滤、白名单排序、有界分页、`deleted` 范围、稳定排序），S3-006 补齐 `GET /data/{ns}/{res}/aggregate` 受控聚合（`count/sum/avg/min/max`、可选分组、数值字段校验、4000 组上限的 1000 组结果上限）。仍未交付：字段级权限、组织数据范围（DEF-010）与深分页/专用索引。
-- **复查时机**：需要聚合报表、字段级权限或组织数据范围时。
-- **完成判据**：API 支持受控过滤、排序、有界分页及经批准的聚合；字段与数据范围权限生效；JSONB 查询标识符安全、值参数化；测试覆盖稳定排序、边界、权限和执行计划风险。列表/查询/排序/分页/聚合已满足，权限部分未满足。
-- **关闭证据**：列表/查询/排序/分页：[S3-004](../09-execution/S3-004-document-list-query.md)；聚合：[S3-006](../09-execution/S3-006-document-aggregation.md) 与 [ADR-034](../02-architecture/adr/ADR-034-controlled-document-aggregation.md)；测试 `TestDocumentList`、`TestAggregateValidatesAndMapsFields`、`TestAggregateDocumentsEndpoint`、`TestDocumentAggregate`。字段级与数据范围权限待补（DEF-030、DEF-010）。
+- **关闭证据**：列表/查询/排序/分页：[S3-004](../09-execution/S3-004-document-list-query.md)；聚合：[S3-006](../09-execution/S3-006-document-aggregation.md) 与 [ADR-034](../02-architecture/adr/ADR-034-controlled-document-aggregation.md)；字段级权限与脱敏：[S7-001](../09-execution/S7-001-field-level-permissions.md)；行级数据范围：[S8-002](../09-execution/S8-002-organization-and-data-scope.md) 与 [ADR-047](../02-architecture/adr/ADR-047-organization-and-row-data-scope.md)。列表、聚合、批量与单条读写共用同一范围求值，过滤在分页前下推；测试覆盖稳定排序、边界、字段策略、范围下推与跨范围批量拒绝。深分页/专用索引仍属性能优化，不阻塞功能验收。
 
 #### DEF-020：关系、主子文档与引用完整性
 
@@ -576,6 +571,7 @@
 | 2026-12-10 | 补登 DEF-040（公式语言缺少日期时间函数）；基线更新为 40 项，P2 16 项。 | [S4-005 设备维修样板](../09-execution/S4-005-repair-ticket-sample.md) 交付记录（SLA 只能存目标分钟数）。 |
 | 2026-12-12 | 关闭 DEF-014（Outbox 多实例协调与消费者幂等）；剩余 36 项。 | [S6-002](../09-execution/S6-002-outbox-multi-instance-lease.md) 与 [ADR-030](../02-architecture/adr/ADR-030-outbox-multi-instance-lease.md) 交付。 |
 | 2026-12-12 | DEF-009 进入待验证（S6-004）：JWT Bearer 认证与 header 回退已实现，IdP/轮换/吊销待接。 | [ADR-032](../02-architecture/adr/ADR-032-http-principal-authentication.md) 与 [S6-004](../09-execution/S6-004-http-authentication.md)。 |
+| 2026-12-13 | DEF-010、DEF-019、DEF-031 关闭（S8-002）：组织树与 all/self/org/org_subtree 行级范围在文档 CRUD、列表、聚合、批量与动作链路统一生效。 | [ADR-047](../02-architecture/adr/ADR-047-organization-and-row-data-scope.md) 与 [S8-002](../09-execution/S8-002-organization-and-data-scope.md)。 |
 | 2026-12-12 | 关闭 DEF-008（统一审计失败语义）；剩余 35 项，P0 降为 2 项。 | [S6-003](../09-execution/S6-003-audit-failure-semantics.md) 与 [ADR-031](../02-architecture/adr/ADR-031-audit-failure-semantics.md) 交付；故障注入测试通过。 |
 | 2026-12-13 | DEF-019 补齐受控聚合（S3-006）；列表/查询/排序/分页/聚合已满足，字段级与数据范围权限仍待补。 | [S3-006](../09-execution/S3-006-document-aggregation.md) 与 [ADR-034](../02-architecture/adr/ADR-034-controlled-document-aggregation.md)。 |
 | 2026-12-13 | 关闭 DEF-015（保留期清理）；剩余 33 项，P2 降为 15 项。 | [S6-006](../09-execution/S6-006-data-retention.md) 与 [ADR-035](../02-architecture/adr/ADR-035-data-retention-and-purge.md) 交付；默认关闭、有界删除、真库验证与运行手册。 |

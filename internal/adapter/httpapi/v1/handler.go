@@ -41,6 +41,10 @@ type PermissionService interface {
 	AssignRole(ctx context.Context, principalID, roleID, actor string) error
 	CreateGrant(ctx context.Context, g domainperm.Grant, actor string) (*domainperm.Grant, error)
 	Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error)
+	CreateOrgUnit(ctx context.Context, name, parentID, actor string) (*domainperm.OrgUnit, error)
+	ListOrgUnits(ctx context.Context) ([]domainperm.OrgUnit, error)
+	AssignPrincipalOrg(ctx context.Context, principalID, orgUnitID string, primary bool, actor string) (*domainperm.PrincipalOrg, error)
+	ListPrincipalOrgs(ctx context.Context, principalID string) ([]domainperm.PrincipalOrg, error)
 }
 
 // DocumentServices 将文档层的依赖分组，供处理器使用。
@@ -135,6 +139,10 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 	h.router.HandleFunc("POST /role-assignments", h.assignRole)
 	h.router.HandleFunc("POST /grants", h.createGrant)
 	h.router.HandleFunc("GET /decisions", h.getDecision)
+	h.router.HandleFunc("POST /org-units", h.createOrgUnit)
+	h.router.HandleFunc("GET /org-units", h.listOrgUnits)
+	h.router.HandleFunc("POST /principals/{id}/org-units", h.assignPrincipalOrg)
+	h.router.HandleFunc("GET /principals/{id}/org-units", h.listPrincipalOrgs)
 
 	// 文档端点
 	h.registerDocumentRoutes()
@@ -358,6 +366,7 @@ func (h *Handler) createGrant(w http.ResponseWriter, r *http.Request) {
 		ResourceID string `json:"resourceId"`
 		Action     string `json:"action"`
 		Effect     string `json:"effect"`
+		DataScope  string `json:"dataScope"`
 	}
 	if !decodeOrFail(w, r, &req) {
 		return
@@ -367,6 +376,7 @@ func (h *Handler) createGrant(w http.ResponseWriter, r *http.Request) {
 		ResourceID: req.ResourceID,
 		Action:     req.Action,
 		Effect:     domainperm.Effect(req.Effect),
+		DataScope:  domainperm.DataScope(req.DataScope),
 	}
 	created, err := h.permission.CreateGrant(r.Context(), g, actor(r))
 	if err != nil {
@@ -435,6 +445,8 @@ func mapMetadataError(w http.ResponseWriter, err error) {
 
 func mapPermissionError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, permsvc.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "permission object not found")
 	case errors.Is(err, permsvc.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
 	default:
@@ -475,4 +487,55 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 type errorResponse struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+}
+
+func (h *Handler) createOrgUnit(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name     string `json:"name"`
+		ParentID string `json:"parentId"`
+	}
+	if !decodeOrFail(w, r, &req) {
+		return
+	}
+	unit, err := h.permission.CreateOrgUnit(r.Context(), req.Name, req.ParentID, actor(r))
+	if err != nil {
+		mapPermissionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, unit)
+}
+
+func (h *Handler) listOrgUnits(w http.ResponseWriter, r *http.Request) {
+	units, err := h.permission.ListOrgUnits(r.Context())
+	if err != nil {
+		mapPermissionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": units})
+}
+
+func (h *Handler) assignPrincipalOrg(w http.ResponseWriter, r *http.Request) {
+	principalID := r.PathValue("id")
+	var req struct {
+		OrgUnitID string `json:"orgUnitId"`
+		Primary   bool   `json:"primary"`
+	}
+	if !decodeOrFail(w, r, &req) {
+		return
+	}
+	m, err := h.permission.AssignPrincipalOrg(r.Context(), principalID, req.OrgUnitID, req.Primary, actor(r))
+	if err != nil {
+		mapPermissionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, m)
+}
+
+func (h *Handler) listPrincipalOrgs(w http.ResponseWriter, r *http.Request) {
+	items, err := h.permission.ListPrincipalOrgs(r.Context(), r.PathValue("id"))
+	if err != nil {
+		mapPermissionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }

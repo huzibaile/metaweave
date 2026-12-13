@@ -19,7 +19,7 @@ import (
 	"github.com/huzibaile/metaweave/internal/platform/pgerr"
 )
 
-const recordColumns = `id, resource_id, data, version, docstatus, archived_at, deleted_at, created_at, updated_at, created_by, updated_by`
+const recordColumns = `id, resource_id, data, version, docstatus, archived_at, deleted_at, created_at, updated_at, created_by, updated_by, COALESCE(org_unit_id::text, '')`
 
 // RecordRepository 使用 PostgreSQL 实现 domain.RecordRepository。
 type RecordRepository struct {
@@ -43,8 +43,8 @@ func (r *RecordRepository) Create(ctx context.Context, tableName string, record 
 		return fmt.Errorf("marshal data: %w", err)
 	}
 	_, err = dbtx.From(ctx, r.pool).Exec(ctx,
-		fmt.Sprintf(`INSERT INTO %s (id, resource_id, data, version, docstatus, created_at, updated_at, created_by, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, pgx.Identifier{tableName}.Sanitize()),
-		record.ID, record.ResourceID, dataJSON, record.Version, domain.DocStatusDraft, record.CreatedAt, record.UpdatedAt, record.CreatedBy, record.UpdatedBy,
+		fmt.Sprintf(`INSERT INTO %s (id, resource_id, data, version, docstatus, created_at, updated_at, created_by, updated_by, org_unit_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,'')::uuid)`, pgx.Identifier{tableName}.Sanitize()),
+		record.ID, record.ResourceID, dataJSON, record.Version, domain.DocStatusDraft, record.CreatedAt, record.UpdatedAt, record.CreatedBy, record.UpdatedBy, record.OrgUnitID,
 	)
 	if err != nil {
 		if pgerr.IsUniqueViolation(err) {
@@ -107,7 +107,7 @@ func (r *RecordRepository) getRecord(ctx context.Context, tableName, id string, 
 	var rec domain.Record
 	var dataJSON []byte
 	if err := row.Scan(&rec.ID, &rec.ResourceID, &dataJSON, &rec.Version, &rec.DocStatus, &rec.ArchivedAt, &rec.DeletedAt,
-		&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy); err != nil {
+		&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy, &rec.OrgUnitID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
@@ -276,7 +276,7 @@ func (r *RecordRepository) ListByOwner(ctx context.Context, tableName, ownerFiel
 		var rec domain.Record
 		var dataJSON []byte
 		if err := rows.Scan(&rec.ID, &rec.ResourceID, &dataJSON, &rec.Version, &rec.DocStatus, &rec.ArchivedAt, &rec.DeletedAt,
-			&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy); err != nil {
+			&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy, &rec.OrgUnitID); err != nil {
 			return nil, fmt.Errorf("scan owner record: %w", err)
 		}
 		data, err := unmarshalData(dataJSON)
@@ -330,6 +330,14 @@ func (r *RecordRepository) Aggregate(ctx context.Context, tableName string, opts
 	for _, filter := range opts.Filters {
 		args = append(args, filter.Column, filter.Value)
 		conditions = append(conditions, fmt.Sprintf("data->>$%d = $%d", len(args)-1, len(args)))
+	}
+	if opts.SelfPrincipal != "" {
+		args = append(args, opts.SelfPrincipal)
+		conditions = append(conditions, fmt.Sprintf("created_by = $%d", len(args)))
+	}
+	if opts.OrgUnitIDs != nil {
+		args = append(args, opts.OrgUnitIDs)
+		conditions = append(conditions, fmt.Sprintf("org_unit_id = ANY($%d::uuid[])", len(args)))
 	}
 	where := ""
 	if len(conditions) > 0 {
@@ -398,6 +406,14 @@ func (r *RecordRepository) List(ctx context.Context, tableName string, opts doma
 		args = append(args, filter.Column, filter.Value)
 		conditions = append(conditions, fmt.Sprintf("data->>$%d = $%d", len(args)-1, len(args)))
 	}
+	if opts.SelfPrincipal != "" {
+		args = append(args, opts.SelfPrincipal)
+		conditions = append(conditions, fmt.Sprintf("created_by = $%d", len(args)))
+	}
+	if opts.OrgUnitIDs != nil {
+		args = append(args, opts.OrgUnitIDs)
+		conditions = append(conditions, fmt.Sprintf("org_unit_id = ANY($%d::uuid[])", len(args)))
+	}
 	where := ""
 	if len(conditions) > 0 {
 		where = " WHERE " + strings.Join(conditions, " AND ")
@@ -431,7 +447,7 @@ func (r *RecordRepository) List(ctx context.Context, tableName string, opts doma
 		var rec domain.Record
 		var dataJSON []byte
 		if err := rows.Scan(&rec.ID, &rec.ResourceID, &dataJSON, &rec.Version, &rec.DocStatus, &rec.ArchivedAt, &rec.DeletedAt,
-			&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy); err != nil {
+			&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy, &rec.OrgUnitID); err != nil {
 			return nil, 0, fmt.Errorf("scan listed record: %w", err)
 		}
 		data, err := unmarshalData(dataJSON)

@@ -127,6 +127,22 @@ func (m *mockPermissionService) Decide(ctx context.Context, principalID, resourc
 	return m.decision, nil
 }
 
+func (m *mockPermissionService) CreateOrgUnit(ctx context.Context, name, parentID, actor string) (*domainperm.OrgUnit, error) {
+	return &domainperm.OrgUnit{ID: "org-1", Name: name, ParentID: parentID}, nil
+}
+
+func (m *mockPermissionService) ListOrgUnits(ctx context.Context) ([]domainperm.OrgUnit, error) {
+	return []domainperm.OrgUnit{{ID: "org-1"}}, nil
+}
+
+func (m *mockPermissionService) AssignPrincipalOrg(ctx context.Context, principalID, orgUnitID string, primary bool, actor string) (*domainperm.PrincipalOrg, error) {
+	return &domainperm.PrincipalOrg{PrincipalID: principalID, OrgUnitID: orgUnitID, Primary: primary}, nil
+}
+
+func (m *mockPermissionService) ListPrincipalOrgs(ctx context.Context, principalID string) ([]domainperm.PrincipalOrg, error) {
+	return []domainperm.PrincipalOrg{{PrincipalID: principalID, OrgUnitID: "org-1"}}, nil
+}
+
 type mockActionService struct {
 	executions []*domainaction.Execution
 	events     []domainaction.Event
@@ -284,5 +300,35 @@ func TestOutboxDeadLetterEndpoints(t *testing.T) {
 	handler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d: %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestCreateOrgUnitEndpoint(t *testing.T) {
+	mock := &mockPermissionService{}
+	handler := NewHandler(Services{Permission: mock})
+	req := httptest.NewRequest(http.MethodPost, "/org-units", strings.NewReader(`{"name":"总部","parentId":""}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), "org-1") {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+func TestCreateGrantAcceptsDataScope(t *testing.T) {
+	mock := &mockPermissionService{}
+	handler := NewHandler(Services{Permission: mock})
+	req := httptest.NewRequest(http.MethodPost, "/grants", strings.NewReader(`{"roleId":"r1","resourceId":"res1","action":"read","effect":"allow","dataScope":"org_subtree"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body)
+	}
+	if len(mock.grants) != 1 || mock.grants[0].DataScope != domainperm.DataScopeOrgSubtree {
+		t.Fatalf("grant = %+v", mock.grants)
 	}
 }

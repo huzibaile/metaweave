@@ -217,7 +217,8 @@ func (a *SchemaApplier) createPhysicalTable(ctx context.Context, tableName strin
 	sb.WriteString("created_at TIMESTAMPTZ NOT NULL DEFAULT now(),")
 	sb.WriteString("updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),")
 	sb.WriteString("created_by TEXT NOT NULL DEFAULT '',")
-	sb.WriteString("updated_by TEXT NOT NULL DEFAULT ''")
+	sb.WriteString("updated_by TEXT NOT NULL DEFAULT '',")
+	sb.WriteString("org_unit_id UUID")
 	sb.WriteString(")")
 
 	if _, err := dbtx.From(ctx, a.pool).Exec(ctx, sb.String()); err != nil {

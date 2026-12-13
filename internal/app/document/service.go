@@ -35,6 +35,7 @@ var (
 	ErrActorRequired      = errors.New("actor required")
 	ErrDuplicateValue     = errors.New("duplicate field value")
 	ErrFieldForbidden     = errors.New("field access denied")
+	ErrForbidden          = errors.New("access denied")
 )
 
 // MaxBatchSize 限制单次批量请求的大小。
@@ -70,6 +71,7 @@ type LifecycleListener interface {
 
 // Service 处理业务文档的 CRUD 与生命周期。
 type Service struct {
+	access    AccessResolver
 	schema    domain.SchemaRepository
 	records   domain.RecordRepository
 	audit     AuditWriter
@@ -117,6 +119,16 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 	if err != nil {
 		return nil, err
 	}
+	if _, _, err := s.accessFor(ctx, table.ResourceID, "document.create", input.Actor); err != nil {
+		return nil, err
+	}
+	orgUnitID := ""
+	if s.access != nil {
+		orgUnitID, err = s.access.PrimaryOrgID(ctx, input.Actor)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rec := &domain.Record{
 		ID:         masterID,
 		ResourceID: table.ResourceID,
@@ -126,6 +138,7 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 		UpdatedAt:  now,
 		CreatedBy:  input.Actor,
 		UpdatedBy:  input.Actor,
+		OrgUnitID:  orgUnitID,
 	}
 	if err := s.runInTx(ctx, func(ctx context.Context) error {
 		if err := s.records.Create(ctx, table.TableName, rec); err != nil {
@@ -383,6 +396,9 @@ func (s *Service) Get(ctx context.Context, table *domain.ResourceTable, id strin
 	if rec == nil {
 		return nil, ErrRecordNotFound
 	}
+	if err := s.requireVisible(ctx, table, rec, "document.read", domain.PrincipalFromContext(ctx)); err != nil {
+		return nil, err
+	}
 	if err := s.attachChildren(ctx, table, rec); err != nil {
 		return nil, err
 	}
@@ -411,6 +427,9 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 	}
 	if rec.IsArchived() {
 		return nil, ErrArchived
+	}
+	if err := s.requireVisible(ctx, table, rec, "document.update", input.Actor); err != nil {
+		return nil, err
 	}
 	if rec.DocStatus != domain.DocStatusDraft {
 		return nil, fmt.Errorf("%w: only draft documents can be edited", ErrInvalidState)
@@ -504,6 +523,9 @@ func (s *Service) transition(ctx context.Context, table *domain.ResourceTable, i
 	if rec.IsArchived() {
 		return nil, ErrArchived
 	}
+	if err := s.requireVisible(ctx, table, rec, "document.update", actor); err != nil {
+		return nil, err
+	}
 	if rec.DocStatus != from {
 		return nil, fmt.Errorf("%w: current status %d", ErrInvalidState, rec.DocStatus)
 	}
@@ -532,6 +554,9 @@ func (s *Service) Archive(ctx context.Context, table *domain.ResourceTable, id s
 	if rec.IsArchived() {
 		return nil, ErrArchived
 	}
+	if err := s.requireVisible(ctx, table, rec, "document.update", actor); err != nil {
+		return nil, err
+	}
 	if rec.DocStatus == domain.DocStatusDraft {
 		return nil, fmt.Errorf("%w: draft documents cannot be archived", ErrInvalidState)
 	}
@@ -546,6 +571,9 @@ func (s *Service) Unarchive(ctx context.Context, table *domain.ResourceTable, id
 	}
 	if !rec.IsArchived() {
 		return nil, fmt.Errorf("%w: document is not archived", ErrInvalidState)
+	}
+	if err := s.requireVisible(ctx, table, rec, "document.update", actor); err != nil {
+		return nil, err
 	}
 	return s.setArchived(ctx, table, rec, false, expected, actor, "document.unarchive")
 }
@@ -562,6 +590,9 @@ func (s *Service) Restore(ctx context.Context, table *domain.ResourceTable, id s
 	}
 	if !rec.IsDeleted() {
 		return nil, fmt.Errorf("%w: document is not deleted", ErrInvalidState)
+	}
+	if err := s.requireVisible(ctx, table, rec, "document.restore", actor); err != nil {
+		return nil, err
 	}
 	if version != 0 && rec.Version != version {
 		return nil, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, version)
@@ -636,6 +667,9 @@ func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, a
 	}
 	if rec.IsArchived() {
 		return ErrArchived
+	}
+	if err := s.requireVisible(ctx, table, rec, "document.delete", actor); err != nil {
+		return err
 	}
 	if rec.DocStatus == domain.DocStatusSubmitted {
 		return fmt.Errorf("%w: submitted documents must be cancelled before deletion", ErrInvalidState)
@@ -772,6 +806,9 @@ func (s *Service) List(ctx context.Context, table *domain.ResourceTable, query d
 	if err != nil {
 		return nil, err
 	}
+	if err := s.applyScope(ctx, table, "document.read", domain.PrincipalFromContext(ctx), &opts.OrgUnitIDs, &opts.SelfPrincipal); err != nil {
+		return nil, err
+	}
 	items, total, err := s.records.List(ctx, table.TableName, opts)
 	if err != nil {
 		return nil, err
@@ -793,6 +830,9 @@ func (s *Service) Aggregate(ctx context.Context, table *domain.ResourceTable, qu
 	}
 	opts, err := normaliseAggregateQuery(table, query)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.applyScope(ctx, table, "document.read", domain.PrincipalFromContext(ctx), &opts.OrgUnitIDs, &opts.SelfPrincipal); err != nil {
 		return nil, err
 	}
 	rows, err := s.records.Aggregate(ctx, table.TableName, opts)
@@ -948,6 +988,11 @@ func (s *Service) Batch(ctx context.Context, table *domain.ResourceTable, action
 	run, ok := s.batchActions()[action]
 	if !ok {
 		return nil, fmt.Errorf("%w: unknown batch action %q", ErrInvalidBatchAction, action)
+	}
+	// 批量操作先做一次范围预检：任一条目越权时整批拒绝，
+	// 避免出现部分成功、部分越权的混合结果（ADR-019/021 的批量语义）。
+	if err := s.preflightBatch(ctx, table, action, items, actor); err != nil {
+		return nil, err
 	}
 	results := make([]domain.BatchResult, 0, len(items))
 	for _, item := range items {
