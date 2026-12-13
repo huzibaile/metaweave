@@ -58,9 +58,10 @@ allow + deny                -> deny 优先
 |------|------|
 | 权限决策 | `internal/app/permission/service_test.go`：子树、self、非法范围、HasGrants |
 | 文档范围 | `internal/app/document/access_test.go`：可见性矩阵、创建归属、self 拒绝、列表下推、动作拒绝、批量整批拒绝、解析器失败 |
+| 工作流入口 | `internal/app/workflow/service_test.go`：启动/流转遇到越权文档时中止 |
 | HTTP 契约 | `internal/adapter/httpapi/v1/handler_test.go`：组织创建、grant dataScope |
 | 真实数据库 | `internal/adapter/postgres/integration/org_scope_integration_test.go`：组织树、主组织、子树、范围持久化；2026-12-13 在本地 PostgreSQL 16 执行 `go test -tags=integration ./internal/adapter/postgres/integration` 全绿 |
-| 静态检查 | `make test vet` 通过 |
+| 静态检查 | `make check` 通过 |
 
 ## 5. 兼容与运维
 
