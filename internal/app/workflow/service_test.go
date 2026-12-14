@@ -18,6 +18,7 @@ type fakeRepo struct {
 	idsByKey   map[string]string
 	failUpdate bool
 	created    int
+	tasks      map[string]*domain.Task
 }
 
 func newFakeRepo() *fakeRepo {
@@ -508,5 +509,143 @@ func TestTransitionChecksDocumentDataScope(t *testing.T) {
 	}
 	if access.calls != 1 {
 		t.Fatalf("calls = %d", access.calls)
+	}
+}
+
+func (f *fakeRepo) CreateTask(ctx context.Context, t *domain.Task) error {
+	if f.tasks == nil {
+		f.tasks = map[string]*domain.Task{}
+	}
+	key := t.InstanceID + "\x00" + t.State
+	if _, ok := f.tasks[key]; ok {
+		return domain.ErrTaskRequired
+	}
+	f.tasks[key] = t
+	return nil
+}
+
+func (f *fakeRepo) GetTask(ctx context.Context, instanceID, state string) (*domain.Task, error) {
+	if f.tasks == nil {
+		return nil, nil
+	}
+	return f.tasks[instanceID+"\x00"+state], nil
+}
+
+func (f *fakeRepo) ListOpenTasks(ctx context.Context, limit int) ([]domain.Task, error) {
+	out := make([]domain.Task, 0, len(f.tasks))
+	for _, t := range f.tasks {
+		out = append(out, *t)
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) EscalateTask(ctx context.Context, id, permission string, at time.Time) error {
+	for _, t := range f.tasks {
+		if t.ID == id {
+			t.RequiredPermission = permission
+			t.EscalatedAt = &at
+			return nil
+		}
+	}
+	return domain.ErrTaskNotFound
+}
+
+func (f *fakeRepo) CompleteTask(ctx context.Context, instanceID, state string) error {
+	delete(f.tasks, instanceID+"\x00"+state)
+	return nil
+}
+
+func taskDefinition() domain.Definition {
+	def := testDefinition()
+	def.States[1].AssigneePermission = "article.review"
+	def.States[1].TimeoutMinutes = 1
+	def.States[1].EscalatePermission = "article.escalated"
+	return def
+}
+
+func TestTaskAssignedAndCompletedOnTransition(t *testing.T) {
+	repo := newFakeRepo()
+	decider := &fakeDecider{allow: map[string]bool{
+		"article.submit": true, "article.review": true, "article.approve": true, "article.escalated": true,
+	}}
+	svc := NewService(repo, decider, &fakeAudit{})
+	def, err := svc.RegisterDefinition(context.Background(), taskDefinition(), "admin")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	inst, err := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if len(repo.tasks) != 0 {
+		t.Fatalf("initial state must not create a task: %+v", repo.tasks)
+	}
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	task, err := repo.GetTask(context.Background(), inst.ID, "review")
+	if err != nil || task == nil {
+		t.Fatalf("task not created: %v", err)
+	}
+	if task.RequiredPermission != "article.review" || task.DueAt == nil {
+		t.Fatalf("unexpected task: %+v", task)
+	}
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "approve", "admin", ""); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if len(repo.tasks) != 0 {
+		t.Fatalf("task must be removed after leaving state: %+v", repo.tasks)
+	}
+}
+
+func TestTransitionRequiresOpenTask(t *testing.T) {
+	repo := newFakeRepo()
+	decider := &fakeDecider{allow: map[string]bool{"article.submit": true, "article.approve": true}}
+	svc := NewService(repo, decider, &fakeAudit{})
+	def, err := svc.RegisterDefinition(context.Background(), taskDefinition(), "admin")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	inst, err := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	delete(repo.tasks, inst.ID+"\x00review")
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "approve", "admin", ""); !errors.Is(err, domain.ErrTaskRequired) {
+		t.Fatalf("want ErrTaskRequired, got %v", err)
+	}
+}
+
+func TestEscalateOverdueTaskChangesPermission(t *testing.T) {
+	repo := newFakeRepo()
+	decider := &fakeDecider{allow: map[string]bool{"article.submit": true}}
+	svc := NewService(repo, decider, &fakeAudit{})
+	def, err := svc.RegisterDefinition(context.Background(), taskDefinition(), "admin")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	inst, err := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	task := repo.tasks[inst.ID+"\x00review"]
+	past := time.Now().Add(-time.Minute)
+	task.DueAt = &past
+
+	count, err := svc.EscalateOverdue(context.Background(), 10)
+	if err != nil || count != 1 {
+		t.Fatalf("escalate = %d, %v", count, err)
+	}
+	if task.RequiredPermission != "article.escalated" || task.EscalatedAt == nil {
+		t.Fatalf("task not escalated: %+v", task)
+	}
+	if count, err := svc.EscalateOverdue(context.Background(), 10); err != nil || count != 0 {
+		t.Fatalf("second escalation = %d, %v", count, err)
 	}
 }

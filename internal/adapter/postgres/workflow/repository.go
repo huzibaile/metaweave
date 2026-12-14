@@ -362,3 +362,85 @@ func (r *Repository) ListHistory(ctx context.Context, instanceID string) ([]doma
 	}
 	return out, rows.Err()
 }
+
+const taskColumns = "id, instance_id, resource_id, document_id, state, required_permission, escalate_permission, due_at, escalated_at, created_at, updated_at"
+
+// CreateTask 创建一条待办任务；同一实例同一状态只允许一条。
+func (r *Repository) CreateTask(ctx context.Context, t *domain.Task) error {
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx, `
+		INSERT INTO mw_workflow_task (id, instance_id, resource_id, document_id, state, required_permission, escalate_permission, due_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		t.ID, t.InstanceID, t.ResourceID, t.DocumentID, t.State, t.RequiredPermission, t.EscalatePermission, t.DueAt, t.CreatedAt, t.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("insert workflow task: %w", err)
+	}
+	return nil
+}
+
+// GetTask 返回实例在某状态下的待办任务。
+func (r *Repository) GetTask(ctx context.Context, instanceID, state string) (*domain.Task, error) {
+	var t domain.Task
+	err := dbtx.From(ctx, r.pool).QueryRow(ctx, `SELECT `+taskColumns+`
+		FROM mw_workflow_task WHERE instance_id=$1 AND state=$2`, instanceID, state,
+	).Scan(&t.ID, &t.InstanceID, &t.ResourceID, &t.DocumentID, &t.State, &t.RequiredPermission, &t.EscalatePermission, &t.DueAt, &t.EscalatedAt, &t.CreatedAt, &t.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get workflow task: %w", err)
+	}
+	return &t, nil
+}
+
+// ListOpenTasks 返回全部待办任务，供任务箱与超时扫描使用。
+func (r *Repository) ListOpenTasks(ctx context.Context, limit int) ([]domain.Task, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx, `SELECT `+taskColumns+`
+		FROM mw_workflow_task ORDER BY COALESCE(due_at, created_at), id LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow tasks: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.Task
+	for rows.Next() {
+		var t domain.Task
+		if err := rows.Scan(&t.ID, &t.InstanceID, &t.ResourceID, &t.DocumentID, &t.State, &t.RequiredPermission, &t.EscalatePermission, &t.DueAt, &t.EscalatedAt, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan workflow task: %w", err)
+		}
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate workflow tasks: %w", err)
+	}
+	return out, nil
+}
+
+// EscalateTask 将到期任务切换为升级后的权限动作。
+func (r *Repository) EscalateTask(ctx context.Context, id, permission string, at time.Time) error {
+	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx, `
+		UPDATE mw_workflow_task
+		SET required_permission=$1, escalated_at=$2, updated_at=$2
+		WHERE id=$3 AND escalated_at IS NULL`,
+		permission, at, id,
+	)
+	if err != nil {
+		return fmt.Errorf("escalate workflow task: %w", err)
+	}
+	if cmd.RowsAffected() == 0 {
+		return domain.ErrTaskNotFound
+	}
+	return nil
+}
+
+// CompleteTask 删除已流转离开状态的任务。
+func (r *Repository) CompleteTask(ctx context.Context, instanceID, state string) error {
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx, `
+		DELETE FROM mw_workflow_task WHERE instance_id=$1 AND state=$2`, instanceID, state)
+	if err != nil {
+		return fmt.Errorf("complete workflow task: %w", err)
+	}
+	return nil
+}

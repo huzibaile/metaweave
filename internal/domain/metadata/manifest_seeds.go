@@ -57,9 +57,12 @@ type ManifestWorkflow struct {
 
 // ManifestWorkflowState 声明 seed 工作流的一个状态。
 type ManifestWorkflowState struct {
-	Code  string `json:"code"`
-	Name  string `json:"name,omitempty"`
-	Final bool   `json:"final,omitempty"`
+	Code               string `json:"code"`
+	Name               string `json:"name,omitempty"`
+	Final              bool   `json:"final,omitempty"`
+	AssigneePermission string `json:"assigneePermission,omitempty"`
+	TimeoutMinutes     int    `json:"timeoutMinutes,omitempty"`
+	EscalatePermission string `json:"escalatePermission,omitempty"`
 }
 
 // ManifestWorkflowTransition 声明一次由操作驱动的状态变更。

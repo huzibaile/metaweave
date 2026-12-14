@@ -23,4 +23,10 @@ type Repository interface {
 	AppendHistory(ctx context.Context, h *History, idempotencyKey string) error
 	GetHistoryByKey(ctx context.Context, instanceID, idempotencyKey string) (*History, error)
 	ListHistory(ctx context.Context, instanceID string) ([]History, error)
+
+	CreateTask(ctx context.Context, t *Task) error
+	GetTask(ctx context.Context, instanceID, state string) (*Task, error)
+	ListOpenTasks(ctx context.Context, limit int) ([]Task, error)
+	EscalateTask(ctx context.Context, id, permission string, at time.Time) error
+	CompleteTask(ctx context.Context, instanceID, state string) error
 }

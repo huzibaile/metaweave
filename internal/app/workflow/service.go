@@ -138,6 +138,9 @@ func (s *Service) Start(ctx context.Context, workflowID, documentID, actor strin
 		if err := s.repo.CreateInstance(ctx, &inst); err != nil {
 			return err
 		}
+		if err := s.createTask(ctx, *def, &inst, inst.CurrentState, actor, now); err != nil {
+			return err
+		}
 		return s.writeAudit(ctx, actor, "workflow.start", def.ResourceID, documentID, nil, map[string]any{
 			"instanceId": inst.ID,
 			"state":      inst.CurrentState,
@@ -201,6 +204,9 @@ func (s *Service) Transition(ctx context.Context, instanceID, action, actor, ide
 	if !ok {
 		return nil, nil, fmt.Errorf("%w: %q from %q", domain.ErrInvalidTransition, action, inst.CurrentState)
 	}
+	if err := s.enforceTask(ctx, *def, inst, actor); err != nil {
+		return nil, nil, err
+	}
 	if err := s.authorize(ctx, actor, def.ResourceID, tr.Permission); err != nil {
 		return nil, nil, err
 	}
@@ -211,6 +217,7 @@ func (s *Service) Transition(ctx context.Context, instanceID, action, actor, ide
 	}
 
 	now := s.now()
+	fromState := inst.CurrentState
 	history := domain.History{
 		ID:         id.New(),
 		InstanceID: inst.ID,
@@ -221,14 +228,20 @@ func (s *Service) Transition(ctx context.Context, instanceID, action, actor, ide
 		CreatedAt:  now,
 	}
 	err = s.runInTx(ctx, func(ctx context.Context) error {
-		if err := s.repo.UpdateInstanceState(ctx, inst.ID, inst.CurrentState, tr.To, inst.Version, now); err != nil {
+		if err := s.repo.UpdateInstanceState(ctx, inst.ID, fromState, tr.To, inst.Version, now); err != nil {
 			return err
 		}
 		if err := s.repo.AppendHistory(ctx, &history, idempotencyKey); err != nil {
 			return err
 		}
+		if err := s.repo.CompleteTask(ctx, inst.ID, fromState); err != nil {
+			return err
+		}
+		if err := s.createTask(ctx, *def, inst, tr.To, actor, now); err != nil {
+			return err
+		}
 		return s.writeAudit(ctx, actor, "workflow.transition", def.ResourceID, inst.DocumentID,
-			map[string]any{"state": inst.CurrentState},
+			map[string]any{"state": fromState},
 			map[string]any{"state": tr.To, "action": action, "instanceId": inst.ID},
 		)
 	})
@@ -356,6 +369,104 @@ func (s *Service) authorize(ctx context.Context, principalID, resourceID, permis
 		return fmt.Errorf("%w: permission %q", ErrForbidden, permission)
 	}
 	return nil
+}
+
+// enforceTask 在离开有待办策略的状态前校验任务存在且操作者
+// 持有任务当前要求的权限。升级后要求的是升级权限。
+func (s *Service) enforceTask(ctx context.Context, def domain.Definition, inst *domain.Instance, actor string) error {
+	state, ok := def.StateByCode(inst.CurrentState)
+	if !ok || state.AssigneePermission == "" {
+		return nil
+	}
+	task, err := s.repo.GetTask(ctx, inst.ID, inst.CurrentState)
+	if err != nil {
+		return err
+	}
+	if task == nil {
+		return fmt.Errorf("%w: state %q", domain.ErrTaskRequired, inst.CurrentState)
+	}
+	if err := s.authorize(ctx, actor, task.ResourceID, task.RequiredPermission); err != nil {
+		return err
+	}
+	return nil
+}
+
+// createTask 在进入有待办策略的状态时生成唯一任务。
+func (s *Service) createTask(ctx context.Context, def domain.Definition, inst *domain.Instance, stateCode, actor string, now time.Time) error {
+	state, ok := def.StateByCode(stateCode)
+	if !ok || state.AssigneePermission == "" {
+		return nil
+	}
+	task := domain.Task{
+		ID:                 id.New(),
+		InstanceID:         inst.ID,
+		ResourceID:         def.ResourceID,
+		DocumentID:         inst.DocumentID,
+		State:              stateCode,
+		RequiredPermission: state.AssigneePermission,
+		EscalatePermission: state.EscalatePermission,
+		CreatedAt:          now,
+		UpdatedAt:          now,
+	}
+	if state.TimeoutMinutes > 0 {
+		due := now.Add(time.Duration(state.TimeoutMinutes) * time.Minute)
+		task.DueAt = &due
+	}
+	if err := s.repo.CreateTask(ctx, &task); err != nil {
+		return err
+	}
+	return s.writeAudit(ctx, actor, "workflow.task.assign", def.ResourceID, inst.DocumentID, nil, map[string]any{
+		"taskId": task.ID, "state": stateCode, "permission": task.RequiredPermission,
+	})
+}
+
+// ListMyTasks 返回当前主体有权处理的待办任务。
+func (s *Service) ListMyTasks(ctx context.Context, principalID string, limit int) ([]domain.Task, error) {
+	tasks, err := s.repo.ListOpenTasks(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Task, 0, len(tasks))
+	for _, task := range tasks {
+		if s.permission == nil {
+			continue
+		}
+		decision, err := s.permission.Decide(ctx, principalID, task.ResourceID, task.RequiredPermission)
+		if err != nil {
+			return nil, err
+		}
+		if decision.Allowed {
+			out = append(out, task)
+		}
+	}
+	return out, nil
+}
+
+// EscalateOverdue 把已到期且尚未升级的任务切换到升级权限。
+// 返回本轮实际升级的任务数，供定时任务记录。
+func (s *Service) EscalateOverdue(ctx context.Context, limit int) (int, error) {
+	tasks, err := s.repo.ListOpenTasks(ctx, limit)
+	if err != nil {
+		return 0, err
+	}
+	now := s.now()
+	escalated := 0
+	for _, task := range tasks {
+		if task.EscalatedAt != nil || task.DueAt == nil || task.EscalatePermission == "" || now.Before(*task.DueAt) {
+			continue
+		}
+		if err := s.repo.EscalateTask(ctx, task.ID, task.EscalatePermission, now); err != nil {
+			return escalated, err
+		}
+		if err := s.writeAudit(ctx, "system", "workflow.task.escalate", task.ResourceID, task.DocumentID,
+			map[string]any{"permission": task.RequiredPermission},
+			map[string]any{"taskId": task.ID, "permission": task.EscalatePermission, "state": task.State},
+		); err != nil {
+			return escalated, err
+		}
+		escalated++
+	}
+	return escalated, nil
 }
 
 // writeAudit 在调用方的事务内记录一次管理动作；审计失败返回

@@ -92,7 +92,11 @@ func (s *Sink) UpsertWorkflow(ctx context.Context, resourceID string, seed domai
 		InitialState: seed.InitialState,
 	}
 	for _, st := range seed.States {
-		def.States = append(def.States, domainwf.State{Code: st.Code, Name: st.Name, Final: st.Final})
+		def.States = append(def.States, domainwf.State{
+			Code: st.Code, Name: st.Name, Final: st.Final,
+			AssigneePermission: st.AssigneePermission, TimeoutMinutes: st.TimeoutMinutes,
+			EscalatePermission: st.EscalatePermission,
+		})
 	}
 	for _, tr := range seed.Transitions {
 		def.Transitions = append(def.Transitions, domainwf.Transition{
