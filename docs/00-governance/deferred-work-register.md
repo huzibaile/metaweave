@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **47 项**（已关闭 35 项，余 12 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据，S6-011 补登 embedding 提供方选型，S6-012 关闭 AI 工具执行并补登异步慢任务。未关闭项优先级为 P0 0 项、P1 0 项、P2 12 项。
+当前基线共 **47 项**（已关闭 36 项，余 11 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据，S6-011 补登 embedding 提供方选型，S6-012 关闭 AI 工具执行并补登异步慢任务。未关闭项优先级为 P0 0 项、P1 0 项、P2 11 项。
 
 ## 2. 统一管理规则
 
@@ -74,7 +74,7 @@
 | DEF-013 | 外部 MQ/Webhook 真实投递 | 集成 | P2 | 已关闭（S6-007） |
 | DEF-014 | Outbox 多实例协调与消费者幂等 | 可靠性 | P1 | 已关闭（S6-002） |
 | DEF-015 | 审计、执行记录与 Outbox 保留策略 | 数据治理 | P2 | 已关闭（S6-006） |
-| DEF-016 | 工作流定义的包版本化与跨环境同步 | 工作流 | P2 | 待决策 |
+| DEF-016 | 工作流定义的包版本化与跨环境同步 | 工作流 | P2 | 已关闭（S3-012 定义版本化） |
 | DEF-017 | 流程任务分配、审批路由与超时升级 | 工作流 | P2 | 待决策 |
 | DEF-018 | 文档删除后的流程实例处置 | 工作流/生命周期 | P1 | 已关闭（S3-008） |
 | DEF-019 | 文档列表、查询、排序、分页与聚合 | 查询能力 | P1 | 已关闭（S3-004/S3-006/S7-001/S8-002） |
@@ -301,10 +301,10 @@
 
 - **责任角色**：架构负责人、产品负责人、开发负责人。
 - **来源**：[ADR-022](../02-architecture/adr/ADR-022-s3-workflow-and-state-machine.md)。
-- **现状与暂缓原因**：流程定义不进入包发布快照，跨环境需要额外注册；流程版本化需求明确前，暂不改变 S2 发布契约。
+- **现状与暂缓原因**：原实现升级时原地替换流程定义，运行实例语义可能漂移；无版本标识，跨环境回滚不可比较。
 - **复查时机**：需要包级流程版本、跨环境可重复交付或流程回滚时。
 - **完成判据**：流程定义、版本、兼容和发布语义进入已接受 ADR；包导入导出及升级可重复；运行实例绑定明确版本；迁移、回滚和跨环境测试通过。
-- **关闭证据**：待补。
+- **关闭证据**：[ADR-050](../02-architecture/adr/ADR-050-workflow-definition-versioning.md) 与 [S3-012](../09-execution/S3-012-workflow-definition-versioning.md)。定义不可变追加，`active` 单版本；实例持久化 `workflow_version`；包内容相同不产生新版本。测试 `TestStartBindsDefinitionVersion`、`TestDefinitionContentEqualIgnoresIdentityAndTimestamps`，`make check` 通过。
 
 #### DEF-017：流程任务分配、审批路由与超时升级
 
@@ -616,5 +616,6 @@
 | 2026-12-13 | 关闭 DEF-041（设计态 AI 草案、四眼审批与安装发布）。 | [S6-010](../09-execution/S6-010-ai-design-draft-approval.md) 与 [ADR-046](../02-architecture/adr/ADR-046-ai-design-draft-approval.md) 交付；AI-001 设计态链路补齐。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |
+| 2026-12-14 | 关闭 DEF-016（流程定义不可变版本与包内同步），基线 47 项、已关闭 36、余 11（P0 0、P1 0、P2 11）。 | [ADR-050](../02-architecture/adr/ADR-050-workflow-definition-versioning.md) 与 [S3-012](../09-execution/S3-012-workflow-definition-versioning.md)；版本迁移、实例绑定与幂等种子测试通过。 |
 | 2026-12-14 | 关闭 DEF-042（AI 工具执行与告警闭环），新增 DEF-049（异步慢任务/评测趋势）；基线 47 项，已关闭 35，余 12（P0 0、P1 0、P2 12）。 | [S6-012](../09-execution/S6-012-ai-tool-execution.md) 与 [ADR-049](../02-architecture/adr/ADR-049-ai-tool-execution.md)；白名单工具、限额、指标/告警与降级记录测试通过。 |
 | 2026-12-10 | 关闭 DEF-037（包内权限与工作流种子分发）；剩余 36 项。 | [S4-003](../09-execution/S4-003-package-seeds.md) 与 [ADR-026](../02-architecture/adr/ADR-026-s4-package-seeds.md) 交付。 |

@@ -29,6 +29,12 @@ func newFakeRepo() *fakeRepo {
 	}
 }
 
+func (f *fakeRepo) CreateDefinitionVersion(ctx context.Context, d *domain.Definition, previousID string) error {
+	delete(f.defs, previousID)
+	f.defs[d.ID] = d
+	return nil
+}
+
 func (f *fakeRepo) CreateDefinition(ctx context.Context, d *domain.Definition) error {
 	for _, existing := range f.defs {
 		if existing.ResourceID == d.ResourceID && existing.LogicalID == d.LogicalID {
@@ -271,6 +277,27 @@ func TestStartIsIdempotent(t *testing.T) {
 	}
 	if second.ID != first.ID || repo.created != 1 {
 		t.Fatalf("expected the same instance, got %+v (created=%d)", second, repo.created)
+	}
+}
+
+func TestStartBindsDefinitionVersion(t *testing.T) {
+	svc, repo, _, _ := newTestService(t)
+	registered, err := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	if err != nil {
+		t.Fatalf("register definition: %v", err)
+	}
+	if registered.Version != 1 {
+		t.Fatalf("first version = %d, want 1", registered.Version)
+	}
+	inst, err := svc.Start(context.Background(), registered.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if inst.WorkflowVersion != 1 {
+		t.Fatalf("instance workflowVersion = %d, want 1", inst.WorkflowVersion)
+	}
+	if got := repo.instances[inst.ID].WorkflowVersion; got != 1 {
+		t.Fatalf("persisted workflowVersion = %d, want 1", got)
 	}
 }
 

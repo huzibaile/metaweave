@@ -116,11 +116,37 @@ func (s *Sink) UpsertWorkflow(ctx context.Context, resourceID string, seed domai
 		}
 		return nil
 	}
-	def.ID = existing.ID
-	def.CreatedAt = existing.CreatedAt
-	def.CreatedBy = existing.CreatedBy
-	if err := s.workflows.UpdateDefinition(ctx, &def); err != nil {
-		return fmt.Errorf("update seed workflow %q: %w", seed.LogicalID, err)
+	if definitionContentEqual(*existing, def) {
+		return nil
+	}
+	def.ID = id.New()
+	def.Version = existing.Version + 1
+	def.CreatedAt = s.now()
+	def.CreatedBy = actor
+	if err := s.workflows.CreateDefinitionVersion(ctx, &def, existing.ID); err != nil {
+		return fmt.Errorf("version seed workflow %q: %w", seed.LogicalID, err)
 	}
 	return nil
+}
+
+// definitionContentEqual 忽略标识与时间字段，只比较可发布内容。
+// 包重复安装相同定义时不产生新版本，保证跨环境导入幂等。
+func definitionContentEqual(a, b domainwf.Definition) bool {
+	if a.Name != b.Name || a.InitialState != b.InitialState {
+		return false
+	}
+	if len(a.States) != len(b.States) || len(a.Transitions) != len(b.Transitions) {
+		return false
+	}
+	for i := range a.States {
+		if a.States[i] != b.States[i] {
+			return false
+		}
+	}
+	for i := range a.Transitions {
+		if a.Transitions[i] != b.Transitions[i] {
+			return false
+		}
+	}
+	return true
 }

@@ -8,10 +8,10 @@ import (
 // Repository 持久化工作流定义、实例和历史。
 type Repository interface {
 	CreateDefinition(ctx context.Context, d *Definition) error
+	CreateDefinitionVersion(ctx context.Context, d *Definition, previousID string) error
 	GetDefinition(ctx context.Context, id string) (*Definition, error)
 	GetDefinitionByResourceLogical(ctx context.Context, resourceID, logicalID string) (*Definition, error)
 	ListDefinitionsByResource(ctx context.Context, resourceID string) ([]Definition, error)
-	UpdateDefinition(ctx context.Context, d *Definition) error
 
 	CreateInstance(ctx context.Context, i *Instance) error
 	GetInstance(ctx context.Context, id string) (*Instance, error)

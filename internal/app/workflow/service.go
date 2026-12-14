@@ -74,6 +74,9 @@ func (s *Service) RegisterDefinition(ctx context.Context, def domain.Definition,
 		return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
 	def.ID = id.New()
+	if def.Version == 0 {
+		def.Version = 1
+	}
 	def.CreatedAt = s.now()
 	def.CreatedBy = actor
 
@@ -121,14 +124,15 @@ func (s *Service) Start(ctx context.Context, workflowID, documentID, actor strin
 
 	now := s.now()
 	inst := domain.Instance{
-		ID:           id.New(),
-		WorkflowID:   def.ID,
-		DocumentID:   documentID,
-		CurrentState: def.InitialState,
-		Version:      1,
-		CreatedAt:    now,
-		UpdatedAt:    now,
-		CreatedBy:    actor,
+		ID:              id.New(),
+		WorkflowID:      def.ID,
+		WorkflowVersion: def.Version,
+		DocumentID:      documentID,
+		CurrentState:    def.InitialState,
+		Version:         1,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+		CreatedBy:       actor,
 	}
 	err = s.runInTx(ctx, func(ctx context.Context) error {
 		if err := s.repo.CreateInstance(ctx, &inst); err != nil {

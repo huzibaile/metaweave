@@ -42,6 +42,7 @@ type Definition struct {
 	LogicalID    string       `json:"logicalId"`
 	Name         string       `json:"name"`
 	InitialState string       `json:"initialState"`
+	Version      int          `json:"version"`
 	States       []State      `json:"states"`
 	Transitions  []Transition `json:"transitions"`
 	CreatedAt    time.Time    `json:"createdAt"`
@@ -50,16 +51,17 @@ type Definition struct {
 
 // Instance 是流经某个工作流定义的一个文档。
 type Instance struct {
-	ID            string     `json:"id"`
-	WorkflowID    string     `json:"workflowId"`
-	DocumentID    string     `json:"documentId"`
-	CurrentState  string     `json:"currentState"`
-	Version       int        `json:"version"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	UpdatedAt     time.Time  `json:"updatedAt"`
-	CreatedBy     string     `json:"createdBy"`
-	DisposedAt    *time.Time `json:"disposedAt,omitempty"`
-	DisposeReason string     `json:"disposeReason,omitempty"`
+	ID              string     `json:"id"`
+	WorkflowID      string     `json:"workflowId"`
+	WorkflowVersion int        `json:"workflowVersion"`
+	DocumentID      string     `json:"documentId"`
+	CurrentState    string     `json:"currentState"`
+	Version         int        `json:"version"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
+	CreatedBy       string     `json:"createdBy"`
+	DisposedAt      *time.Time `json:"disposedAt,omitempty"`
+	DisposeReason   string     `json:"disposeReason,omitempty"`
 }
 
 // History 记录一次已应用的转换。
