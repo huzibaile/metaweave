@@ -57,9 +57,9 @@ func (r *Repository) CreateDefinition(ctx context.Context, d *domain.Definition)
 func insertDefinitionObjects(ctx context.Context, q dbtx.Querier, d *domain.Definition) error {
 	for i, s := range d.States {
 		if _, err := q.Exec(ctx, `
-			INSERT INTO mw_workflow_state (workflow_id, code, name, final, sort_order)
-			VALUES ($1, $2, $3, $4, $5)`,
-			d.ID, s.Code, s.Name, s.Final, i,
+			INSERT INTO mw_workflow_state (workflow_id, code, name, final, sort_order, assignee_permission, timeout_minutes, escalate_permission)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			d.ID, s.Code, s.Name, s.Final, i, s.AssigneePermission, s.TimeoutMinutes, s.EscalatePermission,
 		); err != nil {
 			return fmt.Errorf("insert workflow state %s: %w", s.Code, err)
 		}
@@ -162,15 +162,15 @@ func (r *Repository) GetDefinition(ctx context.Context, id string) (*domain.Defi
 	}
 
 	rows, err := q.Query(ctx, `
-		SELECT code, name, final FROM mw_workflow_state
-		WHERE workflow_id=$1 ORDER BY sort_order, code`, id)
+		SELECT code, name, final, assignee_permission, timeout_minutes, escalate_permission
+		FROM mw_workflow_state WHERE workflow_id=$1 ORDER BY sort_order, code`, id)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow states: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var s domain.State
-		if err := rows.Scan(&s.Code, &s.Name, &s.Final); err != nil {
+		if err := rows.Scan(&s.Code, &s.Name, &s.Final, &s.AssigneePermission, &s.TimeoutMinutes, &s.EscalatePermission); err != nil {
 			return nil, fmt.Errorf("scan workflow state: %w", err)
 		}
 		d.States = append(d.States, s)
