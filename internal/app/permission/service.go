@@ -94,6 +94,22 @@ func (s *Service) CreateRole(ctx context.Context, r domain.Role) (*domain.Role, 
 	return &r, nil
 }
 
+// GetRoleByName 按全局唯一名称读取角色，供实施人员按种子角色名
+// 分配权限，避免依赖内部 ID 查询。
+func (s *Service) GetRoleByName(ctx context.Context, name string) (*domain.Role, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, fmt.Errorf("%w: name is required", ErrInvalidInput)
+	}
+	role, err := s.repo.GetRoleByName(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if role == nil {
+		return nil, ErrNotFound
+	}
+	return role, nil
+}
+
 // AssignRole 将角色分配给主体。
 func (s *Service) AssignRole(ctx context.Context, principalID, roleID, actor string) error {
 	if strings.TrimSpace(principalID) == "" || strings.TrimSpace(roleID) == "" {

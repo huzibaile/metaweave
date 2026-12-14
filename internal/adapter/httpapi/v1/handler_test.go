@@ -113,6 +113,15 @@ func (m *mockPermissionService) CreateRole(ctx context.Context, r domainperm.Rol
 	return &r, nil
 }
 
+func (m *mockPermissionService) GetRoleByName(ctx context.Context, name string) (*domainperm.Role, error) {
+	for _, r := range m.roles {
+		if r.Name == name {
+			return r, nil
+		}
+	}
+	return &domainperm.Role{ID: "role-1", Name: name}, nil
+}
+
 func (m *mockPermissionService) AssignRole(ctx context.Context, principalID, roleID, actor string) error {
 	return nil
 }
@@ -330,5 +339,30 @@ func TestCreateGrantAcceptsDataScope(t *testing.T) {
 	}
 	if len(mock.grants) != 1 || mock.grants[0].DataScope != domainperm.DataScopeOrgSubtree {
 		t.Fatalf("grant = %+v", mock.grants)
+	}
+}
+
+func TestGetRoleByNameEndpoint(t *testing.T) {
+	perm := &mockPermissionService{}
+	handler := NewHandler(Services{
+		Metadata:   &mockMetadataService{},
+		Permission: perm,
+		Actions:    &mockActionService{},
+		Workflows:  &mockWorkflowService{},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/roles/inspection_inspector", nil)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var role domainperm.Role
+	if err := json.Unmarshal(rr.Body.Bytes(), &role); err != nil {
+		t.Fatalf("decode role: %v", err)
+	}
+	if role.Name != "inspection_inspector" {
+		t.Fatalf("unexpected role: %+v", role)
 	}
 }

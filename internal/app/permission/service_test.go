@@ -2,6 +2,7 @@ package permission
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/huzibaile/metaweave/internal/app/permission/permissiontest"
@@ -40,6 +41,27 @@ func TestAllowViaRole(t *testing.T) {
 	}
 	if !decision.Allowed {
 		t.Fatal("expected allow")
+	}
+}
+
+func TestGetRoleByName(t *testing.T) {
+	repo := permissiontest.NewRepository()
+	svc := NewService(repo)
+	ctx := context.Background()
+
+	created, err := svc.CreateRole(ctx, domain.Role{Name: "inspection_inspector"})
+	if err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	found, err := svc.GetRoleByName(ctx, "inspection_inspector")
+	if err != nil {
+		t.Fatalf("get role by name: %v", err)
+	}
+	if found.ID != created.ID {
+		t.Fatalf("role id = %q, want %q", found.ID, created.ID)
+	}
+	if _, err := svc.GetRoleByName(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
 }
 

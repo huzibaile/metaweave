@@ -38,6 +38,7 @@ type MetadataService interface {
 type PermissionService interface {
 	CreatePrincipal(ctx context.Context, p domainperm.Principal) (*domainperm.Principal, error)
 	CreateRole(ctx context.Context, r domainperm.Role) (*domainperm.Role, error)
+	GetRoleByName(ctx context.Context, name string) (*domainperm.Role, error)
 	AssignRole(ctx context.Context, principalID, roleID, actor string) error
 	CreateGrant(ctx context.Context, g domainperm.Grant, actor string) (*domainperm.Grant, error)
 	Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error)
@@ -136,6 +137,7 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 	// 权限端点
 	h.router.HandleFunc("POST /principals", h.createPrincipal)
 	h.router.HandleFunc("POST /roles", h.createRole)
+	h.router.HandleFunc("GET /roles/{name}", h.getRoleByName)
 	h.router.HandleFunc("POST /role-assignments", h.assignRole)
 	h.router.HandleFunc("POST /grants", h.createGrant)
 	h.router.HandleFunc("GET /decisions", h.getDecision)
@@ -343,6 +345,16 @@ func (h *Handler) createRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, created)
+}
+
+// getRoleByName 返回种子角色，供实施人员按稳定名称分配权限。
+func (h *Handler) getRoleByName(w http.ResponseWriter, r *http.Request) {
+	role, err := h.permission.GetRoleByName(r.Context(), r.PathValue("name"))
+	if err != nil {
+		mapPermissionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, role)
 }
 
 func (h *Handler) assignRole(w http.ResponseWriter, r *http.Request) {

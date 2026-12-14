@@ -1,10 +1,13 @@
 GO := go
 BINARY := bin/metaweave
 
-.PHONY: help fmt-check vet comment-check link-check vuln test test-integration race build cross-build check serve migrate release sbom
+.PHONY: help fmt-check vet comment-check link-check vuln test test-integration race build cross-build check serve migrate release sbom ai-eval secondary-dev-check
 
 help:
 	@printf '%s\n' 'Available targets:' '  make fmt-check' '  make vet' '  make comment-check' '  make link-check' '  make vuln' '  make test' '  make test-integration  # requires METAWEAVE_TEST_DATABASE_URL' '  make race' '  make build' '  make cross-build' '  make check' '  make migrate' '  make serve' '  make release VERSION=0.1.0' '  make sbom'
+
+secondary-dev-check:
+	@scripts/devkit/secondary-dev-check.sh
 
 fmt-check:
 	@unformatted="$$(gofmt -l cmd internal migrations)"; if [ -n "$$unformatted" ]; then printf 'Files need gofmt:\n%s\n' "$$unformatted"; exit 1; fi
