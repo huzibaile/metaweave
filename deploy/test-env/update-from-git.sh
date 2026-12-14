@@ -73,7 +73,7 @@ if [[ "$BUILD_MODE" == "native" ]]; then
   docker build --tag "$IMAGE" --file deploy/test-env/Dockerfile "$CTX"
 else
   # 国内网络默认走镜像源；可用环境变量覆盖。
-  GO_IMAGE="${METAWEAVE_GO_IMAGE:-golang:1.27-bookworm}"
+  GO_IMAGE="${METAWEAVE_GO_IMAGE:-golang:1.27.5-bookworm}"
   GOPROXY="${METAWEAVE_GOPROXY:-https://goproxy.cn,direct}"
   docker build --tag "$IMAGE" --file Dockerfile \
     --build-arg "GO_IMAGE=$GO_IMAGE" \
