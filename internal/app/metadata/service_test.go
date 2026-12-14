@@ -2,12 +2,14 @@ package metadata
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
-	"metaweave/internal/app/audit/audittest"
-	"metaweave/internal/app/metadata/metadatatest"
-	domain "metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/app/audit/audittest"
+	"github.com/huzibaile/metaweave/internal/app/metadata/metadatatest"
+	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
 
 func TestRegisterPackage(t *testing.T) {
@@ -162,6 +164,16 @@ func TestRegisterFieldValidatesFormula(t *testing.T) {
 	}, "tester"); err != nil {
 		t.Fatalf("valid formula field: %v", err)
 	}
+	if _, err := svc.RegisterField(context.Background(), domain.Field{
+		ResourceID: res.ID, LogicalID: "secret", Name: "Secret", FieldType: domain.FieldTypeString, ReadPermission: "bad permission",
+	}, "tester"); err == nil {
+		t.Fatal("expected invalid read permission to fail")
+	}
+	if _, err := svc.RegisterField(context.Background(), domain.Field{
+		ResourceID: res.ID, LogicalID: "secret", Name: "Secret", FieldType: domain.FieldTypeString, WritePermission: "secret.write",
+	}, "tester"); err != nil {
+		t.Fatalf("valid write permission: %v", err)
+	}
 }
 
 func TestValidateForPublishRejectsUnknownFormulaRef(t *testing.T) {
@@ -198,5 +210,35 @@ func TestValidateForPublishAcceptsAcyclicFormulas(t *testing.T) {
 	}
 	if err := validateForPublish(pkg); err != nil {
 		t.Fatalf("expected valid formulas: %v", err)
+	}
+}
+
+func TestFieldToMapExposesDefaultValue(t *testing.T) {
+	mapped := fieldToMap(domain.Field{LogicalID: "qty", FieldType: domain.FieldTypeInteger, DefaultValue: "5"})
+	if mapped["defaultValue"] != "5" {
+		t.Fatalf("defaultValue = %#v", mapped["defaultValue"])
+	}
+}
+
+func TestValidateForPublishRejectsFormulaIndexes(t *testing.T) {
+	pkg := &domain.PublishedPackage{
+		Fields: []domain.Field{
+			{ResourceID: "r1", LogicalID: "amount", FieldType: domain.FieldTypeDecimal},
+			{ResourceID: "r1", LogicalID: "total", FieldType: domain.FieldTypeFormula, Formula: "amount * 2", Unique: true},
+		},
+	}
+	if err := validateForPublish(pkg); !errors.Is(err, ErrValidation) || !strings.Contains(err.Error(), "cannot be unique or indexed") {
+		t.Fatalf("err = %v, want formula index validation", err)
+	}
+}
+
+func TestValidateForPublishRejectsRelationFieldCollision(t *testing.T) {
+	pkg := &domain.PublishedPackage{
+		Resources: []domain.Resource{{ID: "r1", LogicalID: "order"}},
+		Fields:    []domain.Field{{ResourceID: "r1", LogicalID: "lines", FieldType: domain.FieldTypeString}},
+		Relations: []domain.Relation{{Name: "lines", SourceResourceID: "r1", TargetResourceID: "r2"}},
+	}
+	if err := validateForPublish(pkg); !errors.Is(err, ErrValidation) || !strings.Contains(err.Error(), "collides") {
+		t.Fatalf("err = %v, want relation collision validation", err)
 	}
 }

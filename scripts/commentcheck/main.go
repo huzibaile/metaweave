@@ -53,7 +53,7 @@ func main() {
 		for _, p := range problems {
 			fmt.Fprintln(os.Stderr, p)
 		}
-		fail("%d English comments found; write comments in Chinese (see docs/03-engineering/development-standards.md)", len(problems))
+		fail("%d English comments found; write comments in Chinese (see docs/03-工程/开发规范.md)", len(problems))
 	}
 	fmt.Println("comment check passed")
 }

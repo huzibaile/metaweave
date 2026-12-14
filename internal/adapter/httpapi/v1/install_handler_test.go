@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	appsvc "metaweave/internal/app/metadata"
-	domainmeta "metaweave/internal/domain/metadata"
+	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
+	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
 
 func installTestHandler(meta *mockMetadataService) http.Handler {
@@ -28,7 +28,7 @@ func TestInstallPackageEndpoint(t *testing.T) {
 		},
 	}
 	h := installTestHandler(meta)
-	body := strings.NewReader(`{"apiVersion":"metaweave/v1alpha1","kind":"PackageManifest","namespace":"crm"}`)
+	body := strings.NewReader(`{"apiVersion":"github.com/huzibaile/metaweave/v1alpha1","kind":"PackageManifest","namespace":"crm"}`)
 	req := httptest.NewRequest(http.MethodPost, "/packages/install", body)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

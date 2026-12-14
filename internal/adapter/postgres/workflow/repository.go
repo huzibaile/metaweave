@@ -10,13 +10,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/workflow"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/pgerr"
+	domain "github.com/huzibaile/metaweave/internal/domain/workflow"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/pgerr"
 )
 
 const (
-	instanceColumns = "id, workflow_id, document_id, current_state, version, created_at, updated_at, created_by"
+	instanceColumns = "id, workflow_id, workflow_version, document_id, current_state, version, created_at, updated_at, created_by, disposed_at, dispose_reason"
 	historyColumns  = "id, instance_id, action, from_state, to_state, actor, created_at"
 )
 
@@ -40,9 +40,9 @@ func (r *Repository) CreateDefinition(ctx context.Context, d *domain.Definition)
 	return r.RunInTx(ctx, func(ctx context.Context) error {
 		q := dbtx.From(ctx, r.pool)
 		if _, err := q.Exec(ctx, `
-			INSERT INTO mw_workflow (id, resource_id, logical_id, name, initial_state, created_at, created_by)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			d.ID, d.ResourceID, d.LogicalID, d.Name, d.InitialState, d.CreatedAt, d.CreatedBy,
+			INSERT INTO mw_workflow (id, resource_id, logical_id, name, initial_state, version, active, created_at, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8)`,
+			d.ID, d.ResourceID, d.LogicalID, d.Name, d.InitialState, d.Version, d.CreatedAt, d.CreatedBy,
 		); err != nil {
 			if pgerr.IsUniqueViolation(err, "mw_workflow_resource_id_logical_id_key") {
 				return domain.ErrDefinitionExists
@@ -57,9 +57,9 @@ func (r *Repository) CreateDefinition(ctx context.Context, d *domain.Definition)
 func insertDefinitionObjects(ctx context.Context, q dbtx.Querier, d *domain.Definition) error {
 	for i, s := range d.States {
 		if _, err := q.Exec(ctx, `
-			INSERT INTO mw_workflow_state (workflow_id, code, name, final, sort_order)
-			VALUES ($1, $2, $3, $4, $5)`,
-			d.ID, s.Code, s.Name, s.Final, i,
+			INSERT INTO mw_workflow_state (workflow_id, code, name, final, sort_order, assignee_permission, timeout_minutes, escalate_permission)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			d.ID, s.Code, s.Name, s.Final, i, s.AssigneePermission, s.TimeoutMinutes, s.EscalatePermission,
 		); err != nil {
 			return fmt.Errorf("insert workflow state %s: %w", s.Code, err)
 		}
@@ -76,11 +76,33 @@ func insertDefinitionObjects(ctx context.Context, q dbtx.Querier, d *domain.Defi
 	return nil
 }
 
+// CreateDefinitionVersion 在同一事务内停用旧版本并插入新版本，
+// 保证一个逻辑流程只有一个当前版本。
+func (r *Repository) CreateDefinitionVersion(ctx context.Context, d *domain.Definition, previousID string) error {
+	return r.RunInTx(ctx, func(ctx context.Context) error {
+		q := dbtx.From(ctx, r.pool)
+		if _, err := q.Exec(ctx, `UPDATE mw_workflow SET active=false WHERE id=$1`, previousID); err != nil {
+			return fmt.Errorf("retire workflow version: %w", err)
+		}
+		if _, err := q.Exec(ctx, `
+			INSERT INTO mw_workflow (id, resource_id, logical_id, name, initial_state, version, active, created_at, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8)`,
+			d.ID, d.ResourceID, d.LogicalID, d.Name, d.InitialState, d.Version, d.CreatedAt, d.CreatedBy,
+		); err != nil {
+			if pgerr.IsUniqueViolation(err, "uq_mw_workflow_active_logical") {
+				return domain.ErrDefinitionExists
+			}
+			return fmt.Errorf("insert workflow version: %w", err)
+		}
+		return insertDefinitionObjects(ctx, q, d)
+	})
+}
+
 // GetDefinitionByResourceLogical 按资源和逻辑 ID 加载定义。
 func (r *Repository) GetDefinitionByResourceLogical(ctx context.Context, resourceID, logicalID string) (*domain.Definition, error) {
 	var id string
 	err := dbtx.From(ctx, r.pool).QueryRow(ctx, `
-		SELECT id FROM mw_workflow WHERE resource_id=$1 AND logical_id=$2`, resourceID, logicalID,
+		SELECT id FROM mw_workflow WHERE resource_id=$1 AND logical_id=$2 AND active`, resourceID, logicalID,
 	).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -95,7 +117,7 @@ func (r *Repository) GetDefinitionByResourceLogical(ctx context.Context, resourc
 // 按逻辑 ID 排序以便调用方获得稳定输出。
 func (r *Repository) ListDefinitionsByResource(ctx context.Context, resourceID string) ([]domain.Definition, error) {
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, `
-		SELECT id FROM mw_workflow WHERE resource_id=$1 ORDER BY logical_id`, resourceID)
+		SELECT id FROM mw_workflow WHERE resource_id=$1 AND active ORDER BY logical_id`, resourceID)
 	if err != nil {
 		return nil, fmt.Errorf("list workflows by resource: %w", err)
 	}
@@ -124,35 +146,14 @@ func (r *Repository) ListDefinitionsByResource(ctx context.Context, resourceID s
 	return out, nil
 }
 
-// UpdateDefinition 替换定义的名称、初始状态、状态和
-// 流转。已有实例保留其当前状态码。
-func (r *Repository) UpdateDefinition(ctx context.Context, d *domain.Definition) error {
-	return r.RunInTx(ctx, func(ctx context.Context) error {
-		q := dbtx.From(ctx, r.pool)
-		if _, err := q.Exec(ctx, `
-			UPDATE mw_workflow SET name=$2, initial_state=$3 WHERE id=$1`,
-			d.ID, d.Name, d.InitialState,
-		); err != nil {
-			return fmt.Errorf("update workflow: %w", err)
-		}
-		if _, err := q.Exec(ctx, `DELETE FROM mw_workflow_state WHERE workflow_id=$1`, d.ID); err != nil {
-			return fmt.Errorf("clear workflow states: %w", err)
-		}
-		if _, err := q.Exec(ctx, `DELETE FROM mw_workflow_transition WHERE workflow_id=$1`, d.ID); err != nil {
-			return fmt.Errorf("clear workflow transitions: %w", err)
-		}
-		return insertDefinitionObjects(ctx, q, d)
-	})
-}
-
 // GetDefinition 加载定义及其状态和流转。
 func (r *Repository) GetDefinition(ctx context.Context, id string) (*domain.Definition, error) {
 	q := dbtx.From(ctx, r.pool)
 	var d domain.Definition
 	err := q.QueryRow(ctx, `
-		SELECT id, resource_id, logical_id, name, initial_state, created_at, created_by
+		SELECT id, resource_id, logical_id, name, initial_state, version, created_at, created_by
 		FROM mw_workflow WHERE id=$1`, id,
-	).Scan(&d.ID, &d.ResourceID, &d.LogicalID, &d.Name, &d.InitialState, &d.CreatedAt, &d.CreatedBy)
+	).Scan(&d.ID, &d.ResourceID, &d.LogicalID, &d.Name, &d.InitialState, &d.Version, &d.CreatedAt, &d.CreatedBy)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
@@ -161,15 +162,15 @@ func (r *Repository) GetDefinition(ctx context.Context, id string) (*domain.Defi
 	}
 
 	rows, err := q.Query(ctx, `
-		SELECT code, name, final FROM mw_workflow_state
-		WHERE workflow_id=$1 ORDER BY sort_order, code`, id)
+		SELECT code, name, final, assignee_permission, timeout_minutes, escalate_permission
+		FROM mw_workflow_state WHERE workflow_id=$1 ORDER BY sort_order, code`, id)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow states: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var s domain.State
-		if err := rows.Scan(&s.Code, &s.Name, &s.Final); err != nil {
+		if err := rows.Scan(&s.Code, &s.Name, &s.Final, &s.AssigneePermission, &s.TimeoutMinutes, &s.EscalatePermission); err != nil {
 			return nil, fmt.Errorf("scan workflow state: %w", err)
 		}
 		d.States = append(d.States, s)
@@ -201,9 +202,9 @@ func (r *Repository) GetDefinition(ctx context.Context, id string) (*domain.Defi
 // CreateInstance 插入一个工作流实例。
 func (r *Repository) CreateInstance(ctx context.Context, i *domain.Instance) error {
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, `
-		INSERT INTO mw_workflow_instance (id, workflow_id, document_id, current_state, version, created_at, updated_at, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		i.ID, i.WorkflowID, i.DocumentID, i.CurrentState, i.Version, i.CreatedAt, i.UpdatedAt, i.CreatedBy,
+		INSERT INTO mw_workflow_instance (id, workflow_id, workflow_version, document_id, current_state, version, created_at, updated_at, created_by, disposed_at, dispose_reason)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		i.ID, i.WorkflowID, i.WorkflowVersion, i.DocumentID, i.CurrentState, i.Version, i.CreatedAt, i.UpdatedAt, i.CreatedBy, i.DisposedAt, i.DisposeReason,
 	)
 	if err != nil {
 		if pgerr.IsUniqueViolation(err, "mw_workflow_instance_workflow_id_document_id_key") {
@@ -226,10 +227,59 @@ func (r *Repository) GetInstanceByDocument(ctx context.Context, workflowID, docu
 		FROM mw_workflow_instance WHERE workflow_id=$1 AND document_id=$2`, workflowID, documentID)
 }
 
+// ListInstancesByDocument 返回文档关联的全部实例（含已处置）。
+func (r *Repository) ListInstancesByDocument(ctx context.Context, documentID string) ([]domain.Instance, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx, `SELECT `+instanceColumns+`
+		FROM mw_workflow_instance WHERE document_id=$1 ORDER BY created_at`, documentID)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow instances: %w", err)
+	}
+	defer rows.Close()
+	items, err := collectInstances(rows)
+	if err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func collectInstances(rows pgx.Rows) ([]domain.Instance, error) {
+	var items []domain.Instance
+	for rows.Next() {
+		var i domain.Instance
+		if err := rows.Scan(
+			&i.ID, &i.WorkflowID, &i.WorkflowVersion, &i.DocumentID, &i.CurrentState, &i.Version, &i.CreatedAt, &i.UpdatedAt, &i.CreatedBy, &i.DisposedAt, &i.DisposeReason,
+		); err != nil {
+			return nil, fmt.Errorf("scan workflow instance: %w", err)
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate workflow instances: %w", err)
+	}
+	return items, nil
+}
+
+// SetInstanceDisposed 以乐观锁设置或清除实例处置标记。
+func (r *Repository) SetInstanceDisposed(ctx context.Context, id string, version int, disposedAt *time.Time, reason string) error {
+	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx, `
+		UPDATE mw_workflow_instance
+		SET disposed_at=$1, dispose_reason=$2, version=version+1, updated_at=now()
+		WHERE id=$3 AND version=$4`,
+		disposedAt, reason, id, version,
+	)
+	if err != nil {
+		return fmt.Errorf("set workflow instance disposed: %w", err)
+	}
+	if cmd.RowsAffected() == 0 {
+		return domain.ErrConcurrentUpdate
+	}
+	return nil
+}
+
 func (r *Repository) instanceBy(ctx context.Context, query string, args ...any) (*domain.Instance, error) {
 	var i domain.Instance
 	err := dbtx.From(ctx, r.pool).QueryRow(ctx, query, args...).Scan(
-		&i.ID, &i.WorkflowID, &i.DocumentID, &i.CurrentState, &i.Version, &i.CreatedAt, &i.UpdatedAt, &i.CreatedBy,
+		&i.ID, &i.WorkflowID, &i.WorkflowVersion, &i.DocumentID, &i.CurrentState, &i.Version, &i.CreatedAt, &i.UpdatedAt, &i.CreatedBy, &i.DisposedAt, &i.DisposeReason,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -311,4 +361,86 @@ func (r *Repository) ListHistory(ctx context.Context, instanceID string) ([]doma
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+const taskColumns = "id, instance_id, resource_id, document_id, state, required_permission, escalate_permission, due_at, escalated_at, created_at, updated_at"
+
+// CreateTask 创建一条待办任务；同一实例同一状态只允许一条。
+func (r *Repository) CreateTask(ctx context.Context, t *domain.Task) error {
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx, `
+		INSERT INTO mw_workflow_task (id, instance_id, resource_id, document_id, state, required_permission, escalate_permission, due_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		t.ID, t.InstanceID, t.ResourceID, t.DocumentID, t.State, t.RequiredPermission, t.EscalatePermission, t.DueAt, t.CreatedAt, t.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("insert workflow task: %w", err)
+	}
+	return nil
+}
+
+// GetTask 返回实例在某状态下的待办任务。
+func (r *Repository) GetTask(ctx context.Context, instanceID, state string) (*domain.Task, error) {
+	var t domain.Task
+	err := dbtx.From(ctx, r.pool).QueryRow(ctx, `SELECT `+taskColumns+`
+		FROM mw_workflow_task WHERE instance_id=$1 AND state=$2`, instanceID, state,
+	).Scan(&t.ID, &t.InstanceID, &t.ResourceID, &t.DocumentID, &t.State, &t.RequiredPermission, &t.EscalatePermission, &t.DueAt, &t.EscalatedAt, &t.CreatedAt, &t.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get workflow task: %w", err)
+	}
+	return &t, nil
+}
+
+// ListOpenTasks 返回全部待办任务，供任务箱与超时扫描使用。
+func (r *Repository) ListOpenTasks(ctx context.Context, limit int) ([]domain.Task, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx, `SELECT `+taskColumns+`
+		FROM mw_workflow_task ORDER BY COALESCE(due_at, created_at), id LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow tasks: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.Task
+	for rows.Next() {
+		var t domain.Task
+		if err := rows.Scan(&t.ID, &t.InstanceID, &t.ResourceID, &t.DocumentID, &t.State, &t.RequiredPermission, &t.EscalatePermission, &t.DueAt, &t.EscalatedAt, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan workflow task: %w", err)
+		}
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate workflow tasks: %w", err)
+	}
+	return out, nil
+}
+
+// EscalateTask 将到期任务切换为升级后的权限动作。
+func (r *Repository) EscalateTask(ctx context.Context, id, permission string, at time.Time) error {
+	cmd, err := dbtx.From(ctx, r.pool).Exec(ctx, `
+		UPDATE mw_workflow_task
+		SET required_permission=$1, escalated_at=$2, updated_at=$2
+		WHERE id=$3 AND escalated_at IS NULL`,
+		permission, at, id,
+	)
+	if err != nil {
+		return fmt.Errorf("escalate workflow task: %w", err)
+	}
+	if cmd.RowsAffected() == 0 {
+		return domain.ErrTaskNotFound
+	}
+	return nil
+}
+
+// CompleteTask 删除已流转离开状态的任务。
+func (r *Repository) CompleteTask(ctx context.Context, instanceID, state string) error {
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx, `
+		DELETE FROM mw_workflow_task WHERE instance_id=$1 AND state=$2`, instanceID, state)
+	if err != nil {
+		return fmt.Errorf("complete workflow task: %w", err)
+	}
+	return nil
 }

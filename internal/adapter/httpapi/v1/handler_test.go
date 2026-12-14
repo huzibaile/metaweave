@@ -8,10 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	appsvc "metaweave/internal/app/metadata"
-	domainaction "metaweave/internal/domain/action"
-	domainmeta "metaweave/internal/domain/metadata"
-	domainperm "metaweave/internal/domain/permission"
+	appsaction "github.com/huzibaile/metaweave/internal/app/action"
+	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
+	domainaction "github.com/huzibaile/metaweave/internal/domain/action"
+	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
 )
 
 type mockMetadataService struct {
@@ -24,9 +25,13 @@ type mockMetadataService struct {
 	installRecord  *domainmeta.InstallRecord
 	installRecords []domainmeta.InstallRecord
 	installErr     error
+	assets         map[string]*domainmeta.PackageAsset
+	lastAssets     []domainmeta.PackageAsset
+	lastActor      string
 }
 
 func (m *mockMetadataService) RegisterPackage(ctx context.Context, p domainmeta.Package, actor string) (*domainmeta.Package, error) {
+	m.lastActor = actor
 	p.ID = "pkg-1"
 	m.packages = append(m.packages, &p)
 	return &p, nil
@@ -56,6 +61,21 @@ func (m *mockMetadataService) GetPublishedResourceSchema(ctx context.Context, pa
 
 func (m *mockMetadataService) InstallPackage(ctx context.Context, manifest []byte, actor string) (*domainmeta.InstallRecord, error) {
 	return m.installRecord, m.installErr
+}
+
+func (m *mockMetadataService) InstallPackageWithAssets(ctx context.Context, manifest []byte, assets []domainmeta.PackageAsset, actor string) (*domainmeta.InstallRecord, error) {
+	m.lastAssets = assets
+	return m.installRecord, m.installErr
+}
+
+func (m *mockMetadataService) GetPackageAsset(ctx context.Context, namespace, path string) (*domainmeta.PackageAsset, error) {
+	if m.installErr != nil {
+		return nil, m.installErr
+	}
+	if asset, ok := m.assets[namespace+"/"+path]; ok {
+		return asset, nil
+	}
+	return nil, domainmeta.ErrNotFound
 }
 
 func (m *mockMetadataService) DeactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error) {
@@ -93,6 +113,15 @@ func (m *mockPermissionService) CreateRole(ctx context.Context, r domainperm.Rol
 	return &r, nil
 }
 
+func (m *mockPermissionService) GetRoleByName(ctx context.Context, name string) (*domainperm.Role, error) {
+	for _, r := range m.roles {
+		if r.Name == name {
+			return r, nil
+		}
+	}
+	return &domainperm.Role{ID: "role-1", Name: name}, nil
+}
+
 func (m *mockPermissionService) AssignRole(ctx context.Context, principalID, roleID, actor string) error {
 	return nil
 }
@@ -105,6 +134,22 @@ func (m *mockPermissionService) CreateGrant(ctx context.Context, g domainperm.Gr
 
 func (m *mockPermissionService) Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error) {
 	return m.decision, nil
+}
+
+func (m *mockPermissionService) CreateOrgUnit(ctx context.Context, name, parentID, actor string) (*domainperm.OrgUnit, error) {
+	return &domainperm.OrgUnit{ID: "org-1", Name: name, ParentID: parentID}, nil
+}
+
+func (m *mockPermissionService) ListOrgUnits(ctx context.Context) ([]domainperm.OrgUnit, error) {
+	return []domainperm.OrgUnit{{ID: "org-1"}}, nil
+}
+
+func (m *mockPermissionService) AssignPrincipalOrg(ctx context.Context, principalID, orgUnitID string, primary bool, actor string) (*domainperm.PrincipalOrg, error) {
+	return &domainperm.PrincipalOrg{PrincipalID: principalID, OrgUnitID: orgUnitID, Primary: primary}, nil
+}
+
+func (m *mockPermissionService) ListPrincipalOrgs(ctx context.Context, principalID string) ([]domainperm.PrincipalOrg, error) {
+	return []domainperm.PrincipalOrg{{PrincipalID: principalID, OrgUnitID: "org-1"}}, nil
 }
 
 type mockActionService struct {
@@ -129,6 +174,14 @@ func (m *mockActionService) Execute(ctx context.Context, name, idempotencyKey, p
 
 func (m *mockActionService) ListUnpublished(ctx context.Context, limit int) ([]domainaction.Event, error) {
 	return m.events, nil
+}
+
+func (m *mockActionService) ListDeadLettered(ctx context.Context, limit int) ([]domainaction.Event, error) {
+	return m.events, nil
+}
+
+func (m *mockActionService) ReplayDeadLetter(ctx context.Context, id string) error {
+	return m.err
 }
 
 func TestRegisterPackageEndpoint(t *testing.T) {
@@ -226,5 +279,90 @@ func TestCreatePrincipalUsesCamelCaseJSON(t *testing.T) {
 	body := rr.Body.String()
 	if !strings.Contains(body, `"id"`) || strings.Contains(body, `"ID"`) {
 		t.Fatalf("expected lowercase json keys, got %s", body)
+	}
+}
+
+func TestOutboxDeadLetterEndpoints(t *testing.T) {
+	actions := &mockActionService{events: []domainaction.Event{{ID: "e1", Attempts: 10}}}
+	handler := NewHandler(Services{Actions: actions}, WithOperationsToken(testOperationsToken))
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/outbox/dead-letter", nil)
+	req.Header.Set("X-Operations-Token", testOperationsToken)
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "e1") {
+		t.Fatalf("unexpected dead letter list: %d %s", rr.Code, rr.Body.String())
+	}
+
+	rr = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/outbox/dead-letter/e1/replay", nil)
+	req.Header.Set("X-Operations-Token", testOperationsToken)
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	actions.err = appsaction.ErrDeadLetterNotFound
+	rr = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/outbox/dead-letter/missing/replay", nil)
+	req.Header.Set("X-Operations-Token", testOperationsToken)
+	handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d: %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestCreateOrgUnitEndpoint(t *testing.T) {
+	mock := &mockPermissionService{}
+	handler := NewHandler(Services{Permission: mock})
+	req := httptest.NewRequest(http.MethodPost, "/org-units", strings.NewReader(`{"name":"总部","parentId":""}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), "org-1") {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+func TestCreateGrantAcceptsDataScope(t *testing.T) {
+	mock := &mockPermissionService{}
+	handler := NewHandler(Services{Permission: mock})
+	req := httptest.NewRequest(http.MethodPost, "/grants", strings.NewReader(`{"roleId":"r1","resourceId":"res1","action":"read","effect":"allow","dataScope":"org_subtree"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body)
+	}
+	if len(mock.grants) != 1 || mock.grants[0].DataScope != domainperm.DataScopeOrgSubtree {
+		t.Fatalf("grant = %+v", mock.grants)
+	}
+}
+
+func TestGetRoleByNameEndpoint(t *testing.T) {
+	perm := &mockPermissionService{}
+	handler := NewHandler(Services{
+		Metadata:   &mockMetadataService{},
+		Permission: perm,
+		Actions:    &mockActionService{},
+		Workflows:  &mockWorkflowService{},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/roles/inspection_inspector", nil)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var role domainperm.Role
+	if err := json.Unmarshal(rr.Body.Bytes(), &role); err != nil {
+		t.Fatalf("decode role: %v", err)
+	}
+	if role.Name != "inspection_inspector" {
+		t.Fatalf("unexpected role: %+v", role)
 	}
 }

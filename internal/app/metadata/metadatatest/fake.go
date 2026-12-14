@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sort"
 
-	domain "metaweave/internal/domain/metadata"
+	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
 
 // Repository 是假的元数据仓储。
@@ -20,6 +20,12 @@ type Repository struct {
 	PublishRecords      map[string]*domain.PublishRecord
 	ResourceByLogicalID map[string]*domain.Resource
 	InstallRecords      []*domain.InstallRecord
+	PackageAssets       map[string]*domain.PackageAsset
+
+	// 删除校验使用的物理数据计数。
+	DocumentCounts map[string]int64
+	ActionCounts   map[string]int64
+	FieldValues    map[string]map[string]int64
 }
 
 // NewRepository 返回一个新的假仓储。
@@ -33,6 +39,10 @@ func NewRepository() *Repository {
 		Revisions:           make(map[string]*domain.Revision),
 		PublishRecords:      make(map[string]*domain.PublishRecord),
 		ResourceByLogicalID: make(map[string]*domain.Resource),
+		DocumentCounts:      make(map[string]int64),
+		ActionCounts:        make(map[string]int64),
+		FieldValues:         make(map[string]map[string]int64),
+		PackageAssets:       make(map[string]*domain.PackageAsset),
 	}
 }
 
@@ -256,4 +266,50 @@ func (r *Repository) LoadPublishedPackage(ctx context.Context, packageID string)
 		Resources: resources,
 		Fields:    fields,
 	}, nil
+}
+
+// CountResourceDocuments 返回假物理表的文档计数。
+func (r *Repository) CountResourceDocuments(ctx context.Context, table string) (int64, error) {
+	return r.DocumentCounts[table], nil
+}
+
+// CountResourceActions 返回假动作计数。
+func (r *Repository) CountResourceActions(ctx context.Context, resourceID string) (int64, error) {
+	return r.ActionCounts[resourceID], nil
+}
+
+// CountFieldValues 返回假物理表中字段值计数。
+func (r *Repository) CountFieldValues(ctx context.Context, table, field string) (int64, error) {
+	return r.FieldValues[table][field], nil
+}
+
+// ClearFieldValues 清零假字段值并返回清理数。
+func (r *Repository) ClearFieldValues(ctx context.Context, table, field string) (int64, error) {
+	count := r.FieldValues[table][field]
+	if count > 0 {
+		r.FieldValues[table][field] = 0
+	}
+	return count, nil
+}
+
+// ReplacePackageAssets 用给定资产整体替换某版本的资产集合。
+func (r *Repository) ReplacePackageAssets(ctx context.Context, revisionID string, assets []domain.PackageAsset) error {
+	for key := range r.PackageAssets {
+		if len(key) > len(revisionID) && key[:len(revisionID)+1] == revisionID+"\x00" {
+			delete(r.PackageAssets, key)
+		}
+	}
+	for i := range assets {
+		asset := assets[i]
+		r.PackageAssets[revisionID+"\x00"+asset.Path] = &asset
+	}
+	return nil
+}
+
+// GetPackageAsset 读取某版本下指定路径的资产。
+func (r *Repository) GetPackageAsset(ctx context.Context, revisionID, path string) (*domain.PackageAsset, error) {
+	if asset, ok := r.PackageAssets[revisionID+"\x00"+path]; ok {
+		return asset, nil
+	}
+	return nil, domain.ErrNotFound
 }

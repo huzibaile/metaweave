@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	appsdoc "metaweave/internal/app/document"
-	appsvc "metaweave/internal/app/metadata"
-	domaindoc "metaweave/internal/domain/document"
+	appsdoc "github.com/huzibaile/metaweave/internal/app/document"
+	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
 )
 
 type mockDocumentSchemaRepository struct{}
@@ -44,14 +44,16 @@ func (mockDocumentSchemaRepository) ListReferencesTo(ctx context.Context, target
 }
 
 type mockDocumentService struct {
-	rec     *domaindoc.Record
-	results []domaindoc.BatchResult
-	err     error
-	action  string
-	actors  []string
-	items   []domaindoc.BatchItem
-	list    *domaindoc.ListResult
-	query   *domaindoc.ListQuery
+	rec       *domaindoc.Record
+	results   []domaindoc.BatchResult
+	err       error
+	action    string
+	actors    []string
+	items     []domaindoc.BatchItem
+	list      *domaindoc.ListResult
+	query     *domaindoc.ListQuery
+	aggregate *domaindoc.AggregateQuery
+	aggResult *domaindoc.AggregateResult
 }
 
 func (m *mockDocumentService) Create(ctx context.Context, table *domaindoc.ResourceTable, input domaindoc.CreateInput) (*domaindoc.Record, error) {
@@ -95,6 +97,11 @@ func (m *mockDocumentService) Batch(ctx context.Context, table *domaindoc.Resour
 func (m *mockDocumentService) List(ctx context.Context, table *domaindoc.ResourceTable, query domaindoc.ListQuery) (*domaindoc.ListResult, error) {
 	m.query = &query
 	return m.list, m.err
+}
+
+func (m *mockDocumentService) Aggregate(ctx context.Context, table *domaindoc.ResourceTable, query domaindoc.AggregateQuery) (*domaindoc.AggregateResult, error) {
+	m.aggregate = &query
+	return m.aggResult, m.err
 }
 
 func newDocumentTestHandler(svc *mockDocumentService) http.Handler {
@@ -287,5 +294,58 @@ func TestRestoreDocumentRequiresActor(t *testing.T) {
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAggregateDocumentsEndpoint(t *testing.T) {
+	svc := &mockDocumentService{aggResult: &domaindoc.AggregateResult{
+		Agg:   "sum",
+		Field: "amount",
+		Rows:  []domaindoc.AggregateRow{{Group: "a", Value: 30}},
+	}}
+	handler := newDocumentTestHandler(svc)
+
+	req := httptest.NewRequest(http.MethodGet, "/data/ns/article/aggregate?agg=sum&field=amount&groupBy=category&status=1&deleted=include&filter.title=news", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	got := svc.aggregate
+	if got == nil || got.Agg != "sum" || got.Field != "amount" || got.GroupBy != "category" || got.Deleted != "include" {
+		t.Fatalf("query = %+v", got)
+	}
+	if got.Status == nil || *got.Status != 1 || got.Filters["title"] != "news" {
+		t.Fatalf("status/filters = %+v", got)
+	}
+
+	bad := httptest.NewRequest(http.MethodGet, "/data/ns/article/aggregate?agg=sum&status=x", nil)
+	badRec := httptest.NewRecorder()
+	handler.ServeHTTP(badRec, bad)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", badRec.Code, badRec.Body.String())
+	}
+}
+
+func TestDocumentFieldForbiddenMapping(t *testing.T) {
+	svc := &mockDocumentService{err: appsdoc.ErrFieldForbidden}
+	handler := newDocumentTestHandler(svc)
+
+	req := httptest.NewRequest(http.MethodPost, "/data/ns/article", strings.NewReader(`{"data":{"title":"x"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Actor-ID", "alice")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var body errorResponse
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Code != "field_forbidden" {
+		t.Fatalf("expected field_forbidden, got %s", body.Code)
 	}
 }

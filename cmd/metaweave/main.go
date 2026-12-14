@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,33 +12,80 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
-	"metaweave/internal/adapter/httpapi"
-	"metaweave/internal/adapter/httpapi/v1"
-	"metaweave/internal/adapter/postgres"
-	postgresaction "metaweave/internal/adapter/postgres/action"
-	postgresaudit "metaweave/internal/adapter/postgres/audit"
-	postgresdoc "metaweave/internal/adapter/postgres/document"
-	postgresmeta "metaweave/internal/adapter/postgres/metadata"
-	postgresperm "metaweave/internal/adapter/postgres/permission"
-	postgresworkflow "metaweave/internal/adapter/postgres/workflow"
-	"metaweave/internal/adapter/seeding"
-	actionsvc "metaweave/internal/app/action"
-	auditsvc "metaweave/internal/app/audit"
-	docsvc "metaweave/internal/app/document"
-	appsvc "metaweave/internal/app/metadata"
-	permsvc "metaweave/internal/app/permission"
-	workflowsvc "metaweave/internal/app/workflow"
-	"metaweave/internal/platform/config"
-	"metaweave/internal/platform/metrics"
-	"metaweave/internal/platform/telemetry"
+	"github.com/huzibaile/metaweave/internal/adapter/ai/embedding"
+	aigateway "github.com/huzibaile/metaweave/internal/adapter/ai/gateway"
+	aitools "github.com/huzibaile/metaweave/internal/adapter/ai/tools"
+	"github.com/huzibaile/metaweave/internal/adapter/httpapi"
+	"github.com/huzibaile/metaweave/internal/adapter/httpapi/v1"
+	outboxwebhook "github.com/huzibaile/metaweave/internal/adapter/outbox/webhook"
+	"github.com/huzibaile/metaweave/internal/adapter/postgres"
+	postgresaction "github.com/huzibaile/metaweave/internal/adapter/postgres/action"
+	postgresai "github.com/huzibaile/metaweave/internal/adapter/postgres/ai"
+	postgresaudit "github.com/huzibaile/metaweave/internal/adapter/postgres/audit"
+	postgresdms "github.com/huzibaile/metaweave/internal/adapter/postgres/dms"
+	postgresdoc "github.com/huzibaile/metaweave/internal/adapter/postgres/document"
+	postgresknowledge "github.com/huzibaile/metaweave/internal/adapter/postgres/knowledge"
+	postgresmeta "github.com/huzibaile/metaweave/internal/adapter/postgres/metadata"
+	postgresperm "github.com/huzibaile/metaweave/internal/adapter/postgres/permission"
+	postgresretention "github.com/huzibaile/metaweave/internal/adapter/postgres/retention"
+	postgresworkflow "github.com/huzibaile/metaweave/internal/adapter/postgres/workflow"
+	"github.com/huzibaile/metaweave/internal/adapter/seeding"
+	actionsvc "github.com/huzibaile/metaweave/internal/app/action"
+	aisvc "github.com/huzibaile/metaweave/internal/app/ai"
+	auditsvc "github.com/huzibaile/metaweave/internal/app/audit"
+	appdms "github.com/huzibaile/metaweave/internal/app/dms"
+	docsvc "github.com/huzibaile/metaweave/internal/app/document"
+	appknowledge "github.com/huzibaile/metaweave/internal/app/knowledge"
+	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
+	permsvc "github.com/huzibaile/metaweave/internal/app/permission"
+	retentionsvc "github.com/huzibaile/metaweave/internal/app/retention"
+	workflowsvc "github.com/huzibaile/metaweave/internal/app/workflow"
+	domainai "github.com/huzibaile/metaweave/internal/domain/ai"
+	domainknowledge "github.com/huzibaile/metaweave/internal/domain/knowledge"
+	"github.com/huzibaile/metaweave/internal/domain/retention"
+	"github.com/huzibaile/metaweave/internal/platform/auth"
+	"github.com/huzibaile/metaweave/internal/platform/blob"
+	"github.com/huzibaile/metaweave/internal/platform/config"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
+	"github.com/huzibaile/metaweave/internal/platform/telemetry"
 )
 
 // version 是进程版本；发布构建通过 -ldflags "-X main.version=..." 覆盖。
 var version = "dev"
+
+// dmsPermission 把文档管理动作映射到权限服务的 dms 资源判定。
+type dmsPermission struct {
+	permissions *permsvc.Service
+}
+
+// Authorize 在权限服务拒绝时返回错误。
+func (p dmsPermission) Authorize(ctx context.Context, principalID, action string) error {
+	decision, err := p.permissions.Decide(ctx, principalID, "dms", action)
+	if err != nil {
+		return err
+	}
+	if !decision.Allowed {
+		return fmt.Errorf("permission %s denied", action)
+	}
+	return nil
+}
+
+// authAudience 把逗号分隔的受众配置拆成去空白的列表。
+func authAudience(value string) []string {
+	parts := strings.Split(value, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -92,17 +141,99 @@ func serve(ctx context.Context, cfg config.Config) error {
 	docRecordRepo := postgresdoc.NewRecordRepository(database)
 	actionRepo := postgresaction.NewRepository(database)
 	workflowRepo := postgresworkflow.NewRepository(database)
+	aiRepo := postgresai.NewRepository(database)
 
-	auditService := auditsvc.NewService(auditRepo)
+	registry := metrics.NewRegistry()
+	auditService := auditsvc.NewService(auditRepo, auditsvc.WithMetrics(registry))
 	schemaApplier := docsvc.NewSchemaApplier(database, docSchemaRepo)
 	seedSink := seeding.New(permRepo, workflowRepo)
-	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier, appsvc.WithSeedSink(seedSink))
+	packageKeys := make(map[string]ed25519.PublicKey, len(cfg.PackageTrustedKeys))
+	for keyID, encoded := range cfg.PackageTrustedKeys {
+		raw, decodeErr := base64.StdEncoding.DecodeString(encoded)
+		if decodeErr != nil || len(raw) != ed25519.PublicKeySize {
+			return fmt.Errorf("decode package trusted key %q: invalid ed25519 public key", keyID)
+		}
+		packageKeys[keyID] = ed25519.PublicKey(raw)
+	}
+	metaService := appsvc.NewService(metaRepo, auditService, schemaApplier,
+		appsvc.WithSeedSink(seedSink),
+		appsvc.WithPackageTrust(packageKeys, cfg.RequirePackageSignature))
 	permService := permsvc.NewService(permRepo, permsvc.WithAudit(auditService))
 	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
+	// 未配置任何授权时保持兼容放行；配置授权后动作权限与数据范围立即生效。
+	docService.SetAccessResolver(permService)
+	docService.SetFieldAuthorizer(permService)
 	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService, actionsvc.WithTimeout(cfg.ActionTimeout))
 	workflowService := workflowsvc.NewService(workflowRepo, permService, auditService)
+	// 工作流启动/流转前校验关联业务行的行级范围。
+	workflowService.SetDocumentAccess(docService)
+	docService.SetLifecycleListener(workflowService)
 
-	relay := actionsvc.NewRelay(actionRepo, nil)
+	blobStore, err := blob.NewLocal(cfg.DMSBlobDir)
+	if err != nil {
+		return fmt.Errorf("init document blob store: %w", err)
+	}
+	// multipart 大文件会落到 os.TempDir；scratch 镜像与自定义 TMPDIR
+	// 可能没有该目录，启动时补齐，避免大文件上传在临时文件阶段失败。
+	if tempDir := os.TempDir(); tempDir != "" {
+		if mkErr := os.MkdirAll(tempDir, 0o750); mkErr != nil {
+			return fmt.Errorf("prepare temp dir: %w", mkErr)
+		}
+	}
+	dmsService := appdms.NewService(postgresdms.NewRepository(database), blobStore)
+	dmsService.SetAuditWriter(auditService)
+	dmsService.SetMaxUpload(cfg.DMSMaxUploadBytes)
+	dmsService.SetLockTTL(cfg.DMSLockTTL)
+	if cfg.DMSEnforcePermissions {
+		dmsService.SetAuthorizer(dmsPermission{permissions: permService})
+	}
+	slog.Info("document management enabled", "blobDir", blobStore.Root(), "enforcePermissions", cfg.DMSEnforcePermissions)
+
+	aiGateway := aigateway.New(aiProviderSpecs(cfg.AIProviders),
+		aigateway.WithMetrics(registry),
+		aigateway.WithDefaultTimeout(cfg.AIGatewayTimeout),
+		aigateway.WithCircuitCooldown(cfg.AICircuitCooldown),
+	)
+	var knowledgeRetriever domainknowledge.Retriever
+	if cfg.AIEmbedding != nil {
+		embedder, err := embedding.New(embedding.Config{
+			Provider: cfg.AIEmbedding.Provider,
+			BaseURL:  cfg.AIEmbedding.BaseURL,
+			APIKey:   cfg.AIEmbedding.APIKey,
+			Model:    cfg.AIEmbedding.Model,
+			Dim:      cfg.AIEmbedding.Dim,
+			Timeout:  cfg.AIEmbedding.Timeout,
+		})
+		if err != nil {
+			return fmt.Errorf("init embedding provider: %w", err)
+		}
+		knowledgeService := appknowledge.NewService(postgresknowledge.NewRepository(database), embedder, permService,
+			appknowledge.WithMetrics(registry))
+		docService.SetKnowledgeIndexer(knowledgeService)
+		knowledgeRetriever = knowledgeService
+		slog.Info("ai knowledge retrieval enabled", "provider", cfg.AIEmbedding.Provider,
+			"model", cfg.AIEmbedding.Model, "dim", cfg.AIEmbedding.Dim)
+	}
+	aiOptions := []aisvc.Option{
+		aisvc.WithMetrics(registry),
+		aisvc.WithTool(aitools.NewDocumentLookup(metaService, docSchemaRepo, docService)),
+	}
+	if knowledgeRetriever != nil {
+		aiOptions = append(aiOptions, aisvc.WithRetriever(knowledgeRetriever))
+	}
+	aiService := aisvc.NewService(aiRepo, aiGateway, permService, auditService, aiOptions...)
+	aiDesignService := aisvc.NewDesignService(aiRepo, aiGateway, metaService, auditService)
+
+	var publisher actionsvc.EventHandler
+	if cfg.OutboxWebhookURL != "" {
+		publisher = outboxwebhook.New(cfg.OutboxWebhookURL, cfg.OutboxWebhookSecret, outboxwebhook.WithTimeout(cfg.OutboxWebhookTimeout))
+		slog.Info("outbox webhook delivery enabled", "url", cfg.OutboxWebhookURL)
+	}
+	// 租约必须覆盖最坏情况的一批投递耗时（batch × 单次 Webhook
+	// 超时），否则慢批会被其他实例重复抢占（S6-002 §3）。
+	relayBatch := 100
+	relayLease := time.Duration(relayBatch)*cfg.OutboxWebhookTimeout + time.Minute
+	relay := actionsvc.NewRelay(actionRepo, publisher).WithRegistry(registry).WithBatch(relayBatch).WithLease(relayLease)
 	relayContext, stopRelay := context.WithCancel(ctx)
 	defer stopRelay()
 	var background sync.WaitGroup
@@ -127,26 +258,66 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 	}()
 
+	retentionService := retentionsvc.NewService(postgresretention.NewStore(database), retention.Policy{
+		AuditDays:     cfg.RetentionAuditDays,
+		ExecutionDays: cfg.RetentionExecutionDays,
+		OutboxDays:    cfg.RetentionOutboxDays,
+		DocumentDays:  cfg.RetentionDocumentDays,
+		BatchSize:     cfg.RetentionBatchSize,
+		MaxBatches:    cfg.RetentionMaxBatches,
+	}, retentionsvc.WithMetrics(registry))
+
 	services := httpapi.Services{
 		Metadata:   metaService,
 		Permission: permService,
 		Documents:  v1.DocumentServices{Schema: docSchemaRepo, Service: docService},
 		Actions:    actionService,
+		AI:         aiService,
+		AIDesign:   aiDesignService,
 		Workflows:  workflowService,
+		Retention:  retentionService,
+		DMS:        dmsService,
+		OpsAudit:   auditService,
+	}
+
+	apiOptions := []httpapi.Option{httpapi.WithRegistry(registry), httpapi.WithOperationsToken(cfg.OperationsToken), httpapi.WithCollectors(func(reg *metrics.Registry) {
+		reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
+			map[string]string{"state": "acquired"}, func() float64 { return float64(database.Stat().AcquiredConns()) })
+		reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
+			map[string]string{"state": "idle"}, func() float64 { return float64(database.Stat().IdleConns()) })
+		reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
+			map[string]string{"state": "total"}, func() float64 { return float64(database.Stat().TotalConns()) })
+		reg.GaugeFunc("metaweave_db_pool_max_conns", "数据库连接池上限",
+			nil, func() float64 { return float64(database.Stat().MaxConns()) })
+	})}
+	switch cfg.AuthMode {
+	case "jwt":
+		authenticator, authErr := auth.NewJWTAuthenticator(auth.JWTConfig{
+			Secret:   []byte(cfg.AuthJWTSecret),
+			Issuer:   cfg.AuthJWTIssuer,
+			Audience: authAudience(cfg.AuthAudience),
+		})
+		if authErr != nil {
+			return fmt.Errorf("configure authenticator: %w", authErr)
+		}
+		apiOptions = append(apiOptions, httpapi.WithAuthenticator(authenticator))
+	case "oidc":
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		authenticator, authErr := auth.NewJWKSAuthenticator(ctx, auth.JWKSConfig{
+			URL:      cfg.AuthJWKSURL,
+			Issuer:   cfg.AuthJWTIssuer,
+			Audience: authAudience(cfg.AuthAudience),
+		})
+		cancel()
+		if authErr != nil {
+			return fmt.Errorf("configure authenticator: %w", authErr)
+		}
+		apiOptions = append(apiOptions, httpapi.WithAuthenticator(authenticator))
 	}
 
 	server := &http.Server{
-		Addr: cfg.HTTPAddr,
-		Handler: httpapi.NewHandler(database, services, httpapi.WithCollectors(func(reg *metrics.Registry) {
-			reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
-				map[string]string{"state": "acquired"}, func() float64 { return float64(database.Stat().AcquiredConns()) })
-			reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
-				map[string]string{"state": "idle"}, func() float64 { return float64(database.Stat().IdleConns()) })
-			reg.GaugeFunc("metaweave_db_pool_conns", "数据库连接池连接数",
-				map[string]string{"state": "total"}, func() float64 { return float64(database.Stat().TotalConns()) })
-			reg.GaugeFunc("metaweave_db_pool_max_conns", "数据库连接池上限",
-				nil, func() float64 { return float64(database.Stat().MaxConns()) })
-		})),
+		Addr:              cfg.HTTPAddr,
+		Handler:           httpapi.NewHandler(database, services, apiOptions...),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -183,6 +354,27 @@ func serve(ctx context.Context, cfg config.Config) error {
 		slog.Info("shutdown complete", "timeout", cfg.ShutdownTimeout.String())
 		return nil
 	}
+}
+
+// aiProviderSpecs 把配置转换为 AI 网关的提供方描述。
+func aiProviderSpecs(configs []config.AIProviderConfig) []aigateway.ProviderSpec {
+	specs := make([]aigateway.ProviderSpec, 0, len(configs))
+	for _, p := range configs {
+		classes := make([]domainai.DataClassification, 0, len(p.AllowedDataClasses))
+		for _, class := range p.AllowedDataClasses {
+			classes = append(classes, domainai.DataClassification(class))
+		}
+		specs = append(specs, aigateway.ProviderSpec{
+			Name:               p.Name,
+			BaseURL:            p.BaseURL,
+			APIKey:             p.APIKey,
+			Models:             p.Models,
+			AllowedDataClasses: classes,
+			Timeout:            p.Timeout,
+			MaxRetries:         p.MaxRetries,
+		})
+	}
+	return specs
 }
 
 func configureLogger(level config.LogLevel) {

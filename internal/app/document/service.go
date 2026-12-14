@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"metaweave/internal/domain/audit"
-	domain "metaweave/internal/domain/document"
-	"metaweave/internal/domain/formula"
-	"metaweave/internal/domain/metadata"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/decimal"
-	"metaweave/internal/platform/id"
+	"github.com/huzibaile/metaweave/internal/domain/audit"
+	domain "github.com/huzibaile/metaweave/internal/domain/document"
+	"github.com/huzibaile/metaweave/internal/domain/formula"
+	"github.com/huzibaile/metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/decimal"
+	"github.com/huzibaile/metaweave/internal/platform/id"
 )
 
 // 常见错误。
@@ -33,6 +33,9 @@ var (
 	ErrInvalidBatchAction = errors.New("invalid batch action")
 	ErrInvalidQuery       = errors.New("invalid list query")
 	ErrActorRequired      = errors.New("actor required")
+	ErrDuplicateValue     = errors.New("duplicate field value")
+	ErrFieldForbidden     = errors.New("field access denied")
+	ErrForbidden          = errors.New("access denied")
 )
 
 // MaxBatchSize 限制单次批量请求的大小。
@@ -59,12 +62,30 @@ type AuditWriter interface {
 	Write(ctx context.Context, record audit.Record) error
 }
 
+// LifecycleListener 接收文档删除/恢复事件，用于同步外部生命周期状态。
+// 实现必须使用调用方 context 中的事务，以保证与文档变更原子提交。
+type LifecycleListener interface {
+	DisposeDocument(ctx context.Context, documentID, actor, reason string) error
+	RestoreDocument(ctx context.Context, documentID, actor string) error
+}
+
+// KnowledgeIndexer 接收文档内容变更，用于重建 AI 检索索引。
+// 索引失败不影响文档写入；调用方通过重建接口修复。
+type KnowledgeIndexer interface {
+	IndexDocument(ctx context.Context, table *domain.ResourceTable, rec *domain.Record) error
+	RemoveDocument(ctx context.Context, resourceID, documentID string) error
+}
+
 // Service 处理业务文档的 CRUD 与生命周期。
 type Service struct {
-	schema  domain.SchemaRepository
-	records domain.RecordRepository
-	audit   AuditWriter
-	now     func() time.Time
+	access    AccessResolver
+	schema    domain.SchemaRepository
+	records   domain.RecordRepository
+	audit     AuditWriter
+	lifecycle LifecycleListener
+	indexer   KnowledgeIndexer
+	fields    FieldAuthorizer
+	now       func() time.Time
 }
 
 // NewService 返回一个新的文档服务。可选的审计写入器会记录
@@ -77,12 +98,27 @@ func NewService(schema domain.SchemaRepository, records domain.RecordRepository,
 	return s
 }
 
+// SetLifecycleListener 注册文档生命周期监听器。必须在服务
+// 开始处理请求前调用。
+func (s *Service) SetLifecycleListener(l LifecycleListener) {
+	s.lifecycle = l
+}
+
+// SetKnowledgeIndexer 注册文档内容索引器。必须在服务开始
+// 处理请求前调用；索引失败不会影响文档写入。
+func (s *Service) SetKnowledgeIndexer(indexer KnowledgeIndexer) {
+	s.indexer = indexer
+}
+
 // Create 创建一条业务记录。当资源具有 master_detail
 // 关系时，请求负载中以关系为键的数组会被校验，并在同一事务中
 // 作为子文档写入：任何无效行都会使整个
 // 创建回滚。
 func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input domain.CreateInput) (*domain.Record, error) {
 	now := s.now().UTC()
+	if err := s.checkFieldWrites(ctx, table, input.Data); err != nil {
+		return nil, err
+	}
 	masterID := id.New()
 	scalars, children, err := splitRelations(table, input.Data)
 	if err != nil {
@@ -97,6 +133,16 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 	if err != nil {
 		return nil, err
 	}
+	if _, _, err := s.accessFor(ctx, table.ResourceID, "document.create", input.Actor); err != nil {
+		return nil, err
+	}
+	orgUnitID := ""
+	if s.access != nil {
+		orgUnitID, err = s.access.PrimaryOrgID(ctx, input.Actor)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rec := &domain.Record{
 		ID:         masterID,
 		ResourceID: table.ResourceID,
@@ -106,9 +152,11 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 		UpdatedAt:  now,
 		CreatedBy:  input.Actor,
 		UpdatedBy:  input.Actor,
+		OrgUnitID:  orgUnitID,
 	}
 	if err := s.runInTx(ctx, func(ctx context.Context) error {
 		if err := s.records.Create(ctx, table.TableName, rec); err != nil {
+			err = wrapRecordWriteError(err)
 			return fmt.Errorf("create record: %w", err)
 		}
 		if err := s.insertChildren(ctx, table, prepared); err != nil {
@@ -117,14 +165,16 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 		if err := s.refreshParentAggregates(ctx, table, scalars, now, input.Actor); err != nil {
 			return err
 		}
-		s.writeAudit(ctx, input.Actor, "document.create", table.ResourceID, rec.ID, nil, auditDataWithCounts(rec.Data, prepared))
-		return nil
+		s.sanitizeRecord(ctx, table, rec)
+		return s.writeAudit(ctx, input.Actor, "document.create", table.ResourceID, rec.ID, nil, auditDataWithCounts(rec.Data, prepared))
 	}); err != nil {
 		return nil, err
 	}
 	if err := s.attachChildren(ctx, table, rec); err != nil {
 		return nil, err
 	}
+	s.sanitizeRecord(ctx, table, rec)
+	s.indexRecord(ctx, table, rec)
 	return rec, nil
 }
 
@@ -152,6 +202,7 @@ func (s *Service) insertChildren(ctx context.Context, table *domain.ResourceTabl
 		}
 		for _, rec := range records {
 			if err := s.records.Create(ctx, childTable.TableName, rec); err != nil {
+				err = wrapRecordWriteError(err)
 				return fmt.Errorf("create child: %w", err)
 			}
 		}
@@ -360,9 +411,13 @@ func (s *Service) Get(ctx context.Context, table *domain.ResourceTable, id strin
 	if rec == nil {
 		return nil, ErrRecordNotFound
 	}
+	if err := s.requireVisible(ctx, table, rec, "document.read", domain.PrincipalFromContext(ctx)); err != nil {
+		return nil, err
+	}
 	if err := s.attachChildren(ctx, table, rec); err != nil {
 		return nil, err
 	}
+	s.sanitizeRecord(ctx, table, rec)
 	return rec, nil
 }
 
@@ -372,6 +427,9 @@ func (s *Service) Get(ctx context.Context, table *domain.ResourceTable, id strin
 // 关系保留其子行。主表及所有子行变更在同一个
 // 事务中提交。
 func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input domain.UpdateInput) (*domain.Record, error) {
+	if err := s.checkFieldWrites(ctx, table, input.Data); err != nil {
+		return nil, err
+	}
 	rec, err := s.records.GetByID(ctx, table.TableName, input.ID)
 	if err != nil {
 		if errors.Is(err, domain.ErrRecordNotFound) {
@@ -384,6 +442,9 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 	}
 	if rec.IsArchived() {
 		return nil, ErrArchived
+	}
+	if err := s.requireVisible(ctx, table, rec, "document.update", input.Actor); err != nil {
+		return nil, err
 	}
 	if rec.DocStatus != domain.DocStatusDraft {
 		return nil, fmt.Errorf("%w: only draft documents can be edited", ErrInvalidState)
@@ -435,6 +496,7 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 	rec.UpdatedBy = input.Actor
 	if err := s.runInTx(ctx, func(ctx context.Context) error {
 		if err := s.records.Update(ctx, table.TableName, rec); err != nil {
+			err = wrapRecordWriteError(err)
 			return mapRecordError(err)
 		}
 		for _, sync := range syncs {
@@ -445,14 +507,17 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 		if err := s.refreshParentAggregates(ctx, table, rec.Data, now, input.Actor); err != nil {
 			return err
 		}
-		s.writeAudit(ctx, input.Actor, "document.update", table.ResourceID, rec.ID, before, auditDataWithCounts(rec.Data, nil))
-		return nil
+		s.sanitizeRecord(ctx, table, rec)
+		auditBefore := s.sanitizedCopy(ctx, table, before)
+		return s.writeAudit(ctx, input.Actor, "document.update", table.ResourceID, rec.ID, auditBefore, auditDataWithCounts(rec.Data, nil))
 	}); err != nil {
 		return nil, err
 	}
 	if err := s.attachChildren(ctx, table, rec); err != nil {
 		return nil, err
 	}
+	s.sanitizeRecord(ctx, table, rec)
+	s.indexRecord(ctx, table, rec)
 	return rec, nil
 }
 
@@ -474,24 +539,25 @@ func (s *Service) transition(ctx context.Context, table *domain.ResourceTable, i
 	if rec.IsArchived() {
 		return nil, ErrArchived
 	}
+	if err := s.requireVisible(ctx, table, rec, "document.update", actor); err != nil {
+		return nil, err
+	}
 	if rec.DocStatus != from {
 		return nil, fmt.Errorf("%w: current status %d", ErrInvalidState, rec.DocStatus)
 	}
 	now := s.now().UTC()
-	if err := s.runInTx(ctx, func(ctx context.Context) error {
-		if err := s.records.SetDocStatus(ctx, table.TableName, id, from, to, expected, actor, now); err != nil {
-			return err
-		}
-		s.writeAudit(ctx, actor, event, table.ResourceID, id,
-			map[string]any{"docstatus": from}, map[string]any{"docstatus": to})
-		return nil
-	}); err != nil {
-		return nil, mapRecordError(err)
+	if err := s.mutateLifecycle(ctx, table.ResourceID, id, actor, event,
+		map[string]any{"docstatus": from}, map[string]any{"docstatus": to},
+		func(ctx context.Context) error {
+			return s.records.SetDocStatus(ctx, table.TableName, id, from, to, expected, actor, now)
+		}); err != nil {
+		return nil, err
 	}
 	rec.DocStatus = to
 	rec.Version++
 	rec.UpdatedAt = now
 	rec.UpdatedBy = actor
+	s.sanitizeRecord(ctx, table, rec)
 	return rec, nil
 }
 
@@ -503,6 +569,9 @@ func (s *Service) Archive(ctx context.Context, table *domain.ResourceTable, id s
 	}
 	if rec.IsArchived() {
 		return nil, ErrArchived
+	}
+	if err := s.requireVisible(ctx, table, rec, "document.update", actor); err != nil {
+		return nil, err
 	}
 	if rec.DocStatus == domain.DocStatusDraft {
 		return nil, fmt.Errorf("%w: draft documents cannot be archived", ErrInvalidState)
@@ -518,6 +587,9 @@ func (s *Service) Unarchive(ctx context.Context, table *domain.ResourceTable, id
 	}
 	if !rec.IsArchived() {
 		return nil, fmt.Errorf("%w: document is not archived", ErrInvalidState)
+	}
+	if err := s.requireVisible(ctx, table, rec, "document.update", actor); err != nil {
+		return nil, err
 	}
 	return s.setArchived(ctx, table, rec, false, expected, actor, "document.unarchive")
 }
@@ -535,26 +607,33 @@ func (s *Service) Restore(ctx context.Context, table *domain.ResourceTable, id s
 	if !rec.IsDeleted() {
 		return nil, fmt.Errorf("%w: document is not deleted", ErrInvalidState)
 	}
+	if err := s.requireVisible(ctx, table, rec, "document.restore", actor); err != nil {
+		return nil, err
+	}
 	if version != 0 && rec.Version != version {
 		return nil, fmt.Errorf("%w: expected %d, got %d", ErrVersionConflict, rec.Version, version)
 	}
 	expected := rec.Version
 	now := s.now().UTC()
-	if err := s.runInTx(ctx, func(ctx context.Context) error {
-		if err := s.records.Restore(ctx, table.TableName, id, expected, actor, now); err != nil {
-			return err
-		}
-		s.writeAudit(ctx, actor, "document.restore", table.ResourceID, id,
-			map[string]any{"docStatus": rec.DocStatus, "deletedAt": rec.DeletedAt},
-			map[string]any{"docStatus": rec.DocStatus})
-		return nil
-	}); err != nil {
-		return nil, mapRecordError(err)
+	if err := s.mutateLifecycle(ctx, table.ResourceID, id, actor, "document.restore",
+		map[string]any{"docStatus": rec.DocStatus, "deletedAt": rec.DeletedAt},
+		map[string]any{"docStatus": rec.DocStatus},
+		func(ctx context.Context) error {
+			if err := wrapRecordWriteError(s.records.Restore(ctx, table.TableName, id, expected, actor, now)); err != nil {
+				return err
+			}
+			if s.lifecycle != nil {
+				return s.lifecycle.RestoreDocument(ctx, id, actor)
+			}
+			return nil
+		}); err != nil {
+		return nil, err
 	}
 	restored, err := s.Get(ctx, table, id)
 	if err != nil {
 		return nil, fmt.Errorf("reload restored record: %w", err)
 	}
+	s.indexRecord(ctx, table, restored)
 	return restored, nil
 }
 
@@ -577,15 +656,12 @@ func (s *Service) loadForLifecycle(ctx context.Context, table *domain.ResourceTa
 
 func (s *Service) setArchived(ctx context.Context, table *domain.ResourceTable, rec *domain.Record, archived bool, expected int64, actor, event string) (*domain.Record, error) {
 	now := s.now().UTC()
-	if err := s.runInTx(ctx, func(ctx context.Context) error {
-		if err := s.records.SetArchived(ctx, table.TableName, rec.ID, archived, expected, actor, now); err != nil {
-			return err
-		}
-		before := map[string]any{"archived": rec.IsArchived()}
-		s.writeAudit(ctx, actor, event, table.ResourceID, rec.ID, before, map[string]any{"archived": archived})
-		return nil
-	}); err != nil {
-		return nil, mapRecordError(err)
+	if err := s.mutateLifecycle(ctx, table.ResourceID, rec.ID, actor, event,
+		map[string]any{"archived": rec.IsArchived()}, map[string]any{"archived": archived},
+		func(ctx context.Context) error {
+			return s.records.SetArchived(ctx, table.TableName, rec.ID, archived, expected, actor, now)
+		}); err != nil {
+		return nil, err
 	}
 	if archived {
 		rec.ArchivedAt = &now
@@ -595,6 +671,12 @@ func (s *Service) setArchived(ctx context.Context, table *domain.ResourceTable, 
 	rec.Version++
 	rec.UpdatedAt = now
 	rec.UpdatedBy = actor
+	s.sanitizeRecord(ctx, table, rec)
+	if archived {
+		s.removeIndex(ctx, rec.ResourceID, rec.ID)
+	} else {
+		s.indexRecord(ctx, table, rec)
+	}
 	return rec, nil
 }
 
@@ -607,6 +689,9 @@ func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, a
 	}
 	if rec.IsArchived() {
 		return ErrArchived
+	}
+	if err := s.requireVisible(ctx, table, rec, "document.delete", actor); err != nil {
+		return err
 	}
 	if rec.DocStatus == domain.DocStatusSubmitted {
 		return fmt.Errorf("%w: submitted documents must be cancelled before deletion", ErrInvalidState)
@@ -634,21 +719,37 @@ func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, a
 		}
 	}
 	now := s.now().UTC()
-	if err := s.runInTx(ctx, func(ctx context.Context) error {
-		if err := s.records.SoftDelete(ctx, table.TableName, id, actor, now); err != nil {
-			return err
-		}
-		if err := s.refreshParentAggregates(ctx, table, rec.Data, now, actor); err != nil {
-			return err
-		}
-		s.writeAudit(ctx, actor, "document.delete", table.ResourceID, id,
-			map[string]any{"docstatus": rec.DocStatus}, nil)
-		return nil
-	}); err != nil {
-		return mapRecordError(err)
+	if err := s.mutateLifecycle(ctx, table.ResourceID, id, actor, "document.delete",
+		map[string]any{"docstatus": rec.DocStatus}, nil,
+		func(ctx context.Context) error {
+			if err := s.records.SoftDelete(ctx, table.TableName, id, actor, now); err != nil {
+				return err
+			}
+			if err := s.refreshParentAggregates(ctx, table, rec.Data, now, actor); err != nil {
+				return err
+			}
+			if s.lifecycle != nil {
+				return s.lifecycle.DisposeDocument(ctx, id, actor, "document deleted")
+			}
+			return nil
+		}); err != nil {
+		return err
 	}
 	rec.DeletedAt = &now
+	s.removeIndex(ctx, rec.ResourceID, rec.ID)
 	return nil
+}
+
+func (s *Service) indexRecord(ctx context.Context, table *domain.ResourceTable, rec *domain.Record) {
+	if s.indexer != nil {
+		_ = s.indexer.IndexDocument(ctx, table, rec)
+	}
+}
+
+func (s *Service) removeIndex(ctx context.Context, resourceID, documentID string) {
+	if s.indexer != nil {
+		_ = s.indexer.RemoveDocument(ctx, resourceID, documentID)
+	}
 }
 
 // refreshParentAggregates 在明细行变更后重算所有以本表为
@@ -733,8 +834,14 @@ func formulaFieldsChanged(table *domain.ResourceTable, before, after map[string]
 // List 返回一页记录及匹配总数。分页、排序与过滤参数在服务层
 // 校验，仓储只执行已白名单化的查询。
 func (s *Service) List(ctx context.Context, table *domain.ResourceTable, query domain.ListQuery) (*domain.ListResult, error) {
+	if err := s.checkFieldReads(ctx, table, queryFilterKeys(query.Filters)...); err != nil {
+		return nil, err
+	}
 	opts, err := normaliseListQuery(table, query)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.applyScope(ctx, table, "document.read", domain.PrincipalFromContext(ctx), &opts.OrgUnitIDs, &opts.SelfPrincipal); err != nil {
 		return nil, err
 	}
 	items, total, err := s.records.List(ctx, table.TableName, opts)
@@ -744,7 +851,100 @@ func (s *Service) List(ctx context.Context, table *domain.ResourceTable, query d
 	if items == nil {
 		items = []domain.Record{}
 	}
-	return &domain.ListResult{Items: items, Total: total}, nil
+	result := &domain.ListResult{Items: items, Total: total}
+	s.sanitizeList(ctx, table, result)
+	return result, nil
+}
+
+// Aggregate 执行受控聚合。聚合函数、字段类型、分组字段和过滤字段
+// 都按发布快照白名单校验，SQL 只拼接白名单列名，值和过滤键参数化。
+func (s *Service) Aggregate(ctx context.Context, table *domain.ResourceTable, query domain.AggregateQuery) (*domain.AggregateResult, error) {
+	reads := append(queryFilterKeys(query.Filters), query.Field, query.GroupBy)
+	if err := s.checkFieldReads(ctx, table, reads...); err != nil {
+		return nil, err
+	}
+	opts, err := normaliseAggregateQuery(table, query)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.applyScope(ctx, table, "document.read", domain.PrincipalFromContext(ctx), &opts.OrgUnitIDs, &opts.SelfPrincipal); err != nil {
+		return nil, err
+	}
+	rows, err := s.records.Aggregate(ctx, table.TableName, opts)
+	if err != nil {
+		return nil, err
+	}
+	if rows == nil {
+		rows = []domain.AggregateRow{}
+	}
+	const aggregateRowLimit = 1000
+	return &domain.AggregateResult{
+		Agg:       opts.Agg,
+		Field:     query.Field,
+		Rows:      rows,
+		Truncated: len(rows) >= aggregateRowLimit,
+	}, nil
+}
+
+// normaliseAggregateQuery 校验聚合请求并映射为物理列。
+func normaliseAggregateQuery(table *domain.ResourceTable, query domain.AggregateQuery) (domain.AggregateOptions, error) {
+	agg := strings.ToLower(strings.TrimSpace(query.Agg))
+	field := strings.TrimSpace(query.Field)
+	groupBy := strings.TrimSpace(query.GroupBy)
+	if agg != "count" && agg != "sum" && agg != "avg" && agg != "min" && agg != "max" {
+		return domain.AggregateOptions{}, fmt.Errorf("%w: agg must be count, sum, avg, min or max", ErrInvalidQuery)
+	}
+	if agg != "count" && field == "" {
+		return domain.AggregateOptions{}, fmt.Errorf("%w: field is required for %s", ErrInvalidQuery, agg)
+	}
+
+	byLogicalID := make(map[string]domain.ColumnMapping, len(table.Columns))
+	for i := range table.Columns {
+		byLogicalID[table.Columns[i].FieldLogicalID] = table.Columns[i]
+	}
+	opts := domain.AggregateOptions{Agg: agg, Deleted: query.Deleted, Status: query.Status}
+	if field != "" {
+		column, ok := byLogicalID[field]
+		if !ok {
+			return domain.AggregateOptions{}, fmt.Errorf("%w: %s", ErrUnknownField, field)
+		}
+		if agg != "count" && column.FieldType != string(metadata.FieldTypeInteger) && column.FieldType != string(metadata.FieldTypeDecimal) {
+			return domain.AggregateOptions{}, fmt.Errorf("%w: field %q must be integer or decimal", ErrInvalidQuery, field)
+		}
+		opts.Column = column.ColumnName
+	}
+	if groupBy != "" {
+		column, ok := byLogicalID[groupBy]
+		if !ok {
+			return domain.AggregateOptions{}, fmt.Errorf("%w: %s", ErrUnknownField, groupBy)
+		}
+		opts.GroupBy = column.ColumnName
+	}
+
+	switch query.Deleted {
+	case "", "exclude", "include", "only":
+		opts.Deleted = strings.TrimSpace(query.Deleted)
+	default:
+		return domain.AggregateOptions{}, fmt.Errorf("%w: deleted must be exclude, include or only", ErrInvalidQuery)
+	}
+	if query.Status != nil {
+		if *query.Status < domain.DocStatusDraft || *query.Status > domain.DocStatusCancelled {
+			return domain.AggregateOptions{}, fmt.Errorf("%w: status must be 0, 1 or 2", ErrInvalidQuery)
+		}
+		status := *query.Status
+		opts.Status = &status
+	}
+	for name, value := range query.Filters {
+		column, ok := byLogicalID[name]
+		if !ok {
+			return domain.AggregateOptions{}, fmt.Errorf("%w: %s", ErrUnknownField, name)
+		}
+		opts.Filters = append(opts.Filters, domain.ListFilter{Column: column.ColumnName, Value: value})
+	}
+	sort.Slice(opts.Filters, func(i, j int) bool {
+		return opts.Filters[i].Column < opts.Filters[j].Column
+	})
+	return opts, nil
 }
 
 // normaliseListQuery 把原始参数校验并转换为仓储可执行的形式。
@@ -820,23 +1020,20 @@ func (s *Service) Batch(ctx context.Context, table *domain.ResourceTable, action
 		return nil, fmt.Errorf("%w: expected 1-%d items, got %d", ErrBatchTooLarge, MaxBatchSize, len(items))
 	}
 	action = strings.ToLower(strings.TrimSpace(action))
+	run, ok := s.batchActions()[action]
+	if !ok {
+		return nil, fmt.Errorf("%w: unknown batch action %q", ErrInvalidBatchAction, action)
+	}
+	// 批量操作先做一次范围预检：任一条目越权时整批拒绝，
+	// 避免出现部分成功、部分越权的混合结果（ADR-019/021 的批量语义）。
+	// 预检与逐条执行的授权判定按同一请求缓存复用。
+	ctx = withAccessCache(ctx)
+	if err := s.preflightBatch(ctx, table, action, items, actor); err != nil {
+		return nil, err
+	}
 	results := make([]domain.BatchResult, 0, len(items))
 	for _, item := range items {
-		var err error
-		switch action {
-		case "submit":
-			_, err = s.Submit(ctx, table, item.ID, item.Version, actor)
-		case "cancel":
-			_, err = s.Cancel(ctx, table, item.ID, item.Version, actor)
-		case "archive":
-			_, err = s.Archive(ctx, table, item.ID, item.Version, actor)
-		case "unarchive":
-			_, err = s.Unarchive(ctx, table, item.ID, item.Version, actor)
-		case "delete":
-			err = s.Delete(ctx, table, item.ID, actor)
-		default:
-			return nil, fmt.Errorf("%w: unknown batch action %q", ErrInvalidBatchAction, action)
-		}
+		err := run(ctx, table, item.ID, item.Version, actor)
 		res := domain.BatchResult{ID: item.ID, OK: err == nil}
 		if err != nil {
 			res.Error = err.Error()
@@ -846,17 +1043,57 @@ func (s *Service) Batch(ctx context.Context, table *domain.ResourceTable, action
 	return results, nil
 }
 
+// batchActions 以注册表形式声明批量动作，保持逐条独立事务、
+// 结果顺序与单项错误语义。
+func (s *Service) batchActions() map[string]func(context.Context, *domain.ResourceTable, string, int64, string) error {
+	return map[string]func(context.Context, *domain.ResourceTable, string, int64, string) error{
+		"submit": func(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) error {
+			_, err := s.Submit(ctx, table, id, version, actor)
+			return err
+		},
+		"cancel": func(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) error {
+			_, err := s.Cancel(ctx, table, id, version, actor)
+			return err
+		},
+		"archive": func(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) error {
+			_, err := s.Archive(ctx, table, id, version, actor)
+			return err
+		},
+		"unarchive": func(ctx context.Context, table *domain.ResourceTable, id string, version int64, actor string) error {
+			_, err := s.Unarchive(ctx, table, id, version, actor)
+			return err
+		},
+		"delete": func(ctx context.Context, table *domain.ResourceTable, id string, _ int64, actor string) error {
+			return s.Delete(ctx, table, id, actor)
+		},
+	}
+}
+
+// mutateLifecycle 是生命周期写操作的唯一流程：在同一事务内
+// 执行状态迁移并与审计同事务提交，最后统一做错误分类。
+func (s *Service) mutateLifecycle(ctx context.Context, resourceID, targetID, actor, event string, before, after map[string]any, mutate func(context.Context) error) error {
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := mutate(ctx); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, actor, event, resourceID, targetID, before, after)
+	}); err != nil {
+		return mapRecordError(err)
+	}
+	return nil
+}
+
 func (s *Service) runInTx(ctx context.Context, fn func(context.Context) error) error {
 	return dbtx.RunInTxOn(ctx, s.records, fn)
 }
 
-// writeAudit 尽力记录一次管理动作。审计失败由审计服务
-// 记录日志，绝不中断业务操作。
-func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, targetID string, before, after map[string]any) {
+// writeAudit 在调用方的事务内记录一次管理动作；审计失败返回
+// 错误并回滚业务变更（ADR-031 的 fail-closed 语义）。
+func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, targetID string, before, after map[string]any) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Write(ctx, audit.Record{
+	return s.audit.Write(ctx, audit.Record{
 		Timestamp:    s.now().UTC(),
 		PrincipalID:  principalID,
 		Action:       action,
@@ -877,6 +1114,8 @@ func mapRecordError(err error) error {
 		return ErrVersionConflict
 	case errors.Is(err, domain.ErrArchived):
 		return ErrArchived
+	case errors.Is(err, domain.ErrDuplicateValue):
+		return ErrDuplicateValue
 	case errors.Is(err, domain.ErrInvalidState):
 		return ErrInvalidState
 	default:
@@ -915,4 +1154,12 @@ func validateFormulaFields(node formula.Node, fields []metadata.Field, collectio
 		}
 	}
 	return nil
+}
+
+// wrapRecordWriteError 把仓储层的唯一约束冲突转换为应用层错误。
+func wrapRecordWriteError(err error) error {
+	if errors.Is(err, domain.ErrDuplicateValue) {
+		return fmt.Errorf("%w: %v", ErrDuplicateValue, err)
+	}
+	return err
 }

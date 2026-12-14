@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/action"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/pgerr"
+	domain "github.com/huzibaile/metaweave/internal/domain/action"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/pgerr"
 )
 
 // uniqueViolation 是 PostgreSQL 中唯一约束冲突的 SQLSTATE。
@@ -114,12 +114,15 @@ func (r *Repository) CompleteExecution(ctx context.Context, e *domain.Execution)
 	if err != nil {
 		return fmt.Errorf("marshal result: %w", err)
 	}
-	_, err = dbtx.From(ctx, r.pool).Exec(ctx,
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
 		`UPDATE mw_action_execution SET status=$1, result=$2, error=$3 WHERE id=$4::uuid`,
 		string(e.Status), resultJSON, e.Error, e.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("complete execution: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("complete execution: execution %s not found", e.ID)
 	}
 	return nil
 }
@@ -147,20 +150,66 @@ func (r *Repository) ListUnpublished(ctx context.Context, limit int) ([]domain.E
 		limit = 100
 	}
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
-		`SELECT id, event_type, aggregate_type, aggregate_id, payload, occurred_at, published_at, attempts
-		 FROM mw_outbox WHERE published_at IS NULL ORDER BY occurred_at LIMIT $1`,
+		`SELECT id, event_type, aggregate_type, aggregate_id, payload, occurred_at, published_at, attempts, dead_lettered_at
+		 FROM mw_outbox WHERE published_at IS NULL AND dead_lettered_at IS NULL ORDER BY occurred_at LIMIT $1`,
 		limit,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list unpublished: %w", err)
 	}
 	defer rows.Close()
+	return scanEvents(rows)
+}
 
+// ClaimUnpublished 抢占最多 limit 条待发布事件并把租约延长到 lease。
+// FOR UPDATE SKIP LOCKED 让并发中继各自拿到不同事件；租约过期的
+// 事件可以被其他实例重新抢占，因此投递仍是至少一次。
+func (r *Repository) ClaimUnpublished(ctx context.Context, limit int, worker string, lease time.Duration, maxAttempts int) ([]domain.Event, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if worker == "" {
+		return nil, fmt.Errorf("claim unpublished: worker is required")
+	}
+	if lease <= 0 {
+		return nil, fmt.Errorf("claim unpublished: lease must be positive")
+	}
+	if maxAttempts <= 0 {
+		maxAttempts = 10
+	}
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`WITH claimed AS (
+		     SELECT id FROM mw_outbox
+		     WHERE published_at IS NULL
+		       AND dead_lettered_at IS NULL
+		       AND attempts < $4
+		       AND (lease_expires_at IS NULL OR lease_expires_at <= now())
+		     ORDER BY occurred_at, id
+		     LIMIT $1
+		     FOR UPDATE SKIP LOCKED
+		 )
+		 UPDATE mw_outbox o
+		 SET lease_expires_at = now() + make_interval(secs => $2),
+		     leased_by = $3
+		 FROM claimed c
+		 WHERE o.id = c.id
+		 RETURNING o.id, o.event_type, o.aggregate_type, o.aggregate_id, o.payload,
+		           o.occurred_at, o.published_at, o.attempts, o.dead_lettered_at`,
+		limit, lease.Seconds(), worker, maxAttempts,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("claim unpublished: %w", err)
+	}
+	defer rows.Close()
+	return scanEvents(rows)
+}
+
+func scanEvents(rows pgx.Rows) ([]domain.Event, error) {
 	var events []domain.Event
 	for rows.Next() {
 		var e domain.Event
 		var payloadJSON []byte
-		if err := rows.Scan(&e.ID, &e.EventType, &e.AggregateType, &e.AggregateID, &payloadJSON, &e.OccurredAt, &e.PublishedAt, &e.Attempts); err != nil {
+		if err := rows.Scan(&e.ID, &e.EventType, &e.AggregateType, &e.AggregateID, &payloadJSON, &e.OccurredAt, &e.PublishedAt, &e.Attempts, &e.DeadLetteredAt); err != nil {
 			return nil, fmt.Errorf("scan event: %w", err)
 		}
 		if len(payloadJSON) > 0 {
@@ -176,26 +225,88 @@ func (r *Repository) ListUnpublished(ctx context.Context, limit int) ([]domain.E
 	return events, nil
 }
 
-// MarkPublished 将事件标记为已发布。
-func (r *Repository) MarkPublished(ctx context.Context, id string, at time.Time) error {
-	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
-		`UPDATE mw_outbox SET published_at=$1 WHERE id=$2::uuid`,
-		at, id,
+// MarkPublished 将事件标记为已发布，并释放租约。
+func (r *Repository) MarkPublished(ctx context.Context, id, worker string, at time.Time) error {
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`UPDATE mw_outbox
+		 SET published_at=$1, lease_expires_at=NULL, leased_by=NULL
+		 WHERE id=$2::uuid AND dead_lettered_at IS NULL
+		   AND (leased_by IS NULL OR leased_by=$3)`,
+		at, id, worker,
 	)
 	if err != nil {
 		return fmt.Errorf("mark published: %w", err)
 	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("mark published: lease for event %s is no longer held by %s", id, worker)
+	}
 	return nil
 }
 
-// MarkAttempt 递增事件的尝试计数。
-func (r *Repository) MarkAttempt(ctx context.Context, id string) error {
-	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
-		`UPDATE mw_outbox SET attempts=attempts+1 WHERE id=$1::uuid`,
+// SweepDeadLettered 将超过最大尝试次数的事件标记为死信并释放租约。
+func (r *Repository) SweepDeadLettered(ctx context.Context, maxAttempts int) (int, error) {
+	if maxAttempts <= 0 {
+		maxAttempts = 10
+	}
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`UPDATE mw_outbox
+		 SET dead_lettered_at=now(), lease_expires_at=NULL, leased_by=NULL
+		 WHERE published_at IS NULL
+		   AND dead_lettered_at IS NULL
+		   AND attempts >= $1
+		   AND (lease_expires_at IS NULL OR lease_expires_at <= now())`,
+		maxAttempts,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("sweep dead lettered: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// ListDeadLettered 返回最多 limit 条死信事件，按死信时间排序。
+func (r *Repository) ListDeadLettered(ctx context.Context, limit int) ([]domain.Event, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT id, event_type, aggregate_type, aggregate_id, payload, occurred_at, published_at, attempts, dead_lettered_at
+		 FROM mw_outbox WHERE dead_lettered_at IS NOT NULL ORDER BY dead_lettered_at DESC LIMIT $1`,
+		limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list dead lettered: %w", err)
+	}
+	defer rows.Close()
+	return scanEvents(rows)
+}
+
+// ReplayDeadLettered 重置死信事件，使其可以被中继重新领取。
+func (r *Repository) ReplayDeadLettered(ctx context.Context, id string) (bool, error) {
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`UPDATE mw_outbox
+		 SET attempts=0, dead_lettered_at=NULL, lease_expires_at=NULL, leased_by=NULL
+		 WHERE id=$1::uuid AND dead_lettered_at IS NOT NULL AND published_at IS NULL`,
 		id,
 	)
 	if err != nil {
+		return false, fmt.Errorf("replay dead lettered: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// MarkAttempt 递增事件的尝试计数并释放租约。
+func (r *Repository) MarkAttempt(ctx context.Context, id, worker string) error {
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`UPDATE mw_outbox
+		 SET attempts=attempts+1, lease_expires_at=NULL, leased_by=NULL
+		 WHERE id=$1::uuid AND (leased_by IS NULL OR leased_by=$2)`,
+		id, worker,
+	)
+	if err != nil {
 		return fmt.Errorf("mark attempt: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("mark attempt: lease for event %s is no longer held by %s", id, worker)
 	}
 	return nil
 }

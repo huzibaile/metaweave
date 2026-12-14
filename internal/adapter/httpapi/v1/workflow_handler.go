@@ -3,11 +3,15 @@ package v1
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
-	appswf "metaweave/internal/app/workflow"
-	domainwf "metaweave/internal/domain/workflow"
+	domainaudit "github.com/huzibaile/metaweave/internal/domain/audit"
+
+	appswf "github.com/huzibaile/metaweave/internal/app/workflow"
+	domainwf "github.com/huzibaile/metaweave/internal/domain/workflow"
 )
 
 // WorkflowService 是工作流操作的应用服务。
@@ -18,6 +22,8 @@ type WorkflowService interface {
 	Transition(ctx context.Context, instanceID, action, actor, idempotencyKey string) (*domainwf.Instance, *domainwf.History, error)
 	GetInstance(ctx context.Context, instanceID string) (*domainwf.Instance, error)
 	History(ctx context.Context, instanceID string) ([]domainwf.History, error)
+	ListMyTasks(ctx context.Context, principalID string, limit int) ([]domainwf.Task, error)
+	EscalateOverdue(ctx context.Context, limit int) (int, error)
 }
 
 func (h *Handler) registerWorkflowRoutes() {
@@ -27,6 +33,45 @@ func (h *Handler) registerWorkflowRoutes() {
 	h.router.HandleFunc("GET /workflows/instances/{id}", h.getWorkflowInstance)
 	h.router.HandleFunc("GET /workflows/instances/{id}/history", h.listWorkflowHistory)
 	h.router.HandleFunc("POST /workflows/instances/{id}/transitions", h.transitionWorkflow)
+	h.router.HandleFunc("GET /workflow-tasks", h.listWorkflowTasks)
+	h.router.HandleFunc("POST /workflow-tasks/escalate", h.requireOperations(h.escalateWorkflowTasks))
+}
+
+func (h *Handler) listWorkflowTasks(w http.ResponseWriter, r *http.Request) {
+	a, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if _, err := fmt.Sscanf(raw, "%d", &limit); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "limit must be an integer")
+			return
+		}
+	}
+	tasks, err := h.workflows.ListMyTasks(r.Context(), a, limit)
+	if err != nil {
+		mapWorkflowError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": tasks})
+}
+
+func (h *Handler) escalateWorkflowTasks(w http.ResponseWriter, r *http.Request) {
+	count, err := h.workflows.EscalateOverdue(r.Context(), 200)
+	if err != nil {
+		mapWorkflowError(w, err)
+		return
+	}
+	if err := h.writeOpsAudit(r.Context(), domainaudit.Record{
+		Timestamp: time.Now(), PrincipalID: "system", Action: "workflow.task.escalate",
+		ResourceKind: domainaudit.ResourceKindWorkflow, Effect: domainaudit.EffectAllow,
+		After: map[string]any{"escalated": count},
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "audit_unavailable", "audit write failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"escalated": count})
 }
 
 func (h *Handler) registerWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +176,12 @@ func mapWorkflowError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "conflict", "workflow definition already exists")
 	case errors.Is(err, domainwf.ErrInvalidTransition):
 		writeError(w, http.StatusConflict, "invalid_transition", "transition not allowed from current state")
+	case errors.Is(err, domainwf.ErrInstanceDisposed):
+		writeError(w, http.StatusConflict, "instance_disposed", "workflow instance is disposed because the document is deleted")
+	case errors.Is(err, domainwf.ErrTaskRequired):
+		writeError(w, http.StatusConflict, "task_required", "an open task is required for this state")
+	case errors.Is(err, domainwf.ErrTaskNotFound):
+		writeError(w, http.StatusNotFound, "task_not_found", "workflow task not found")
 	case errors.Is(err, domainwf.ErrConcurrentUpdate):
 		writeError(w, http.StatusConflict, "version_conflict", "instance was updated concurrently")
 	case errors.Is(err, appswf.ErrForbidden):

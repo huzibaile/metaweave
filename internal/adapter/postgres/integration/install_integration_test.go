@@ -8,13 +8,13 @@ import (
 	"errors"
 	"testing"
 
-	postgresaudit "metaweave/internal/adapter/postgres/audit"
-	postgresdoc "metaweave/internal/adapter/postgres/document"
-	postgresmeta "metaweave/internal/adapter/postgres/metadata"
-	auditsvc "metaweave/internal/app/audit"
-	docsvc "metaweave/internal/app/document"
-	appsvc "metaweave/internal/app/metadata"
-	domainmeta "metaweave/internal/domain/metadata"
+	postgresaudit "github.com/huzibaile/metaweave/internal/adapter/postgres/audit"
+	postgresdoc "github.com/huzibaile/metaweave/internal/adapter/postgres/document"
+	postgresmeta "github.com/huzibaile/metaweave/internal/adapter/postgres/metadata"
+	auditsvc "github.com/huzibaile/metaweave/internal/app/audit"
+	docsvc "github.com/huzibaile/metaweave/internal/app/document"
+	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
+	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
 
 // TestPackageInstallLifecycle 针对真实 PostgreSQL 实例演练 S4-001 清单安装流程：

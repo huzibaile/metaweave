@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	domain "metaweave/internal/domain/action"
-	domainaudit "metaweave/internal/domain/audit"
-	domaindoc "metaweave/internal/domain/document"
-	domainperm "metaweave/internal/domain/permission"
+	domain "github.com/huzibaile/metaweave/internal/domain/action"
+	domainaudit "github.com/huzibaile/metaweave/internal/domain/audit"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
 )
 
 type fakeRepo struct {
@@ -17,6 +17,7 @@ type fakeRepo struct {
 	executions         map[string]*domain.Execution
 	events             []domain.Event
 	createExecutionErr error
+	swept              int
 }
 
 func newFakeRepo() *fakeRepo {
@@ -67,14 +68,24 @@ func (r *fakeRepo) AppendEvent(ctx context.Context, e *domain.Event) error {
 func (r *fakeRepo) ListUnpublished(ctx context.Context, limit int) ([]domain.Event, error) {
 	var out []domain.Event
 	for _, e := range r.events {
-		if e.PublishedAt == nil {
+		if e.PublishedAt == nil && e.DeadLetteredAt == nil {
 			out = append(out, e)
 		}
 	}
 	return out, nil
 }
 
-func (r *fakeRepo) MarkPublished(ctx context.Context, id string, at time.Time) error {
+func (r *fakeRepo) ClaimUnpublished(ctx context.Context, limit int, worker string, lease time.Duration, maxAttempts int) ([]domain.Event, error) {
+	var out []domain.Event
+	for _, e := range r.events {
+		if e.PublishedAt == nil && e.DeadLetteredAt == nil && e.Attempts < maxAttempts && len(out) < limit {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeRepo) MarkPublished(ctx context.Context, id, worker string, at time.Time) error {
 	for i := range r.events {
 		if r.events[i].ID == id {
 			r.events[i].PublishedAt = &at
@@ -83,13 +94,47 @@ func (r *fakeRepo) MarkPublished(ctx context.Context, id string, at time.Time) e
 	return nil
 }
 
-func (r *fakeRepo) MarkAttempt(ctx context.Context, id string) error {
+func (r *fakeRepo) MarkAttempt(ctx context.Context, id, worker string) error {
 	for i := range r.events {
 		if r.events[i].ID == id {
 			r.events[i].Attempts++
 		}
 	}
 	return nil
+}
+
+func (r *fakeRepo) SweepDeadLettered(ctx context.Context, maxAttempts int) (int, error) {
+	now := time.Now()
+	count := 0
+	for i := range r.events {
+		if r.events[i].PublishedAt == nil && r.events[i].DeadLetteredAt == nil && r.events[i].Attempts >= maxAttempts {
+			r.events[i].DeadLetteredAt = &now
+			count++
+		}
+	}
+	r.swept += count
+	return count, nil
+}
+
+func (r *fakeRepo) ListDeadLettered(ctx context.Context, limit int) ([]domain.Event, error) {
+	var out []domain.Event
+	for _, e := range r.events {
+		if e.DeadLetteredAt != nil && len(out) < limit {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeRepo) ReplayDeadLettered(ctx context.Context, id string) (bool, error) {
+	for i := range r.events {
+		if r.events[i].ID == id && r.events[i].DeadLetteredAt != nil && r.events[i].PublishedAt == nil {
+			r.events[i].DeadLetteredAt = nil
+			r.events[i].Attempts = 0
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 type fakePermission struct{ allowed bool }

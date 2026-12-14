@@ -6,8 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	appsaction "metaweave/internal/app/action"
-	domainaction "metaweave/internal/domain/action"
+	appsaction "github.com/huzibaile/metaweave/internal/app/action"
+	domainaction "github.com/huzibaile/metaweave/internal/domain/action"
+	domainaudit "github.com/huzibaile/metaweave/internal/domain/audit"
 )
 
 // ActionService 是受控业务动作的应用服务。
@@ -15,12 +16,16 @@ type ActionService interface {
 	RegisterAction(ctx context.Context, a domainaction.Action, actor string) (*domainaction.Action, error)
 	Execute(ctx context.Context, name, idempotencyKey, principalID string, input map[string]any) (*domainaction.Execution, error)
 	ListUnpublished(ctx context.Context, limit int) ([]domainaction.Event, error)
+	ListDeadLettered(ctx context.Context, limit int) ([]domainaction.Event, error)
+	ReplayDeadLetter(ctx context.Context, id string) error
 }
 
 func (h *Handler) registerActionRoutes() {
 	h.router.HandleFunc("POST /actions", h.registerAction)
 	h.router.HandleFunc("POST /actions/{name}/execute", h.executeAction)
-	h.router.HandleFunc("GET /outbox", h.listOutbox)
+	h.router.HandleFunc("GET /outbox", h.requireOperations(h.listOutbox))
+	h.router.HandleFunc("GET /outbox/dead-letter", h.requireOperations(h.listDeadLettered))
+	h.router.HandleFunc("POST /outbox/dead-letter/{id}/replay", h.requireOperations(h.replayDeadLetter))
 }
 
 func (h *Handler) registerAction(w http.ResponseWriter, r *http.Request) {
@@ -79,6 +84,39 @@ func (h *Handler) listOutbox(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }
 
+func (h *Handler) listDeadLettered(w http.ResponseWriter, r *http.Request) {
+	events, err := h.actions.ListDeadLettered(r.Context(), 100)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": events})
+}
+
+func (h *Handler) replayDeadLetter(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "invalid_input", "event id is required")
+		return
+	}
+	actorID := actor(r)
+	if err := h.writeOpsAudit(r.Context(), domainaudit.Record{
+		PrincipalID:  actorID,
+		Action:       "outbox.replay",
+		ResourceKind: "outbox",
+		ResourceID:   id,
+		Effect:       domainaudit.EffectAllow,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "audit_failed", "replay audit failed")
+		return
+	}
+	if err := h.actions.ReplayDeadLetter(r.Context(), id); err != nil {
+		mapActionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func mapActionError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, appsaction.ErrActionNotFound):
@@ -93,6 +131,8 @@ func mapActionError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
 	case errors.Is(err, appsaction.ErrNoPhysicalTable):
 		writeError(w, http.StatusConflict, "not_published", "resource has no published physical table")
+	case errors.Is(err, appsaction.ErrDeadLetterNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "dead letter event not found")
 	case errors.Is(err, appsaction.ErrActionTimeout):
 		writeError(w, http.StatusGatewayTimeout, "action_timeout", "action execution exceeded its deadline")
 	default:

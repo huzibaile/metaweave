@@ -2,7 +2,9 @@
 package formula
 
 import (
-	"metaweave/internal/platform/decimal"
+	"time"
+
+	"github.com/huzibaile/metaweave/internal/platform/decimal"
 )
 
 // Node 是所有 AST 节点的接口。
@@ -64,7 +66,10 @@ type (
 	IntValue     int64
 	DecimalValue = decimal.Decimal
 	StringValue  string
-	NullValue    struct{}
+	// DateTimeValue 是带时区的绝对时间点。与 time.Time 相同，
+	// 便于直接落库/序列化为 RFC3339。
+	DateTimeValue = time.Time
+	NullValue     struct{}
 )
 
 // Null 是单例空值。

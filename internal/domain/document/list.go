@@ -31,10 +31,52 @@ type ListOptions struct {
 	Status  *int
 	Deleted string
 	Filters []ListFilter
+	// OrgUnitIDs 与 SelfOnly 由数据范围求值注入，不属于调用方可控参数。
+	OrgUnitIDs    []string
+	SelfPrincipal string
 }
 
 // ListResult 是一页记录及其匹配总数。
 type ListResult struct {
 	Items []Record `json:"items"`
 	Total int64    `json:"total"`
+}
+
+// AggregateQuery 描述一次受控聚合查询。字段使用逻辑字段 ID，
+// 由服务层映射为物理列并校验聚合函数与字段类型。
+type AggregateQuery struct {
+	Agg     string
+	Field   string
+	GroupBy string
+	Status  *int
+	Deleted string
+	Filters map[string]string
+}
+
+// AggregateRow 是一行聚合结果。Group 为空表示不分组的总计。
+type AggregateRow struct {
+	Group string  `json:"group,omitempty"`
+	Value float64 `json:"value"`
+}
+
+// AggregateResult 是聚合查询的完整结果。
+type AggregateResult struct {
+	Agg   string         `json:"agg"`
+	Field string         `json:"field,omitempty"`
+	Rows  []AggregateRow `json:"rows"`
+	// Truncated 为 true 表示分组数超过上限，rows 只包含前一部分。
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// AggregateOptions 是服务校验后的聚合选项。
+type AggregateOptions struct {
+	Agg     string
+	Column  string
+	GroupBy string
+	Deleted string
+	Status  *int
+	Filters []ListFilter
+	// OrgUnitIDs 与 SelfOnly 由数据范围求值注入。
+	OrgUnitIDs    []string
+	SelfPrincipal string
 }

@@ -1,0 +1,296 @@
+{
+  "apiVersion": "metaweave/v1alpha1",
+  "kind": "PackageManifest",
+  "namespace": "inspection",
+  "name": "Inspection Round",
+  "packageKind": "industry",
+  "version": "1.0.0",
+  "description": "实施人员二次开发验证包：巡检点、巡检任务、巡检记录、角色授权与审批状态机。全部通过包清单扩展，不修改内核代码。",
+  "compatibility": {
+    "metadataSchema": "v1",
+    "formulaLanguage": "v1"
+  },
+  "resources": [
+    {
+      "logicalId": "inspection_site",
+      "name": "inspection_site",
+      "kind": "entity",
+      "label": "巡检点",
+      "pluralLabel": "巡检点",
+      "fields": [
+        {
+          "logicalId": "code",
+          "name": "code",
+          "label": "点位编码",
+          "type": "string",
+          "required": true,
+          "unique": true
+        },
+        {
+          "logicalId": "name",
+          "name": "name",
+          "label": "点位名称",
+          "type": "string",
+          "required": true
+        },
+        {
+          "logicalId": "area",
+          "name": "area",
+          "label": "区域",
+          "type": "string",
+          "required": true
+        },
+        {
+          "logicalId": "active",
+          "name": "active",
+          "label": "启用",
+          "type": "boolean",
+          "defaultValue": "true"
+        }
+      ]
+    },
+    {
+      "logicalId": "inspection_task",
+      "name": "inspection_task",
+      "kind": "entity",
+      "label": "巡检任务",
+      "pluralLabel": "巡检任务",
+      "fields": [
+        {
+          "logicalId": "title",
+          "name": "title",
+          "label": "任务标题",
+          "type": "string",
+          "required": true
+        },
+        {
+          "logicalId": "site",
+          "name": "site",
+          "label": "巡检点",
+          "type": "reference",
+          "required": true,
+          "reference": "inspection_site"
+        },
+        {
+          "logicalId": "scheduled_date",
+          "name": "scheduled_date",
+          "label": "计划日期",
+          "type": "string",
+          "required": true
+        },
+        {
+          "logicalId": "inspector_name",
+          "name": "inspector_name",
+          "label": "巡检人",
+          "type": "string"
+        },
+        {
+          "logicalId": "result",
+          "name": "result",
+          "label": "巡检结论",
+          "type": "string"
+        },
+        {
+          "logicalId": "exception_count",
+          "name": "exception_count",
+          "label": "异常数",
+          "type": "integer",
+          "defaultValue": "0"
+        }
+      ]
+    },
+    {
+      "logicalId": "inspection_record",
+      "name": "inspection_record",
+      "kind": "entity",
+      "label": "巡检记录",
+      "pluralLabel": "巡检记录",
+      "fields": [
+        {
+          "logicalId": "task_id",
+          "name": "task_id",
+          "label": "所属任务",
+          "type": "reference",
+          "required": true,
+          "reference": "inspection_task"
+        },
+        {
+          "logicalId": "item",
+          "name": "item",
+          "label": "检查项",
+          "type": "string",
+          "required": true
+        },
+        {
+          "logicalId": "result",
+          "name": "result",
+          "label": "检查结果",
+          "type": "string",
+          "required": true,
+          "defaultValue": "ok"
+        },
+        {
+          "logicalId": "note",
+          "name": "note",
+          "label": "备注",
+          "type": "text"
+        }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "name": "site_ref",
+      "source": "inspection_task",
+      "target": "inspection_site",
+      "kind": "reference"
+    },
+    {
+      "name": "records",
+      "source": "inspection_task",
+      "target": "inspection_record",
+      "kind": "master_detail",
+      "ownerField": "task_id"
+    }
+  ],
+  "seeds": {
+    "roles": [
+      {
+        "key": "inspector",
+        "name": "inspection_inspector",
+        "description": "巡检员：创建任务、执行巡检、提交结果"
+      },
+      {
+        "key": "supervisor",
+        "name": "inspection_supervisor",
+        "description": "巡检主管：审批或驳回巡检结果"
+      }
+    ],
+    "grants": [
+      {
+        "role": "inspector",
+        "resource": "inspection_site",
+        "action": "document.read",
+        "effect": "allow"
+      },
+      {
+        "role": "inspector",
+        "resource": "inspection_site",
+        "action": "document.create",
+        "effect": "allow"
+      },
+      {
+        "role": "inspector",
+        "resource": "inspection_task",
+        "action": "document.read",
+        "effect": "allow"
+      },
+      {
+        "role": "inspector",
+        "resource": "inspection_task",
+        "action": "document.create",
+        "effect": "allow"
+      },
+      {
+        "role": "inspector",
+        "resource": "inspection_task",
+        "action": "document.update",
+        "effect": "allow"
+      },
+      {
+        "role": "inspector",
+        "resource": "inspection_task",
+        "action": "inspection.task.execute",
+        "effect": "allow"
+      },
+      {
+        "role": "inspector",
+        "resource": "inspection_record",
+        "action": "document.read",
+        "effect": "allow"
+      },
+      {
+        "role": "supervisor",
+        "resource": "inspection_task",
+        "action": "document.read",
+        "effect": "allow"
+      },
+      {
+        "role": "supervisor",
+        "resource": "inspection_task",
+        "action": "document.update",
+        "effect": "allow"
+      },
+      {
+        "role": "supervisor",
+        "resource": "inspection_task",
+        "action": "inspection.task.review",
+        "effect": "allow"
+      },
+      {
+        "role": "supervisor",
+        "resource": "inspection_record",
+        "action": "document.read",
+        "effect": "allow"
+      }
+    ],
+    "workflows": [
+      {
+        "logicalId": "inspection_task_flow",
+        "name": "巡检任务审批流",
+        "resource": "inspection_task",
+        "initialState": "planned",
+        "states": [
+          {
+            "code": "planned",
+            "name": "待执行"
+          },
+          {
+            "code": "in_progress",
+            "name": "巡检中"
+          },
+          {
+            "code": "submitted",
+            "name": "待审批"
+          },
+          {
+            "code": "closed",
+            "name": "已关闭",
+            "final": true
+          },
+          {
+            "code": "rejected",
+            "name": "已驳回",
+            "final": true
+          }
+        ],
+        "transitions": [
+          {
+            "action": "start",
+            "from": "planned",
+            "to": "in_progress",
+            "permission": "inspection.task.execute"
+          },
+          {
+            "action": "submit",
+            "from": "in_progress",
+            "to": "submitted",
+            "permission": "inspection.task.execute"
+          },
+          {
+            "action": "approve",
+            "from": "submitted",
+            "to": "closed",
+            "permission": "inspection.task.review"
+          },
+          {
+            "action": "reject",
+            "from": "submitted",
+            "to": "rejected",
+            "permission": "inspection.task.review"
+          }
+        ]
+      }
+    ]
+  }
+}

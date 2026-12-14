@@ -23,6 +23,8 @@ echo "构建二进制：$GOOS/$GOARCH ……"
   go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$VERSION" \
   -o "$STAGE/$NAME/bin/metaweave" ./cmd/metaweave)
 
+(cd "$ROOT" && go run ./cmd/metaweave-sbom -o "$STAGE/$NAME/sbom.cdx.json" -version "$VERSION")
+
 cp "$ROOT"/migrations/*.sql "$STAGE/$NAME/migrations/"
 for script in backup.sh restore.sh grant-app-role.sh provision-postgres.sh; do
   cp "$ROOT/deploy/test-env/$script" "$STAGE/$NAME/scripts/"
@@ -39,6 +41,7 @@ MetaWeave 离线制品 ${VERSION}（${GOOS}/${GOARCH}）
 内容：
   bin/metaweave             Linux 可执行文件（已 strip 符号）
   migrations/*.sql          数据库迁移（goose）
+  sbom.cdx.json             CycloneDX 1.5 软件物料清单
   scripts/                  备份、恢复与数据库账号脚本
 
 运行：
@@ -60,7 +63,8 @@ cat > "$STAGE/$NAME/release-manifest.json" <<EOF
   "commit": "$COMMIT",
   "go": "$GO_VERSION",
   "built_at": "$BUILD_TIME",
-  "binary_sha256": "$(sha256sum "$STAGE/$NAME/bin/metaweave" | cut -d' ' -f1)"
+  "binary_sha256": "$(sha256sum "$STAGE/$NAME/bin/metaweave" | cut -d' ' -f1)",
+  "sbom_sha256": "$(sha256sum "$STAGE/$NAME/sbom.cdx.json" | cut -d' ' -f1)"
 }
 EOF
 
@@ -74,6 +78,7 @@ cp "$STAGE/$NAME/release-manifest.json" "$DIST/$NAME.manifest.json"
 echo "校验制品内容 ……"
 tar -tzf "$DIST/$NAME.tar.gz" | grep -q "$NAME/bin/metaweave"
 tar -tzf "$DIST/$NAME.tar.gz" | grep -q "$NAME/migrations/000001_bootstrap.sql"
+tar -tzf "$DIST/$NAME.tar.gz" | grep -q "$NAME/sbom.cdx.json"
 (cd "$DIST" && sha256sum -c "$NAME.tar.gz.sha256" >/dev/null)
 
 echo "制品完成："

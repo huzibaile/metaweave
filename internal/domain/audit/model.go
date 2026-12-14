@@ -33,6 +33,7 @@ const (
 	ResourceKindPrincipal = "mw_principal"
 	ResourceKindRole      = "mw_role"
 	ResourceKindGrant     = "mw_grant"
+	ResourceKindAIAction  = "mw_ai_action"
 )
 
 // Record 是一条针对管理操作、不可变的审计日志条目。

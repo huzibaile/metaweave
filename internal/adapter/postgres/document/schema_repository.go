@@ -9,8 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/document"
-	"metaweave/internal/platform/dbtx"
+	domain "github.com/huzibaile/metaweave/internal/domain/document"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
 )
 
 // SchemaRepository 使用 PostgreSQL 实现 domain.SchemaRepository。
@@ -77,6 +77,8 @@ func (r *SchemaRepository) fillColumns(ctx context.Context, t *domain.ResourceTa
 			Required:            c.Required,
 			DefaultValue:        c.DefaultValue,
 			ReferenceResourceID: c.ReferenceResourceID,
+			ReadPermission:      c.ReadPermission,
+			WritePermission:     c.WritePermission,
 		})
 	}
 	return nil
@@ -124,8 +126,8 @@ func (r *SchemaRepository) CreateColumn(ctx context.Context, column *domain.Tabl
 		refID = &column.ReferenceResourceID
 	}
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
-		`INSERT INTO mw_table_column (id, resource_table_id, field_id, field_logical_id, column_name, column_type, formula, required, default_value, reference_resource_id, created_at) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7,$8,$9,$10,$11)`,
-		column.ID, column.ResourceTableID, column.FieldID, column.FieldLogicalID, column.ColumnName, column.ColumnType, column.Formula, column.Required, column.DefaultValue, refID, column.CreatedAt,
+		`INSERT INTO mw_table_column (id, resource_table_id, field_id, field_logical_id, column_name, column_type, formula, required, default_value, reference_resource_id, read_permission, write_permission, created_at) VALUES ($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		column.ID, column.ResourceTableID, column.FieldID, column.FieldLogicalID, column.ColumnName, column.ColumnType, column.Formula, column.Required, column.DefaultValue, refID, column.ReadPermission, column.WritePermission, column.CreatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("create table column: %w", err)
@@ -136,7 +138,7 @@ func (r *SchemaRepository) CreateColumn(ctx context.Context, column *domain.Tabl
 // ListColumns 返回资源表的列。
 func (r *SchemaRepository) ListColumns(ctx context.Context, resourceTableID string) ([]domain.TableColumn, error) {
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
-		`SELECT id, resource_table_id, field_id, field_logical_id, column_name, column_type, formula, required, default_value, reference_resource_id, created_at FROM mw_table_column WHERE resource_table_id=$1::uuid ORDER BY created_at`,
+		`SELECT id, resource_table_id, field_id, field_logical_id, column_name, column_type, formula, required, default_value, reference_resource_id, read_permission, write_permission, created_at FROM mw_table_column WHERE resource_table_id=$1::uuid ORDER BY created_at`,
 		resourceTableID,
 	)
 	if err != nil {
@@ -148,7 +150,7 @@ func (r *SchemaRepository) ListColumns(ctx context.Context, resourceTableID stri
 	for rows.Next() {
 		var c domain.TableColumn
 		var refID *string
-		if err := rows.Scan(&c.ID, &c.ResourceTableID, &c.FieldID, &c.FieldLogicalID, &c.ColumnName, &c.ColumnType, &c.Formula, &c.Required, &c.DefaultValue, &refID, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.ResourceTableID, &c.FieldID, &c.FieldLogicalID, &c.ColumnName, &c.ColumnType, &c.Formula, &c.Required, &c.DefaultValue, &refID, &c.ReadPermission, &c.WritePermission, &c.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan column: %w", err)
 		}
 		if refID != nil {

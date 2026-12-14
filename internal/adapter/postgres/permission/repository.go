@@ -9,8 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/permission"
-	"metaweave/internal/platform/dbtx"
+	domain "github.com/huzibaile/metaweave/internal/domain/permission"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
 )
 
 // Repository 是基于 PostgreSQL 的权限仓储。
@@ -141,13 +141,18 @@ func (r *Repository) ListRoleIDsByPrincipal(ctx context.Context, principalID str
 // 是已存储行的 ID，冲突时与提议的 ID 不同。
 // CreateGrant 为 (role, resource, action) 执行 upsert，并存储其实际行 ID。
 func (r *Repository) CreateGrant(ctx context.Context, g *domain.Grant) error {
-	query := `INSERT INTO mw_grant (id, role_id, resource_id, action, effect, created_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7)
-			  ON CONFLICT (role_id, resource_id, action) DO UPDATE SET
-			      effect = EXCLUDED.effect,
-			      created_at = EXCLUDED.created_at,
-			      created_by = EXCLUDED.created_by
-			  RETURNING id`
-	if err := dbtx.From(ctx, r.pool).QueryRow(ctx, query, g.ID, g.RoleID, g.ResourceID, g.Action, g.Effect, g.CreatedAt, g.CreatedBy).Scan(&g.ID); err != nil {
+	if g.DataScope == "" {
+		g.DataScope = domain.DataScopeAll
+	}
+	query := `INSERT INTO mw_grant (id, role_id, resource_id, action, effect, data_scope, created_at, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		ON CONFLICT (role_id, resource_id, action) DO UPDATE SET
+		    effect = EXCLUDED.effect,
+		    data_scope = EXCLUDED.data_scope,
+		    created_at = EXCLUDED.created_at,
+		    created_by = EXCLUDED.created_by
+		RETURNING id`
+	if err := dbtx.From(ctx, r.pool).QueryRow(ctx, query, g.ID, g.RoleID, g.ResourceID, g.Action, g.Effect, g.DataScope, g.CreatedAt, g.CreatedBy).Scan(&g.ID); err != nil {
 		return fmt.Errorf("create grant: %w", err)
 	}
 	return nil
@@ -158,7 +163,7 @@ func (r *Repository) ListGrantsByRolesAndResource(ctx context.Context, roleIDs [
 	if len(roleIDs) == 0 {
 		return nil, nil
 	}
-	query := `SELECT id, role_id, resource_id, action, effect, created_at, created_by FROM mw_grant
+	query := `SELECT id, role_id, resource_id, action, effect, data_scope, created_at, created_by FROM mw_grant
 			  WHERE role_id = ANY($1) AND resource_id = $2`
 	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query, roleIDs, resourceID)
 	if err != nil {
@@ -168,7 +173,7 @@ func (r *Repository) ListGrantsByRolesAndResource(ctx context.Context, roleIDs [
 	var grants []domain.Grant
 	for rows.Next() {
 		g := domain.Grant{}
-		if err := rows.Scan(&g.ID, &g.RoleID, &g.ResourceID, &g.Action, &g.Effect, &g.CreatedAt, &g.CreatedBy); err != nil {
+		if err := rows.Scan(&g.ID, &g.RoleID, &g.ResourceID, &g.Action, &g.Effect, &g.DataScope, &g.CreatedAt, &g.CreatedBy); err != nil {
 			return nil, fmt.Errorf("scan grant: %w", err)
 		}
 		grants = append(grants, g)
@@ -202,4 +207,131 @@ func (r *Repository) GetDataScopePolicy(ctx context.Context, id string) (*domain
 		return nil, fmt.Errorf("get data scope policy: %w", err)
 	}
 	return p, nil
+}
+
+// CreateOrgUnit 插入组织单元。
+func (r *Repository) CreateOrgUnit(ctx context.Context, u *domain.OrgUnit) error {
+	query := `INSERT INTO mw_org_unit (id, parent_id, name, depth, active, created_at, updated_at)
+		VALUES ($1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7)`
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query, u.ID, u.ParentID, u.Name, u.Depth, u.Active, u.CreatedAt, u.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("create org unit: %w", err)
+	}
+	return nil
+}
+
+// GetOrgUnit 按 ID 加载组织单元。
+func (r *Repository) GetOrgUnit(ctx context.Context, unitID string) (*domain.OrgUnit, error) {
+	query := `SELECT id, COALESCE(parent_id::text, ''), name, depth, active, created_at, updated_at
+		FROM mw_org_unit WHERE id = $1`
+	u := &domain.OrgUnit{}
+	err := dbtx.From(ctx, r.pool).QueryRow(ctx, query, unitID).
+		Scan(&u.ID, &u.ParentID, &u.Name, &u.Depth, &u.Active, &u.CreatedAt, &u.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get org unit: %w", err)
+	}
+	return u, nil
+}
+
+// ListOrgUnits 返回全部组织单元，按深度与名称排序。
+func (r *Repository) ListOrgUnits(ctx context.Context) ([]domain.OrgUnit, error) {
+	query := `SELECT id, COALESCE(parent_id::text, ''), name, depth, active, created_at, updated_at
+		FROM mw_org_unit ORDER BY depth, name`
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("list org units: %w", err)
+	}
+	defer rows.Close()
+	var units []domain.OrgUnit
+	for rows.Next() {
+		var u domain.OrgUnit
+		if err := rows.Scan(&u.ID, &u.ParentID, &u.Name, &u.Depth, &u.Active, &u.CreatedAt, &u.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan org unit: %w", err)
+		}
+		units = append(units, u)
+	}
+	return units, rows.Err()
+}
+
+// AssignPrincipalOrg 添加或更新主体组织成员关系。
+func (r *Repository) AssignPrincipalOrg(ctx context.Context, m *domain.PrincipalOrg) error {
+	query := `INSERT INTO mw_principal_org (principal_id, org_unit_id, is_primary, created_at)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (principal_id, org_unit_id) DO UPDATE SET is_primary = EXCLUDED.is_primary`
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query, m.PrincipalID, m.OrgUnitID, m.Primary, m.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("assign principal org: %w", err)
+	}
+	return nil
+}
+
+// ClearPrimaryOrg 清除主体的主组织标记。
+func (r *Repository) ClearPrimaryOrg(ctx context.Context, principalID string) error {
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`UPDATE mw_principal_org SET is_primary = FALSE WHERE principal_id = $1 AND is_primary`, principalID)
+	if err != nil {
+		return fmt.Errorf("clear primary org: %w", err)
+	}
+	return nil
+}
+
+// ListPrincipalOrgs 返回主体的组织成员关系。
+func (r *Repository) ListPrincipalOrgs(ctx context.Context, principalID string) ([]domain.PrincipalOrg, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT principal_id, org_unit_id, is_primary, created_at FROM mw_principal_org WHERE principal_id = $1 ORDER BY is_primary DESC, created_at`,
+		principalID)
+	if err != nil {
+		return nil, fmt.Errorf("list principal orgs: %w", err)
+	}
+	defer rows.Close()
+	var memberships []domain.PrincipalOrg
+	for rows.Next() {
+		var m domain.PrincipalOrg
+		if err := rows.Scan(&m.PrincipalID, &m.OrgUnitID, &m.Primary, &m.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan principal org: %w", err)
+		}
+		memberships = append(memberships, m)
+	}
+	return memberships, rows.Err()
+}
+
+// GetPrimaryOrgID 返回主体主组织 ID；不存在时返回空串。
+func (r *Repository) GetPrimaryOrgID(ctx context.Context, principalID string) (string, error) {
+	var orgID string
+	err := dbtx.From(ctx, r.pool).QueryRow(ctx,
+		`SELECT org_unit_id::text FROM mw_principal_org WHERE principal_id = $1 AND is_primary`,
+		principalID).Scan(&orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("get primary org: %w", err)
+	}
+	return orgID, nil
+}
+
+// ListOrgSubtreeIDs 返回根节点及其全部后代 ID。
+func (r *Repository) ListOrgSubtreeIDs(ctx context.Context, rootID string) ([]string, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`WITH RECURSIVE subtree AS (
+			SELECT id FROM mw_org_unit WHERE id = $1
+			UNION ALL
+			SELECT child.id FROM mw_org_unit child JOIN subtree parent ON child.parent_id = parent.id
+		) SELECT id::text FROM subtree`, rootID)
+	if err != nil {
+		return nil, fmt.Errorf("list org subtree: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var orgID string
+		if err := rows.Scan(&orgID); err != nil {
+			return nil, fmt.Errorf("scan org subtree: %w", err)
+		}
+		ids = append(ids, orgID)
+	}
+	return ids, rows.Err()
 }

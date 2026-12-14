@@ -3,7 +3,7 @@ package v1
 import (
 	"net/http"
 
-	"metaweave/internal/domain/formula"
+	"github.com/huzibaile/metaweave/internal/domain/formula"
 )
 
 type evalFormulaRequest struct {

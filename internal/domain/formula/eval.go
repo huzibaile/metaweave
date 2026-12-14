@@ -3,10 +3,12 @@ package formula
 import (
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"strconv"
+	"strings"
 	"time"
 
-	"metaweave/internal/platform/decimal"
+	"github.com/huzibaile/metaweave/internal/platform/decimal"
 )
 
 // Evaluator 在上下文中对 AST 节点求值。
@@ -14,6 +16,8 @@ type Evaluator struct {
 	MaxNodes int
 	MaxSteps int
 	MaxDur   time.Duration
+	// Now 返回“当前时间”，默认 time.Now；测试可注入固定时钟。
+	Now func() time.Time
 }
 
 // NewEvaluator 创建一个带默认限制的求值器。
@@ -53,7 +57,14 @@ func (e *Evaluator) Eval(node Node, ctx Context) (any, error) {
 	if err := e.checkNodeCount(node); err != nil {
 		return nil, err
 	}
-	state := &evalState{ctx: ctx, steps: 0, start: time.Now(), maxSteps: e.MaxSteps, maxDur: e.MaxDur}
+	now := e.Now
+	if now == nil {
+		now = time.Now
+	}
+	// 超时预算必须使用真实单调时钟；Now 可被调用方注入为业务时间，
+	// 用它计算耗时会把固定时钟误判为已超时。
+	start := time.Now()
+	state := &evalState{ctx: ctx, steps: 0, start: start, maxSteps: e.MaxSteps, maxDur: e.MaxDur, nowAt: now()}
 	return state.eval(node)
 }
 
@@ -92,6 +103,7 @@ type evalState struct {
 	start    time.Time
 	maxSteps int
 	maxDur   time.Duration
+	nowAt    time.Time
 }
 
 func (s *evalState) eval(node Node) (any, error) {
@@ -217,6 +229,15 @@ func (s *evalState) evalCall(n Call) (any, error) {
 		args[i] = v
 	}
 	switch n.Name {
+	case "now":
+		if len(args) != 0 {
+			return nil, fmt.Errorf("now requires no arguments, got %d", len(args))
+		}
+		return DateTimeValue(s.nowAt.UTC()), nil
+	case "date_add":
+		return dateAdd(args)
+	case "date_diff":
+		return dateDiff(args)
 	case "coalesce":
 		for _, a := range args {
 			if _, isNull := a.(NullValue); !isNull {
@@ -232,6 +253,16 @@ func (s *evalState) evalCall(n Call) (any, error) {
 			return args[1], nil
 		}
 		return args[2], nil
+	case "upper", "lower", "trim":
+		return stringUnary(n.Name, args)
+	case "length":
+		return stringLength(args)
+	case "concat":
+		return concat(args)
+	case "abs", "floor", "ceil":
+		return numericUnary(n.Name, args)
+	case "round":
+		return roundValue(args)
 	default:
 		return nil, fmt.Errorf("unknown function %q", n.Name)
 	}
@@ -339,6 +370,138 @@ func (s *evalState) fieldName(node Node) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("aggregate field must be a literal string or identifier")
+}
+
+// dateUnits 是 date_add 支持的日历/时长单位。
+var dateUnits = map[string]time.Duration{
+	"week":   7 * 24 * time.Hour,
+	"day":    24 * time.Hour,
+	"hour":   time.Hour,
+	"minute": time.Minute,
+	"second": time.Second,
+}
+
+func dateAdd(args []any) (any, error) {
+	if len(args) != 3 {
+		return nil, fmt.Errorf("date_add requires 3 arguments, got %d", len(args))
+	}
+	base, ok := toDateTime(args[0])
+	if !ok {
+		return nil, fmt.Errorf("date_add: first argument must be a datetime or RFC3339 string")
+	}
+	amount, ok := toInteger(args[1])
+	if !ok {
+		return nil, fmt.Errorf("date_add: second argument must be an integer")
+	}
+	unit, ok := toUnitName(args[2])
+	if !ok {
+		return nil, fmt.Errorf("date_add: third argument must be a unit string")
+	}
+	switch unit {
+	case "year":
+		return DateTimeValue(addCalendarMonths(base, int(amount)*12)).UTC(), nil
+	case "month":
+		return DateTimeValue(addCalendarMonths(base, int(amount))).UTC(), nil
+	}
+	duration, ok := dateUnits[unit]
+	if !ok {
+		return nil, fmt.Errorf("date_add: unsupported unit %q", unit)
+	}
+	return DateTimeValue(base.Add(time.Duration(amount) * duration)).UTC(), nil
+}
+
+// addCalendarMonths 按月推进并夹取到目标月最后一天，
+// 例如 2026-01-31 + 1 month = 2026-02-28。
+func addCalendarMonths(base time.Time, months int) time.Time {
+	year, month, day := base.Date()
+	total := int(month) - 1 + months
+	targetYear := year + total/12
+	targetMonth := time.Month(total%12 + 1)
+	if total < 0 && total%12 != 0 {
+		targetYear--
+		targetMonth = time.Month(total%12 + 13)
+	}
+	lastDay := time.Date(targetYear, targetMonth+1, 0, 0, 0, 0, 0, base.Location()).Day()
+	if day > lastDay {
+		day = lastDay
+	}
+	return time.Date(targetYear, targetMonth, day, base.Hour(), base.Minute(), base.Second(), base.Nanosecond(), base.Location())
+}
+
+func dateDiff(args []any) (any, error) {
+	if len(args) != 3 {
+		return nil, fmt.Errorf("date_diff requires 3 arguments, got %d", len(args))
+	}
+	unit, ok := toUnitName(args[0])
+	if !ok {
+		return nil, fmt.Errorf("date_diff: first argument must be a unit string")
+	}
+	duration, ok := dateUnits[unit]
+	if !ok {
+		return nil, fmt.Errorf("date_diff: unsupported unit %q (use week/day/hour/minute/second)", unit)
+	}
+	start, ok := toDateTime(args[1])
+	if !ok {
+		return nil, fmt.Errorf("date_diff: second argument must be a datetime or RFC3339 string")
+	}
+	end, ok := toDateTime(args[2])
+	if !ok {
+		return nil, fmt.Errorf("date_diff: third argument must be a datetime or RFC3339 string")
+	}
+	return IntValue(int64(end.Sub(start) / duration)), nil
+}
+
+func toDateTime(v any) (time.Time, bool) {
+	switch x := v.(type) {
+	case DateTimeValue:
+		return time.Time(x), true
+	case StringValue:
+		return parseDateTimeString(string(x))
+	case string:
+		return parseDateTimeString(x)
+	default:
+		return time.Time{}, false
+	}
+}
+
+func parseDateTimeString(value string) (time.Time, bool) {
+	if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return parsed, true
+	}
+	if parsed, err := time.Parse("2006-01-02", value); err == nil {
+		return parsed.UTC(), true
+	}
+	return time.Time{}, false
+}
+
+func toInteger(v any) (int64, bool) {
+	switch x := v.(type) {
+	case IntValue:
+		return int64(x), true
+	case int:
+		return int64(x), true
+	case int64:
+		return x, true
+	case float64:
+		if x == float64(int64(x)) {
+			return int64(x), true
+		}
+	}
+	return 0, false
+}
+
+func toUnitName(v any) (string, bool) {
+	var unit string
+	switch x := v.(type) {
+	case StringValue:
+		unit = string(x)
+	case string:
+		unit = x
+	default:
+		return "", false
+	}
+	unit = strings.ToLower(strings.TrimSpace(unit))
+	return unit, unit != ""
 }
 
 // decimalFromFloat 通过最短十进制表示转换浮点数，
@@ -481,6 +644,11 @@ func equals(left, right any) bool {
 			return l.Cmp(r) == 0
 		}
 	}
+	if l, lok := toDateTime(left); lok {
+		if r, rok := toDateTime(right); rok {
+			return l.Equal(r)
+		}
+	}
 	switch l := left.(type) {
 	case BoolValue:
 		r, ok := right.(BoolValue)
@@ -502,6 +670,17 @@ func compare(left, right any, op string) (any, error) {
 			cmp = l.Cmp(r)
 		} else {
 			return nil, fmt.Errorf("cannot compare %T with %T", left, right)
+		}
+	} else if l, ok := toDateTime(left); ok {
+		r, ok := toDateTime(right)
+		if !ok {
+			return nil, fmt.Errorf("cannot compare %T with %T", left, right)
+		}
+		switch {
+		case l.Before(r):
+			cmp = -1
+		case l.After(r):
+			cmp = 1
 		}
 	} else if l, ok := left.(IntValue); ok {
 		r, ok := right.(IntValue)
@@ -582,4 +761,149 @@ func compareInt(a, b IntValue) int {
 		return 1
 	}
 	return 0
+}
+
+// stringUnary 实现 upper/lower/trim；null 原样传播。
+func stringUnary(name string, args []any) (any, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("%s requires 1 argument, got %d", name, len(args))
+	}
+	if _, ok := args[0].(NullValue); ok {
+		return Null, nil
+	}
+	value, ok := args[0].(StringValue)
+	if !ok {
+		if raw, isString := args[0].(string); isString {
+			value = StringValue(raw)
+		} else {
+			return nil, fmt.Errorf("%s requires a string argument", name)
+		}
+	}
+	switch name {
+	case "upper":
+		return StringValue(strings.ToUpper(string(value))), nil
+	case "lower":
+		return StringValue(strings.ToLower(string(value))), nil
+	default:
+		return StringValue(strings.TrimSpace(string(value))), nil
+	}
+}
+
+// stringLength 返回字符串的 Unicode 字符数。
+func stringLength(args []any) (any, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("length requires 1 argument, got %d", len(args))
+	}
+	if _, ok := args[0].(NullValue); ok {
+		return Null, nil
+	}
+	value, ok := args[0].(StringValue)
+	if !ok {
+		if raw, isString := args[0].(string); isString {
+			value = StringValue(raw)
+		} else {
+			return nil, fmt.Errorf("length requires a string argument")
+		}
+	}
+	return IntValue(int64(len([]rune(string(value))))), nil
+}
+
+// concat 把参数按文本拼接；null 视为空串，数字使用其规范文本。
+func concat(args []any) (any, error) {
+	if len(args) == 0 {
+		return nil, fmt.Errorf("concat requires at least 1 argument")
+	}
+	var builder strings.Builder
+	for _, arg := range args {
+		switch value := arg.(type) {
+		case NullValue, nil:
+			continue
+		case StringValue:
+			builder.WriteString(string(value))
+		case IntValue:
+			builder.WriteString(strconv.FormatInt(int64(value), 10))
+		case DecimalValue:
+			builder.WriteString(value.String())
+		case BoolValue:
+			builder.WriteString(strconv.FormatBool(bool(value)))
+		case DateTimeValue:
+			builder.WriteString(value.UTC().Format(time.RFC3339Nano))
+		default:
+			return nil, fmt.Errorf("concat does not support %T", arg)
+		}
+	}
+	return StringValue(builder.String()), nil
+}
+
+func numericUnary(name string, args []any) (any, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("%s requires 1 argument, got %d", name, len(args))
+	}
+	if _, ok := args[0].(NullValue); ok {
+		return Null, nil
+	}
+	value, ok := toDecimal(args[0])
+	if !ok {
+		return nil, fmt.Errorf("%s requires a numeric argument", name)
+	}
+	if name == "abs" {
+		if value.Sign() < 0 {
+			return DecimalValue(value.Neg()), nil
+		}
+		return DecimalValue(value), nil
+	}
+	rat := value.Rat()
+	q, rem := new(big.Int).QuoRem(rat.Num(), rat.Denom(), new(big.Int))
+	if rem.Sign() != 0 {
+		if name == "floor" && value.Sign() < 0 {
+			q.Sub(q, big.NewInt(1))
+		}
+		if name == "ceil" && value.Sign() > 0 {
+			q.Add(q, big.NewInt(1))
+		}
+	}
+	if !q.IsInt64() {
+		return nil, fmt.Errorf("%s result out of integer range", name)
+	}
+	return IntValue(q.Int64()), nil
+}
+
+func roundValue(args []any) (any, error) {
+	if len(args) != 1 && len(args) != 2 {
+		return nil, fmt.Errorf("round requires 1 or 2 arguments, got %d", len(args))
+	}
+	if _, ok := args[0].(NullValue); ok {
+		return Null, nil
+	}
+	value, ok := toDecimal(args[0])
+	if !ok {
+		return nil, fmt.Errorf("round requires a numeric argument")
+	}
+	digits := int64(0)
+	if len(args) == 2 {
+		parsed, isInt := toInteger(args[1])
+		if !isInt || parsed < 0 || parsed > 10 {
+			return nil, fmt.Errorf("round digits must be an integer between 0 and 10")
+		}
+		digits = parsed
+	}
+	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(digits), nil)
+	scaled := value.Rat()
+	scaled = new(big.Rat).Mul(scaled, new(big.Rat).SetInt(scale))
+	num, den := scaled.Num(), scaled.Denom()
+	q, rem := new(big.Int).QuoRem(num, den, new(big.Int))
+	// 四舍五入（远离零）：余数绝对值达到半个单位时进位。
+	twice := new(big.Int).Lsh(new(big.Int).Abs(rem), 1)
+	if twice.Cmp(den) >= 0 {
+		if num.Sign() < 0 {
+			q.Sub(q, big.NewInt(1))
+		} else {
+			q.Add(q, big.NewInt(1))
+		}
+	}
+	rounded, err := decimal.FromString(fmt.Sprintf("%s/%s", q.String(), scale.String()))
+	if err != nil {
+		return nil, fmt.Errorf("round: %w", err)
+	}
+	return DecimalValue(rounded), nil
 }

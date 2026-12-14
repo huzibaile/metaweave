@@ -2,12 +2,16 @@ package metadata
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"testing"
 
-	"metaweave/internal/app/metadata/metadatatest"
-	domain "metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/app/audit/audittest"
+	"github.com/huzibaile/metaweave/internal/app/metadata/metadatatest"
+	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
 
 func manifestJSON(t *testing.T, m *domain.Manifest) []byte {
@@ -352,5 +356,123 @@ func TestInstallPackageFailureJournaledAndRetryable(t *testing.T) {
 	}
 	if rec.PackageID != pkg.ID || rec.Operation != domain.InstallOpInstall {
 		t.Fatalf("retry did not reuse the draft row: %+v", rec)
+	}
+}
+
+// TestDeactivateAuditFailureFailsClosed 验证包停用/启用不会在
+// 审计不可用时静默成功：ADR-031 要求元数据变更与审计同事务。
+func TestDeactivateAuditFailureFailsClosed(t *testing.T) {
+	repo := metadatatest.NewRepository()
+	auditRepo := audittest.NewRepository()
+	svc := NewService(repo, auditRepo, nil)
+	installDependency(t, svc)
+	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, testManifest()), "tester"); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+
+	auditRepo.Fail = true
+	if _, err := svc.DeactivatePackage(context.Background(), "crm", "tester"); err == nil {
+		t.Fatal("deactivate succeeded without audit")
+	}
+	auditRepo.Fail = false
+	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, testManifest()), "tester"); err != nil {
+		t.Fatalf("install manifest for reactivate: %v", err)
+	}
+	auditRepo.Fail = true
+	if _, err := svc.ReactivatePackage(context.Background(), "crm", "tester"); err == nil {
+		t.Fatal("reactivate succeeded without audit")
+	}
+}
+
+// signManifest 为清单写入 Ed25519 签名，覆盖去掉签名后的
+// 规范化 JSON。
+func signManifest(t *testing.T, m *domain.Manifest, keyID string, priv ed25519.PrivateKey) {
+	t.Helper()
+	m.Signature = nil
+	payload, err := m.CanonicalBytes()
+	if err != nil {
+		t.Fatalf("canonical bytes: %v", err)
+	}
+	m.Signature = &domain.ManifestSignature{
+		Algorithm: "ed25519",
+		KeyID:     keyID,
+		Value:     base64.StdEncoding.EncodeToString(ed25519.Sign(priv, payload)),
+	}
+}
+
+func signedInstallSvc(t *testing.T, require bool) (*Service, *metadatatest.Repository, ed25519.PrivateKey) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	repo := metadatatest.NewRepository()
+	svc := NewService(repo, nil, nil, WithPackageTrust(map[string]ed25519.PublicKey{"test-key": pub}, require))
+	return svc, repo, priv
+}
+
+func TestInstallPackageAcceptsTrustedSignature(t *testing.T) {
+	svc, repo, priv := signedInstallSvc(t, true)
+	installDependency(t, NewService(repo, nil, nil))
+	m := testManifest()
+	signManifest(t, m, "test-key", priv)
+	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, m), "tester"); err != nil {
+		t.Fatalf("install signed manifest: %v", err)
+	}
+}
+
+func TestInstallPackageRejectsTamperedSignature(t *testing.T) {
+	svc, repo, priv := signedInstallSvc(t, true)
+	installDependency(t, NewService(repo, nil, nil))
+	m := testManifest()
+	signManifest(t, m, "test-key", priv)
+	m.Description = "tampered after signing"
+	_, err := svc.InstallPackage(context.Background(), manifestJSON(t, m), "tester")
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected invalid input, got %v", err)
+	}
+}
+
+func TestInstallPackageRejectsUntrustedKey(t *testing.T) {
+	svc, repo, _ := signedInstallSvc(t, true)
+	installDependency(t, NewService(repo, nil, nil))
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	m := testManifest()
+	signManifest(t, m, "unknown-key", priv)
+	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, m), "tester"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected invalid input, got %v", err)
+	}
+}
+
+func TestInstallPackageRequiresSignatureWhenConfigured(t *testing.T) {
+	svc, repo, _ := signedInstallSvc(t, true)
+	installDependency(t, NewService(repo, nil, nil))
+	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, testManifest()), "tester"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected invalid input, got %v", err)
+	}
+}
+
+func TestInstallPackageAllowsUnsignedWhenNotRequired(t *testing.T) {
+	svc, repo, _ := signedInstallSvc(t, false)
+	installDependency(t, NewService(repo, nil, nil))
+	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, testManifest()), "tester"); err != nil {
+		t.Fatalf("install unsigned manifest: %v", err)
+	}
+}
+
+func TestInstallPackageRejectsSignedManifestWithoutTrust(t *testing.T) {
+	svc, _ := installSvc()
+	installDependency(t, svc)
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	m := testManifest()
+	signManifest(t, m, "test-key", priv)
+	if _, err := svc.InstallPackage(context.Background(), manifestJSON(t, m), "tester"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected invalid input, got %v", err)
 	}
 }

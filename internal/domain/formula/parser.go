@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"metaweave/internal/platform/decimal"
+	"github.com/huzibaile/metaweave/internal/platform/decimal"
 )
 
 // Parser 将公式源码解析为 AST。

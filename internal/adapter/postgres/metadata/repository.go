@@ -9,15 +9,15 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/metadata"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/pgerr"
+	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/pgerr"
 )
 
 const (
 	packageColumns  = "id, namespace, name, kind, description, version, disabled_at, created_at, updated_at"
-	resourceColumns = "id, package_id, logical_id, name, kind, description, label, plural_label, created_at, updated_at"
-	fieldColumns    = "id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, sort_order, created_at, updated_at"
+	resourceColumns = "id, package_id, logical_id, name, kind, description, label, plural_label, deprecated, created_at, updated_at"
+	fieldColumns    = "id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, read_permission, write_permission, sort_order, deprecated, created_at, updated_at"
 	relationColumns = "id, package_id, name, source_resource_id, target_resource_id, kind, owner_field, created_at, updated_at"
 	installColumns  = "id, package_id, operation, from_version, to_version, revision_id, outcome, message, created_at"
 )
@@ -76,9 +76,9 @@ func (r *Repository) ListPackages(ctx context.Context) ([]domain.Package, error)
 
 // CreateResource 插入一个资源；包内逻辑 ID 重复时返回 domain.ErrAlreadyExists。
 func (r *Repository) CreateResource(ctx context.Context, res *domain.Resource) error {
-	query := `INSERT INTO mw_resource (id, package_id, logical_id, name, kind, description, label, plural_label, created_at, updated_at)
-			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
-	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query, res.ID, res.PackageID, res.LogicalID, res.Name, res.Kind, res.Description, res.Label, res.PluralLabel, res.CreatedAt, res.UpdatedAt)
+	query := `INSERT INTO mw_resource (id, package_id, logical_id, name, kind, description, label, plural_label, deprecated, created_at, updated_at)
+			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query, res.ID, res.PackageID, res.LogicalID, res.Name, res.Kind, res.Description, res.Label, res.PluralLabel, res.Deprecated, res.CreatedAt, res.UpdatedAt)
 	if err != nil {
 		if pgerr.IsUniqueViolation(err, "mw_resource_package_id_logical_id_key") {
 			return domain.ErrAlreadyExists
@@ -94,7 +94,7 @@ func (r *Repository) GetResourceByLogicalID(ctx context.Context, packageID, logi
 			  FROM mw_resource WHERE package_id = $1 AND logical_id = $2`
 	row := dbtx.From(ctx, r.pool).QueryRow(ctx, query, packageID, logicalID)
 	res := &domain.Resource{}
-	err := row.Scan(&res.ID, &res.PackageID, &res.LogicalID, &res.Name, &res.Kind, &res.Description, &res.Label, &res.PluralLabel, &res.CreatedAt, &res.UpdatedAt)
+	err := row.Scan(&res.ID, &res.PackageID, &res.LogicalID, &res.Name, &res.Kind, &res.Description, &res.Label, &res.PluralLabel, &res.Deprecated, &res.CreatedAt, &res.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -118,12 +118,12 @@ func (r *Repository) ListResourcesByPackage(ctx context.Context, packageID strin
 
 // CreateField 插入一个字段；资源内逻辑 ID 重复时返回 domain.ErrAlreadyExists。
 func (r *Repository) CreateField(ctx context.Context, f *domain.Field) error {
-	query := `INSERT INTO mw_field (id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, sort_order, created_at, updated_at)
-			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`
+	query := `INSERT INTO mw_field (id, resource_id, logical_id, name, label, field_type, required, unique_constraint, indexed, default_value, formula, reference_resource_id, read_permission, write_permission, sort_order, deprecated, created_at, updated_at)
+			  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, query,
 		f.ID, f.ResourceID, f.LogicalID, f.Name, f.Label, f.FieldType,
 		f.Required, f.Unique, f.Indexed, f.DefaultValue, f.Formula,
-		nullString(f.ReferenceResourceID), f.SortOrder, f.CreatedAt, f.UpdatedAt)
+		nullString(f.ReferenceResourceID), f.ReadPermission, f.WritePermission, f.SortOrder, f.Deprecated, f.CreatedAt, f.UpdatedAt)
 	if err != nil {
 		if pgerr.IsUniqueViolation(err, "mw_field_resource_id_logical_id_key") {
 			return domain.ErrAlreadyExists
@@ -264,52 +264,45 @@ func (r *Repository) loadPackage(ctx context.Context, packageID string) (*domain
 }
 
 func scanPackages(rows pgx.Rows) ([]domain.Package, error) {
-	var packages []domain.Package
-	for rows.Next() {
-		p := domain.Package{}
-		if err := rows.Scan(&p.ID, &p.Namespace, &p.Name, &p.Kind, &p.Description, &p.Version, &p.DisabledAt, &p.CreatedAt, &p.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan package: %w", err)
-		}
-		packages = append(packages, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate packages: %w", err)
-	}
-	return packages, nil
+	return collectRows(rows, "package", "packages", func(p *domain.Package) error {
+		return rows.Scan(&p.ID, &p.Namespace, &p.Name, &p.Kind, &p.Description, &p.Version, &p.DisabledAt, &p.CreatedAt, &p.UpdatedAt)
+	})
 }
 
 func scanResources(rows pgx.Rows) ([]domain.Resource, error) {
-	var resources []domain.Resource
-	for rows.Next() {
-		res := domain.Resource{}
-		if err := rows.Scan(&res.ID, &res.PackageID, &res.LogicalID, &res.Name, &res.Kind, &res.Description, &res.Label, &res.PluralLabel, &res.CreatedAt, &res.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan resource: %w", err)
-		}
-		resources = append(resources, res)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate resources: %w", err)
-	}
-	return resources, nil
+	return collectRows(rows, "resource", "resources", func(res *domain.Resource) error {
+		return rows.Scan(&res.ID, &res.PackageID, &res.LogicalID, &res.Name, &res.Kind, &res.Description, &res.Label, &res.PluralLabel, &res.Deprecated, &res.CreatedAt, &res.UpdatedAt)
+	})
 }
 
 func scanFields(rows pgx.Rows) ([]domain.Field, error) {
-	var fields []domain.Field
-	for rows.Next() {
-		f := domain.Field{}
+	return collectRows(rows, "field", "fields", func(f *domain.Field) error {
 		var refID *string
-		if err := rows.Scan(&f.ID, &f.ResourceID, &f.LogicalID, &f.Name, &f.Label, &f.FieldType, &f.Required, &f.Unique, &f.Indexed, &f.DefaultValue, &f.Formula, &refID, &f.SortOrder, &f.CreatedAt, &f.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("scan field: %w", err)
+		if err := rows.Scan(&f.ID, &f.ResourceID, &f.LogicalID, &f.Name, &f.Label, &f.FieldType, &f.Required, &f.Unique, &f.Indexed, &f.DefaultValue, &f.Formula, &refID, &f.ReadPermission, &f.WritePermission, &f.SortOrder, &f.Deprecated, &f.CreatedAt, &f.UpdatedAt); err != nil {
+			return err
 		}
 		if refID != nil {
 			f.ReferenceResourceID = *refID
 		}
-		fields = append(fields, f)
+		return nil
+	})
+}
+
+// collectRows 统一迭代、扫描、错误包装与资源收尾。
+// 空结果保持 nil 切片，与历史行为一致。
+func collectRows[T any](rows pgx.Rows, entity, plural string, scan func(*T) error) ([]T, error) {
+	var items []T
+	for rows.Next() {
+		var item T
+		if err := scan(&item); err != nil {
+			return nil, fmt.Errorf("scan %s: %w", entity, err)
+		}
+		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate fields: %w", err)
+		return nil, fmt.Errorf("iterate %s: %w", plural, err)
 	}
-	return fields, nil
+	return items, nil
 }
 
 func nullString(s string) any {
@@ -335,9 +328,9 @@ func (r *Repository) UpdatePackage(ctx context.Context, p *domain.Package) error
 
 // UpdateResource 写入现有资源的可变属性。
 func (r *Repository) UpdateResource(ctx context.Context, res *domain.Resource) error {
-	query := `UPDATE mw_resource SET name = $2, kind = $3, description = $4, label = $5, plural_label = $6, updated_at = $7
+	query := `UPDATE mw_resource SET name = $2, kind = $3, description = $4, label = $5, plural_label = $6, deprecated = $7, updated_at = $8
 			  WHERE id = $1`
-	ct, err := dbtx.From(ctx, r.pool).Exec(ctx, query, res.ID, res.Name, res.Kind, res.Description, res.Label, res.PluralLabel, res.UpdatedAt)
+	ct, err := dbtx.From(ctx, r.pool).Exec(ctx, query, res.ID, res.Name, res.Kind, res.Description, res.Label, res.PluralLabel, res.Deprecated, res.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("update resource: %w", err)
 	}
@@ -359,11 +352,12 @@ func (r *Repository) DeleteResource(ctx context.Context, resourceID string) erro
 // UpdateField 写入现有字段的可变属性。
 func (r *Repository) UpdateField(ctx context.Context, f *domain.Field) error {
 	query := `UPDATE mw_field SET name = $2, label = $3, field_type = $4, required = $5, unique_constraint = $6,
-			      indexed = $7, default_value = $8, formula = $9, reference_resource_id = $10, sort_order = $11, updated_at = $12
+			      indexed = $7, default_value = $8, formula = $9, reference_resource_id = $10, sort_order = $11,
+			      deprecated = $12, updated_at = $13
 			  WHERE id = $1`
 	ct, err := dbtx.From(ctx, r.pool).Exec(ctx, query,
 		f.ID, f.Name, f.Label, f.FieldType, f.Required, f.Unique, f.Indexed,
-		f.DefaultValue, f.Formula, nullString(f.ReferenceResourceID), f.SortOrder, f.UpdatedAt)
+		f.DefaultValue, f.Formula, nullString(f.ReferenceResourceID), f.SortOrder, f.Deprecated, f.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("update field: %w", err)
 	}
@@ -456,4 +450,103 @@ func (r *Repository) ListInstallRecords(ctx context.Context, packageID string) (
 // 因此使用该 context 发起的每次仓储调用都会加入该事务。
 func (r *Repository) RunInTx(ctx context.Context, fn func(context.Context) error) error {
 	return dbtx.RunInTx(ctx, r.pool, fn)
+}
+
+var _ interface {
+	CountResourceDocuments(ctx context.Context, table string) (int64, error)
+	CountResourceActions(ctx context.Context, resourceID string) (int64, error)
+	CountFieldValues(ctx context.Context, table, field string) (int64, error)
+	ClearFieldValues(ctx context.Context, table, field string) (int64, error)
+} = (*Repository)(nil)
+
+// CountResourceDocuments 返回物理表中全部文档数（含软删除）。
+// 资源被删除前必须没有任何文档，避免破坏引用完整性。
+func (r *Repository) CountResourceDocuments(ctx context.Context, table string) (int64, error) {
+	exists, err := r.tableExists(ctx, table)
+	if err != nil || !exists {
+		return 0, err
+	}
+	var count int64
+	query := `SELECT count(*) FROM ` + pgx.Identifier{table}.Sanitize()
+	if err := dbtx.From(ctx, r.pool).QueryRow(ctx, query).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count documents: %w", err)
+	}
+	return count, nil
+}
+
+// CountResourceActions 返回资源下已注册的动作数；动作由独立 API 管理，
+// 资源删除前必须显式清理，避免级联删除执行历史。
+func (r *Repository) CountResourceActions(ctx context.Context, resourceID string) (int64, error) {
+	var count int64
+	err := dbtx.From(ctx, r.pool).QueryRow(ctx, `SELECT count(*) FROM mw_action WHERE resource_id = $1`, resourceID).Scan(&count)
+	return count, err
+}
+
+// CountFieldValues 统计物理表 data 中包含指定字段键的文档数。
+func (r *Repository) CountFieldValues(ctx context.Context, table, field string) (int64, error) {
+	exists, err := r.tableExists(ctx, table)
+	if err != nil || !exists {
+		return 0, err
+	}
+	var count int64
+	query := `SELECT count(*) FROM ` + pgx.Identifier{table}.Sanitize() + ` WHERE data ? $1`
+	if err := dbtx.From(ctx, r.pool).QueryRow(ctx, query, field).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count field values: %w", err)
+	}
+	return count, nil
+}
+
+// ClearFieldValues 从物理表 data 中移除指定字段键，返回受影响行数。
+func (r *Repository) ClearFieldValues(ctx context.Context, table, field string) (int64, error) {
+	exists, err := r.tableExists(ctx, table)
+	if err != nil || !exists {
+		return 0, err
+	}
+	query := `UPDATE ` + pgx.Identifier{table}.Sanitize() +
+		` SET data = data - $1, updated_at = now() WHERE data ? $1`
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx, query, field)
+	if err != nil {
+		return 0, fmt.Errorf("clear field values: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// tableExists 判断物理表是否存在，避免对尚未物化的资源报错。
+func (r *Repository) tableExists(ctx context.Context, table string) (bool, error) {
+	var exists bool
+	if err := dbtx.From(ctx, r.pool).QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
+		return false, fmt.Errorf("check table %q: %w", table, err)
+	}
+	return exists, nil
+}
+
+// ReplacePackageAssets 用给定资产整体替换某版本的资产集合。
+func (r *Repository) ReplacePackageAssets(ctx context.Context, revisionID string, assets []domain.PackageAsset) error {
+	db := dbtx.From(ctx, r.pool)
+	if _, err := db.Exec(ctx, `DELETE FROM mw_package_asset WHERE revision_id = $1`, revisionID); err != nil {
+		return fmt.Errorf("delete package assets: %w", err)
+	}
+	for _, asset := range assets {
+		if _, err := db.Exec(ctx,
+			`INSERT INTO mw_package_asset (revision_id, path, media_type, size, sha256, content) VALUES ($1::uuid,$2,$3,$4,$5,$6)`,
+			revisionID, asset.Path, asset.MediaType, asset.Size, asset.SHA256, asset.Content); err != nil {
+			return fmt.Errorf("insert package asset %s: %w", asset.Path, err)
+		}
+	}
+	return nil
+}
+
+// GetPackageAsset 读取某版本下指定路径的资产。
+func (r *Repository) GetPackageAsset(ctx context.Context, revisionID, path string) (*domain.PackageAsset, error) {
+	asset := domain.PackageAsset{}
+	err := dbtx.From(ctx, r.pool).QueryRow(ctx,
+		`SELECT path, media_type, size, sha256, content, created_at FROM mw_package_asset WHERE revision_id = $1::uuid AND path = $2`,
+		revisionID, path).Scan(&asset.Path, &asset.MediaType, &asset.Size, &asset.SHA256, &asset.Content, &asset.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get package asset: %w", err)
+	}
+	return &asset, nil
 }

@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"metaweave/internal/domain/audit"
-	domain "metaweave/internal/domain/document"
-	"metaweave/internal/domain/formula"
-	"metaweave/internal/domain/metadata"
-	"metaweave/internal/platform/decimal"
+	"github.com/huzibaile/metaweave/internal/domain/audit"
+	domain "github.com/huzibaile/metaweave/internal/domain/document"
+	"github.com/huzibaile/metaweave/internal/domain/formula"
+	"github.com/huzibaile/metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/platform/decimal"
 )
 
 type fakeSchemaRepository struct {
@@ -63,8 +63,10 @@ func (r *fakeSchemaRepository) ListReferencesTo(ctx context.Context, targetResou
 }
 
 type fakeRecordRepository struct {
-	records         map[string]*domain.Record
-	lastListOptions *domain.ListOptions
+	records              map[string]*domain.Record
+	lastListOptions      *domain.ListOptions
+	lastAggregateOptions *domain.AggregateOptions
+	aggregateRows        []domain.AggregateRow
 }
 
 func newFakeRecordRepository() *fakeRecordRepository {
@@ -176,6 +178,11 @@ func (r *fakeRecordRepository) ExistsReference(ctx context.Context, tableName, f
 
 // List 记录调用参数并在内存中应用过滤与分页；排序由 PostgreSQL
 // 集成测试覆盖，这里只验证服务层的参数校验。
+func (r *fakeRecordRepository) Aggregate(ctx context.Context, tableName string, opts domain.AggregateOptions) ([]domain.AggregateRow, error) {
+	r.lastAggregateOptions = &opts
+	return r.aggregateRows, nil
+}
+
 func (r *fakeRecordRepository) List(ctx context.Context, tableName string, opts domain.ListOptions) ([]domain.Record, int64, error) {
 	r.lastListOptions = &opts
 	rows := make([]domain.Record, 0, len(r.records))
@@ -475,6 +482,7 @@ type fakeAuditWriter struct {
 	records []struct {
 		action string
 		target string
+		after  map[string]any
 	}
 	failWith error
 }
@@ -486,7 +494,8 @@ func (w *fakeAuditWriter) Write(ctx context.Context, rec audit.Record) error {
 	w.records = append(w.records, struct {
 		action string
 		target string
-	}{action: rec.Action, target: rec.ResourceID})
+		after  map[string]any
+	}{action: rec.Action, target: rec.ResourceID, after: rec.After})
 	return nil
 }
 
@@ -619,6 +628,19 @@ func TestBatchReportsPerItemResults(t *testing.T) {
 	}
 }
 
+func TestBatchActionRegistryCoversLifecycle(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	actions := svc.batchActions()
+	for _, name := range []string{"submit", "cancel", "archive", "unarchive", "delete"} {
+		if actions[name] == nil {
+			t.Fatalf("batch action %q not registered", name)
+		}
+	}
+	if len(actions) != 5 {
+		t.Fatalf("unexpected action count %d", len(actions))
+	}
+}
+
 func TestLifecycleWritesAuditEvents(t *testing.T) {
 	auditWriter := &fakeAuditWriter{}
 	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository(), auditWriter)
@@ -656,18 +678,16 @@ func TestLifecycleWritesAuditEvents(t *testing.T) {
 	}
 }
 
-func TestAuditFailureDoesNotAbortLifecycle(t *testing.T) {
-	auditWriter := &fakeAuditWriter{failWith: errors.New("audit down")}
+func TestAuditFailureAbortsLifecycle(t *testing.T) {
+	auditWriter := &fakeAuditWriter{}
 	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository(), auditWriter)
 	table := lifecycleTable()
 	ctx := context.Background()
 	rec := createLifecycleDoc(t, svc, table)
 
-	if _, err := svc.Submit(ctx, table, rec.ID, rec.Version, "admin"); err != nil {
-		t.Fatalf("expected submit to succeed despite audit failure, got %v", err)
-	}
-	if got, err := svc.Get(ctx, table, rec.ID); err != nil || got.DocStatus != domain.DocStatusSubmitted {
-		t.Fatalf("expected document submitted, got %+v err=%v", got, err)
+	auditWriter.failWith = errors.New("audit down")
+	if _, err := svc.Submit(ctx, table, rec.ID, rec.Version, "admin"); err == nil {
+		t.Fatal("expected submit to fail when audit is unavailable")
 	}
 }
 
@@ -1155,5 +1175,197 @@ func TestRestoreRequiresActor(t *testing.T) {
 
 	if _, err := svc.Restore(ctx, table, rec.ID, rec.Version, "  "); !errors.Is(err, ErrActorRequired) {
 		t.Fatalf("expected ErrActorRequired, got %v", err)
+	}
+}
+
+func TestAggregateValidatesAndMapsFields(t *testing.T) {
+	recordRepo := newFakeRecordRepository()
+	recordRepo.aggregateRows = []domain.AggregateRow{{Value: 42}}
+	svc := NewService(listSchema(), recordRepo)
+	table := &domain.ResourceTable{
+		TableName: "t1",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "amount", ColumnName: "amount", FieldType: "decimal"},
+			{FieldLogicalID: "title", ColumnName: "title", FieldType: "string"},
+		},
+	}
+
+	result, err := svc.Aggregate(context.Background(), table, domain.AggregateQuery{
+		Agg: "sum", Field: "amount", Filters: map[string]string{"title": "x"},
+	})
+	if err != nil {
+		t.Fatalf("aggregate: %v", err)
+	}
+	if len(result.Rows) != 1 || result.Rows[0].Value != 42 || result.Agg != "sum" || result.Field != "amount" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	opts := recordRepo.lastAggregateOptions
+	if opts == nil || opts.Column != "amount" || len(opts.Filters) != 1 || opts.Filters[0].Column != "title" {
+		t.Fatalf("unexpected options: %+v", opts)
+	}
+
+	if _, err := svc.Aggregate(context.Background(), table, domain.AggregateQuery{Agg: "count"}); err != nil {
+		t.Fatalf("count should not require a field: %v", err)
+	}
+	if opts := recordRepo.lastAggregateOptions; opts.Column != "" {
+		t.Fatalf("count column = %q, want empty", opts.Column)
+	}
+
+	rejected := []domain.AggregateQuery{
+		{Agg: "median", Field: "amount"},
+		{Agg: "sum"},
+		{Agg: "sum", Field: "missing"},
+		{Agg: "sum", Field: "title"},
+		{Agg: "sum", Field: "amount", Deleted: "bogus"},
+		{Agg: "sum", Field: "amount", GroupBy: "missing"},
+		{Agg: "sum", Field: "amount", Status: intPtr(9)},
+	}
+	for _, query := range rejected {
+		if _, err := svc.Aggregate(context.Background(), table, query); err == nil {
+			t.Fatalf("expected rejection for %+v", query)
+		}
+	}
+}
+
+func intPtr(v int) *int { return &v }
+
+func TestFieldDefaultSemantics(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	table := &domain.ResourceTable{
+		ResourceID: "res-1",
+		TableName:  "t1",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "title", ColumnName: "title", FieldType: "string", Required: true, DefaultValue: "untitled"},
+			{FieldLogicalID: "qty", ColumnName: "qty", FieldType: "integer", DefaultValue: "5"},
+			{FieldLogicalID: "rate", ColumnName: "rate", FieldType: "decimal", DefaultValue: "0.13"},
+			{FieldLogicalID: "active", ColumnName: "active", FieldType: "boolean", DefaultValue: "true"},
+			{FieldLogicalID: "total", ColumnName: "total", FieldType: "integer", Formula: "qty * 2", DefaultValue: "999"},
+		},
+	}
+	ctx := context.Background()
+
+	explicit, err := svc.Create(ctx, table, domain.CreateInput{Data: map[string]any{"qty": int64(9)}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create explicit: %v", err)
+	}
+	if explicit.Data["qty"] != int64(9) {
+		t.Fatalf("explicit qty = %#v", explicit.Data["qty"])
+	}
+	if explicit.Data["title"] != "untitled" || explicit.Data["active"] != true || explicit.Data["rate"] != "0.13" {
+		t.Fatalf("defaults not applied: %+v", explicit.Data)
+	}
+	if total, ok := explicit.Data["total"].(formula.DecimalValue); !ok || total.Cmp(decimal.New(18, 0)) != 0 {
+		t.Fatalf("formula must win over default: %#v", explicit.Data["total"])
+	}
+
+	nullValue, err := svc.Create(ctx, table, domain.CreateInput{Data: map[string]any{"qty": nil}, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("create null: %v", err)
+	}
+	if nullValue.Data["qty"] != int64(5) {
+		t.Fatalf("null qty should fall back to default: %#v", nullValue.Data["qty"])
+	}
+
+	requiredDefault, err := svc.Create(ctx, table, domain.CreateInput{Data: map[string]any{}, Actor: "admin"})
+	if err != nil || requiredDefault.Data["title"] != "untitled" {
+		t.Fatalf("required default create: rec=%+v err=%v", requiredDefault, err)
+	}
+
+	updated, err := svc.Update(ctx, table, domain.UpdateInput{
+		ID:      explicit.ID,
+		Data:    map[string]any{"qty": nil},
+		Version: explicit.Version,
+		Actor:   "admin",
+	})
+	if err != nil {
+		t.Fatalf("update null: %v", err)
+	}
+	if updated.Data["qty"] != int64(5) {
+		t.Fatalf("update null qty should reset to default: %#v", updated.Data["qty"])
+	}
+
+	kept, err := svc.Update(ctx, table, domain.UpdateInput{
+		ID:      explicit.ID,
+		Data:    map[string]any{"qty": int64(7)},
+		Version: updated.Version,
+		Actor:   "admin",
+	})
+	if err != nil {
+		t.Fatalf("update explicit: %v", err)
+	}
+	if kept.Data["qty"] != int64(7) {
+		t.Fatalf("explicit update qty = %#v", kept.Data["qty"])
+	}
+	omitted, err := svc.Update(ctx, table, domain.UpdateInput{ID: explicit.ID, Data: map[string]any{}, Version: kept.Version, Actor: "admin"})
+	if err != nil {
+		t.Fatalf("update omit: %v", err)
+	}
+	if omitted.Data["qty"] != int64(7) {
+		t.Fatalf("omitted update must preserve qty: %#v", omitted.Data["qty"])
+	}
+}
+
+func TestCreateEvaluatesDateTimeFormula(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	table := &domain.ResourceTable{
+		ResourceID: "res-1",
+		TableName:  "t1",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "start", ColumnName: "start", FieldType: "datetime"},
+			{FieldLogicalID: "due", ColumnName: "due", FieldType: "datetime", Formula: `date_add(start, 2, "day")`},
+		},
+	}
+	rec, err := svc.Create(context.Background(), table, domain.CreateInput{
+		Data:  map[string]any{"start": "2026-01-30T10:00:00Z"},
+		Actor: "admin",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	due, ok := rec.Data["due"].(formula.DateTimeValue)
+	if !ok {
+		t.Fatalf("due type = %T", rec.Data["due"])
+	}
+	want := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
+	if !due.Equal(want) {
+		t.Fatalf("due = %v, want %v", due, want)
+	}
+}
+
+type fakeIndexer struct {
+	indexed []string
+	removed []string
+}
+
+func (f *fakeIndexer) IndexDocument(_ context.Context, _ *domain.ResourceTable, rec *domain.Record) error {
+	f.indexed = append(f.indexed, rec.ID)
+	return nil
+}
+
+func (f *fakeIndexer) RemoveDocument(_ context.Context, _, documentID string) error {
+	f.removed = append(f.removed, documentID)
+	return nil
+}
+
+func TestCreateIndexesRecordForKnowledge(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	indexer := &fakeIndexer{}
+	svc.SetKnowledgeIndexer(indexer)
+	table := &domain.ResourceTable{
+		ResourceID: "res-1",
+		TableName:  "t1",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "title", ColumnName: "title", FieldType: "string"},
+		},
+	}
+	rec, err := svc.Create(context.Background(), table, domain.CreateInput{
+		Data:  map[string]any{"title": "打印机"},
+		Actor: "admin",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if len(indexer.indexed) != 1 || indexer.indexed[0] != rec.ID {
+		t.Fatalf("expected record indexed, got %+v", indexer.indexed)
 	}
 }

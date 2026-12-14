@@ -11,12 +11,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/action"
-	domainaudit "metaweave/internal/domain/audit"
-	domaindoc "metaweave/internal/domain/document"
-	domainperm "metaweave/internal/domain/permission"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/id"
+	domain "github.com/huzibaile/metaweave/internal/domain/action"
+	domainaudit "github.com/huzibaile/metaweave/internal/domain/audit"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/id"
 )
 
 // 常见错误。
@@ -28,6 +28,7 @@ var (
 	ErrUnknownKind         = errors.New("unknown action kind")
 	ErrNoPhysicalTable     = errors.New("resource has no published physical table")
 	ErrIdempotencyConflict = domain.ErrIdempotencyConflict
+	ErrDeadLetterNotFound  = errors.New("outbox dead letter not found")
 )
 
 // PermissionDecider 为某主体对某资源执行某动作进行授权判定。
@@ -121,10 +122,14 @@ func (s *Service) RegisterAction(ctx context.Context, a domain.Action, actor str
 	a.Enabled = true
 	a.CreatedAt = s.now()
 	a.UpdatedAt = a.CreatedAt
-	if err := s.repo.CreateAction(ctx, &a); err != nil {
+	if err := s.runInTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.CreateAction(ctx, &a); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, actor, "action.register", a.ResourceID, domainaudit.EffectAllow, "", map[string]any{"name": a.Name, "kind": string(a.Kind)})
+	}); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, "action.register", a.ResourceID, domainaudit.EffectAllow, "", map[string]any{"name": a.Name, "kind": string(a.Kind)})
 	return &a, nil
 }
 
@@ -140,7 +145,9 @@ func (s *Service) GetAction(ctx context.Context, name string) (*domain.Action, e
 	return a, nil
 }
 
-// Execute 在单个事务内完成授权、去重并运行动作。
+// Execute 授权与幂等查重在事务外完成，随后把创建执行记录、
+// 运行动作、追加 outbox 与审计放入同一事务；并发同 key 由唯一
+// 索引兜底（后到者得到 ErrIdempotencyConflict 或既有成功结果）。
 func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID string, input map[string]any) (*domain.Execution, error) {
 	if s.timeout > 0 {
 		var cancel context.CancelFunc
@@ -160,7 +167,9 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 		return nil, fmt.Errorf("authorize action: %w", err)
 	}
 	if !decision.Allowed {
-		s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, domainaudit.EffectDeny, "forbidden", map[string]any{"name": action.Name})
+		// 拒绝类审计是 best-effort：操作已被拒绝，审计失败
+		// 不能把 403 改写成 500；失败由审计服务记录日志与指标。
+		_ = s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, domainaudit.EffectDeny, "forbidden", map[string]any{"name": action.Name})
 		return nil, ErrForbidden
 	}
 
@@ -214,15 +223,15 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 			return err
 		}
 		// 将审计记录与执行一并提交，确保一次成功的动作
-		// 绝不会缺少审计轨迹。
-		s.writeAudit(txCtx, principalID, "action.execute", action.ResourceID, domainaudit.EffectAllow, "", map[string]any{"name": action.Name, "executionId": execution.ID})
-		return nil
+		// 绝不会缺少审计轨迹（ADR-031）。
+		return s.writeAudit(txCtx, principalID, "action.execute", action.ResourceID, domainaudit.EffectAllow, "", map[string]any{"name": action.Name, "executionId": execution.ID})
 	})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			// 执行记录会随事务一起回滚，因此
 			// 审计记录不得引用它。
-			s.writeAudit(context.WithoutCancel(ctx), principalID, "action.execute", action.ResourceID, domainaudit.EffectTimeout, "deadline exceeded", map[string]any{"name": action.Name})
+			// 事务已回滚，补偿记录只能 best-effort。
+			_ = s.writeAudit(context.WithoutCancel(ctx), principalID, "action.execute", action.ResourceID, domainaudit.EffectTimeout, "deadline exceeded", map[string]any{"name": action.Name})
 			return nil, fmt.Errorf("%w: %w", ErrActionTimeout, context.DeadlineExceeded)
 		}
 		if errors.Is(err, domain.ErrIdempotencyConflict) && idempotencyKey != "" {
@@ -232,19 +241,38 @@ func (s *Service) Execute(ctx context.Context, name, idempotencyKey, principalID
 			}
 			return nil, ErrIdempotencyConflict
 		}
-		s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, domainaudit.EffectError, err.Error(), map[string]any{"name": action.Name})
+		// 事务已回滚，失败记录 best-effort。
+		_ = s.writeAudit(ctx, principalID, "action.execute", action.ResourceID, domainaudit.EffectError, err.Error(), map[string]any{"name": action.Name})
 		return nil, err
 	}
 
 	return execution, nil
 }
 
-// ListUnpublished 返回等待发布的 outbox 事件。
+// ListUnpublished 返回等待发布的 outbox 事件（不含死信）。
 func (s *Service) ListUnpublished(ctx context.Context, limit int) ([]domain.Event, error) {
 	return s.repo.ListUnpublished(ctx, limit)
 }
 
+// ListDeadLettered 返回超过重试上限、等待人工处理的 outbox 事件。
+func (s *Service) ListDeadLettered(ctx context.Context, limit int) ([]domain.Event, error) {
+	return s.repo.ListDeadLettered(ctx, limit)
+}
+
+// ReplayDeadLetter 重置死信事件，让其重新进入中继队列。
+func (s *Service) ReplayDeadLetter(ctx context.Context, id string) error {
+	ok, err := s.repo.ReplayDeadLettered(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrDeadLetterNotFound
+	}
+	return nil
+}
+
 func (s *Service) dispatch(ctx context.Context, action *domain.Action, principalID string, input map[string]any) (map[string]any, error) {
+	ctx = domaindoc.WithPrincipal(ctx, principalID)
 	table, err := s.schema.GetTable(ctx, action.ResourceID, "")
 	if err != nil {
 		return nil, fmt.Errorf("resolve physical table: %w", err)
@@ -305,11 +333,11 @@ func (s *Service) dispatch(ctx context.Context, action *domain.Action, principal
 	return nil, ErrUnknownKind
 }
 
-func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, effect, message string, after map[string]any) {
+func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceID, effect, message string, after map[string]any) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Write(ctx, domainaudit.Record{
+	return s.audit.Write(ctx, domainaudit.Record{
 		PrincipalID:  principalID,
 		Action:       action,
 		ResourceKind: domainaudit.ResourceKindAction,

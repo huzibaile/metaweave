@@ -16,14 +16,36 @@ var (
 	ErrInstanceExists      = errors.New("workflow instance already exists")
 	ErrInvalidTransition   = errors.New("transition not allowed from current state")
 	ErrConcurrentUpdate    = errors.New("workflow instance was updated concurrently")
+	ErrInstanceDisposed    = errors.New("workflow instance is disposed")
 	ErrDuplicateTransition = errors.New("transition already applied with this idempotency key")
+	ErrTaskRequired        = errors.New("workflow state requires an open task")
+	ErrTaskNotFound        = errors.New("workflow task not found")
 )
 
 // State 是一个工作流状态。
 type State struct {
-	Code  string `json:"code"`
-	Name  string `json:"name"`
-	Final bool   `json:"final"`
+	Code               string `json:"code"`
+	Name               string `json:"name"`
+	Final              bool   `json:"final"`
+	AssigneePermission string `json:"assigneePermission,omitempty"`
+	TimeoutMinutes     int    `json:"timeoutMinutes,omitempty"`
+	EscalatePermission string `json:"escalatePermission,omitempty"`
+}
+
+// Task 是某个实例进入待办状态后生成的一条审批任务。
+// 任务归属以权限动作表达，不再单独引入角色体系。
+type Task struct {
+	ID                 string     `json:"id"`
+	InstanceID         string     `json:"instanceId"`
+	ResourceID         string     `json:"resourceId"`
+	DocumentID         string     `json:"documentId"`
+	State              string     `json:"state"`
+	RequiredPermission string     `json:"requiredPermission"`
+	EscalatePermission string     `json:"escalatePermission,omitempty"`
+	DueAt              *time.Time `json:"dueAt,omitempty"`
+	EscalatedAt        *time.Time `json:"escalatedAt,omitempty"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	UpdatedAt          time.Time  `json:"updatedAt"`
 }
 
 // Transition 是由操作触发的一次允许的状态变更。
@@ -41,6 +63,7 @@ type Definition struct {
 	LogicalID    string       `json:"logicalId"`
 	Name         string       `json:"name"`
 	InitialState string       `json:"initialState"`
+	Version      int          `json:"version"`
 	States       []State      `json:"states"`
 	Transitions  []Transition `json:"transitions"`
 	CreatedAt    time.Time    `json:"createdAt"`
@@ -49,14 +72,17 @@ type Definition struct {
 
 // Instance 是流经某个工作流定义的一个文档。
 type Instance struct {
-	ID           string    `json:"id"`
-	WorkflowID   string    `json:"workflowId"`
-	DocumentID   string    `json:"documentId"`
-	CurrentState string    `json:"currentState"`
-	Version      int       `json:"version"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
-	CreatedBy    string    `json:"createdBy"`
+	ID              string     `json:"id"`
+	WorkflowID      string     `json:"workflowId"`
+	WorkflowVersion int        `json:"workflowVersion"`
+	DocumentID      string     `json:"documentId"`
+	CurrentState    string     `json:"currentState"`
+	Version         int        `json:"version"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
+	CreatedBy       string     `json:"createdBy"`
+	DisposedAt      *time.Time `json:"disposedAt,omitempty"`
+	DisposeReason   string     `json:"disposeReason,omitempty"`
 }
 
 // History 记录一次已应用的转换。
@@ -98,6 +124,14 @@ func (d Definition) Validate() error {
 	if _, ok := states[d.InitialState]; !ok {
 		return fmt.Errorf("initial state %q is not defined", d.InitialState)
 	}
+	for code, s := range states {
+		if s.TimeoutMinutes < 0 || s.TimeoutMinutes > 525600 {
+			return fmt.Errorf("state %q timeoutMinutes must be between 0 and 525600", code)
+		}
+		if s.EscalatePermission != "" && (s.AssigneePermission == "" || s.TimeoutMinutes == 0) {
+			return fmt.Errorf("state %q escalatePermission requires assigneePermission and timeoutMinutes", code)
+		}
+	}
 
 	seen := make(map[string]struct{}, len(d.Transitions))
 	for _, t := range d.Transitions {
@@ -131,6 +165,16 @@ func (d Definition) FindTransition(action, fromState string) (Transition, bool) 
 		}
 	}
 	return Transition{}, false
+}
+
+// StateByCode 返回状态定义。
+func (d Definition) StateByCode(code string) (State, bool) {
+	for _, s := range d.States {
+		if s.Code == code {
+			return s, true
+		}
+	}
+	return State{}, false
 }
 
 // IsFinal 报告某状态是否声明为最终状态。

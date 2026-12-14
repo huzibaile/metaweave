@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	appsdoc "metaweave/internal/app/document"
-	domaindoc "metaweave/internal/domain/document"
+	appsdoc "github.com/huzibaile/metaweave/internal/app/document"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
 )
 
 // DocumentSchemaRepository 解析物理表映射。
@@ -29,11 +29,13 @@ type DocumentService interface {
 	Restore(ctx context.Context, table *domaindoc.ResourceTable, id string, version int64, actor string) (*domaindoc.Record, error)
 	Batch(ctx context.Context, table *domaindoc.ResourceTable, action string, items []domaindoc.BatchItem, actor string) ([]domaindoc.BatchResult, error)
 	List(ctx context.Context, table *domaindoc.ResourceTable, query domaindoc.ListQuery) (*domaindoc.ListResult, error)
+	Aggregate(ctx context.Context, table *domaindoc.ResourceTable, query domaindoc.AggregateQuery) (*domaindoc.AggregateResult, error)
 }
 
 func (h *Handler) registerDocumentRoutes() {
 	h.router.HandleFunc("POST /data/{namespace}/{resource}", h.createDocument)
 	h.router.HandleFunc("GET /data/{namespace}/{resource}", h.listDocuments)
+	h.router.HandleFunc("GET /data/{namespace}/{resource}/aggregate", h.aggregateDocuments)
 	h.router.HandleFunc("GET /data/{namespace}/{resource}/{id}", h.getDocument)
 	h.router.HandleFunc("PUT /data/{namespace}/{resource}/{id}", h.updateDocument)
 	h.router.HandleFunc("DELETE /data/{namespace}/{resource}/{id}", h.deleteDocument)
@@ -60,7 +62,7 @@ func (h *Handler) createDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rec, err := h.documents.Service.Create(r.Context(), table, domaindoc.CreateInput{
+	rec, err := h.documents.Service.Create(documentContext(r), table, domaindoc.CreateInput{
 		Data:  req.Data,
 		Actor: actor(r),
 	})
@@ -69,6 +71,43 @@ func (h *Handler) createDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, rec)
+}
+
+func (h *Handler) aggregateDocuments(w http.ResponseWriter, r *http.Request) {
+	table, ok := h.documentTable(w, r)
+	if !ok {
+		return
+	}
+	values := r.URL.Query()
+	query := domaindoc.AggregateQuery{
+		Agg:     values.Get("agg"),
+		Field:   values.Get("field"),
+		GroupBy: values.Get("groupBy"),
+		Deleted: values.Get("deleted"),
+	}
+	if raw := values.Get("status"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_input", "status must be an integer")
+			return
+		}
+		query.Status = &parsed
+	}
+	for key, vals := range values {
+		if !strings.HasPrefix(key, "filter.") || len(vals) == 0 {
+			continue
+		}
+		if query.Filters == nil {
+			query.Filters = make(map[string]string)
+		}
+		query.Filters[strings.TrimPrefix(key, "filter.")] = vals[len(vals)-1]
+	}
+	result, err := h.documents.Service.Aggregate(documentContext(r), table, query)
+	if err != nil {
+		mapDocumentError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (h *Handler) listDocuments(w http.ResponseWriter, r *http.Request) {
@@ -115,7 +154,7 @@ func (h *Handler) listDocuments(w http.ResponseWriter, r *http.Request) {
 		query.Filters[strings.TrimPrefix(key, "filter.")] = vals[len(vals)-1]
 	}
 
-	result, err := h.documents.Service.List(r.Context(), table, query)
+	result, err := h.documents.Service.List(documentContext(r), table, query)
 	if err != nil {
 		mapDocumentError(w, err)
 		return
@@ -128,7 +167,7 @@ func (h *Handler) getDocument(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rec, err := h.documents.Service.Get(r.Context(), table, r.PathValue("id"))
+	rec, err := h.documents.Service.Get(documentContext(r), table, r.PathValue("id"))
 	if err != nil {
 		mapDocumentError(w, err)
 		return
@@ -152,7 +191,7 @@ func (h *Handler) updateDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rec, err := h.documents.Service.Update(r.Context(), table, domaindoc.UpdateInput{
+	rec, err := h.documents.Service.Update(documentContext(r), table, domaindoc.UpdateInput{
 		ID:      r.PathValue("id"),
 		Data:    req.Data,
 		Version: req.Version,
@@ -170,7 +209,7 @@ func (h *Handler) deleteDocument(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.documents.Service.Delete(r.Context(), table, r.PathValue("id"), actor(r)); err != nil {
+	if err := h.documents.Service.Delete(documentContext(r), table, r.PathValue("id"), actor(r)); err != nil {
 		mapDocumentError(w, err)
 		return
 	}
@@ -183,7 +222,7 @@ type lifecycleDocumentRequest struct {
 
 func (h *Handler) lifecycleDocument(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
+		ctx := documentContext(r)
 		table, ok := h.documentTable(w, r)
 		if !ok {
 			return
@@ -231,7 +270,7 @@ type batchDocumentResponse struct {
 }
 
 func (h *Handler) batchDocument(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	ctx := documentContext(r)
 	table, ok := h.documentTable(w, r)
 	if !ok {
 		return
@@ -248,8 +287,13 @@ func (h *Handler) batchDocument(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, batchDocumentResponse{Results: results})
 }
 
+// documentContext 把已认证主体注入上下文，供字段级权限判定。
+func documentContext(r *http.Request) context.Context {
+	return domaindoc.WithPrincipal(r.Context(), actor(r))
+}
+
 func (h *Handler) documentTable(w http.ResponseWriter, r *http.Request) (*domaindoc.ResourceTable, bool) {
-	ctx := r.Context()
+	ctx := documentContext(r)
 	schema, err := h.metadata.GetPublishedResourceSchema(ctx, r.PathValue("namespace"), r.PathValue("resource"))
 	if err != nil {
 		mapMetadataError(w, err)
@@ -275,8 +319,14 @@ func mapDocumentError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "version_conflict", "record was modified by another request")
 	case errors.Is(err, appsdoc.ErrInvalidState):
 		writeError(w, http.StatusConflict, "invalid_state", "document lifecycle state does not allow this operation")
+	case errors.Is(err, appsdoc.ErrDuplicateValue):
+		writeError(w, http.StatusConflict, "duplicate_value", "a unique field value already exists")
 	case errors.Is(err, appsdoc.ErrArchived):
 		writeError(w, http.StatusConflict, "archived", "document is archived")
+	case errors.Is(err, appsdoc.ErrForbidden):
+		writeError(w, http.StatusForbidden, "forbidden", "access denied by policy")
+	case errors.Is(err, appsdoc.ErrFieldForbidden):
+		writeError(w, http.StatusForbidden, "field_forbidden", "field access denied by policy")
 	case errors.Is(err, appsdoc.ErrBatchTooLarge),
 		errors.Is(err, appsdoc.ErrInvalidBatchAction),
 		errors.Is(err, appsdoc.ErrInvalidQuery),

@@ -25,7 +25,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.27.5"
           cache: true
 
       - name: Show toolchain
@@ -40,8 +40,14 @@ jobs:
       - name: Staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
+      - name: Vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
       - name: Comment language
         run: make comment-check
+
+      - name: Markdown links
+        run: make link-check
 
       - name: Unit tests
         run: make test
@@ -54,6 +60,15 @@ jobs:
 
       - name: Build for Linux
         run: make cross-build
+
+      - name: Generate SBOM
+        run: make sbom
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: dist/sbom.cdx.json
 
   integration:
     name: integration (real PostgreSQL 17)
@@ -82,7 +97,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.27.5"
           cache: true
 
       - name: Verify database name guard

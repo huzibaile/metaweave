@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"metaweave/internal/platform/metrics"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
 
 func TestObservabilityGeneratesAndPropagatesRequestID(t *testing.T) {

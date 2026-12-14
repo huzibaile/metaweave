@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"metaweave/internal/domain/audit"
-	domainperm "metaweave/internal/domain/permission"
-	domain "metaweave/internal/domain/workflow"
+	"github.com/huzibaile/metaweave/internal/domain/audit"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
+	domain "github.com/huzibaile/metaweave/internal/domain/workflow"
 )
 
 type fakeRepo struct {
@@ -18,6 +18,7 @@ type fakeRepo struct {
 	idsByKey   map[string]string
 	failUpdate bool
 	created    int
+	tasks      map[string]*domain.Task
 }
 
 func newFakeRepo() *fakeRepo {
@@ -27,6 +28,12 @@ func newFakeRepo() *fakeRepo {
 		histories: make(map[string][]domain.History),
 		idsByKey:  make(map[string]string),
 	}
+}
+
+func (f *fakeRepo) CreateDefinitionVersion(ctx context.Context, d *domain.Definition, previousID string) error {
+	delete(f.defs, previousID)
+	f.defs[d.ID] = d
+	return nil
 }
 
 func (f *fakeRepo) CreateDefinition(ctx context.Context, d *domain.Definition) error {
@@ -89,6 +96,27 @@ func (f *fakeRepo) GetInstanceByDocument(ctx context.Context, workflowID, docume
 		}
 	}
 	return nil, nil
+}
+
+func (f *fakeRepo) ListInstancesByDocument(ctx context.Context, documentID string) ([]domain.Instance, error) {
+	var out []domain.Instance
+	for _, i := range f.instances {
+		if i.DocumentID == documentID {
+			out = append(out, *i)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) SetInstanceDisposed(ctx context.Context, id string, version int, disposedAt *time.Time, reason string) error {
+	i, ok := f.instances[id]
+	if !ok || i.Version != version {
+		return domain.ErrConcurrentUpdate
+	}
+	i.DisposedAt = disposedAt
+	i.DisposeReason = reason
+	i.Version++
+	return nil
 }
 
 func (f *fakeRepo) UpdateInstanceState(ctx context.Context, id, fromState, toState string, version int, updatedAt time.Time) error {
@@ -253,6 +281,27 @@ func TestStartIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestStartBindsDefinitionVersion(t *testing.T) {
+	svc, repo, _, _ := newTestService(t)
+	registered, err := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	if err != nil {
+		t.Fatalf("register definition: %v", err)
+	}
+	if registered.Version != 1 {
+		t.Fatalf("first version = %d, want 1", registered.Version)
+	}
+	inst, err := svc.Start(context.Background(), registered.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if inst.WorkflowVersion != 1 {
+		t.Fatalf("instance workflowVersion = %d, want 1", inst.WorkflowVersion)
+	}
+	if got := repo.instances[inst.ID].WorkflowVersion; got != 1 {
+		t.Fatalf("persisted workflowVersion = %d, want 1", got)
+	}
+}
+
 func TestTransitionAppliesAndRecordsHistory(t *testing.T) {
 	svc, _, _, auditWriter := newTestService(t)
 	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
@@ -364,18 +413,14 @@ func TestTransitionConcurrentUpdate(t *testing.T) {
 	}
 }
 
-func TestAuditFailureDoesNotAbortTransition(t *testing.T) {
+func TestAuditFailureAbortsTransition(t *testing.T) {
 	svc, _, _, auditWriter := newTestService(t)
 	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
 	inst, _ := svc.Start(context.Background(), def.ID, "doc-1", "admin")
 	auditWriter.err = errors.New("audit store unavailable")
 
-	updated, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", "")
-	if err != nil {
-		t.Fatalf("expected transition to succeed despite audit failure, got %v", err)
-	}
-	if updated.CurrentState != "review" {
-		t.Fatalf("expected review state, got %q", updated.CurrentState)
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); err == nil {
+		t.Fatal("expected transition to fail when audit is unavailable")
 	}
 }
 
@@ -383,5 +428,224 @@ func TestHistoryMissingInstance(t *testing.T) {
 	svc, _, _, _ := newTestService(t)
 	if _, err := svc.History(context.Background(), "missing"); !errors.Is(err, domain.ErrInstanceNotFound) {
 		t.Fatalf("expected ErrInstanceNotFound, got %v", err)
+	}
+}
+
+func TestDisposeDocumentBlocksAndRestoreReopens(t *testing.T) {
+	svc, repo, _, _ := newTestService(t)
+	ctx := context.Background()
+	def := testDefinition()
+	registered, err := svc.RegisterDefinition(ctx, def, "admin")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	inst, err := svc.Start(ctx, registered.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := svc.DisposeDocument(ctx, "doc-1", "admin", "document deleted"); err != nil {
+		t.Fatalf("dispose: %v", err)
+	}
+	if err := svc.DisposeDocument(ctx, "doc-1", "admin", "document deleted"); err != nil {
+		t.Fatalf("idempotent dispose: %v", err)
+	}
+	if repo.instances[inst.ID].DisposedAt == nil {
+		t.Fatal("instance not disposed")
+	}
+	if _, _, err := svc.Transition(ctx, inst.ID, "submit", "reviewer", ""); !errors.Is(err, domain.ErrInstanceDisposed) {
+		t.Fatalf("transition error = %v, want ErrInstanceDisposed", err)
+	}
+	if err := svc.RestoreDocument(ctx, "doc-1", "admin"); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if repo.instances[inst.ID].DisposedAt != nil {
+		t.Fatal("instance still disposed")
+	}
+	if _, _, err := svc.Transition(ctx, inst.ID, "submit", "reviewer", ""); err != nil {
+		t.Fatalf("transition after restore: %v", err)
+	}
+	disposeHistory := 0
+	for _, h := range repo.histories[inst.ID] {
+		if h.Action == "dispose" {
+			disposeHistory++
+		}
+	}
+	if disposeHistory != 1 {
+		t.Fatalf("dispose history = %d, want 1", disposeHistory)
+	}
+}
+
+type fakeDocumentAccess struct {
+	err   error
+	calls int
+}
+
+func (f *fakeDocumentAccess) AuthorizeDocument(ctx context.Context, resourceID, documentID, action, principalID string) error {
+	f.calls++
+	return f.err
+}
+
+func TestStartChecksDocumentDataScope(t *testing.T) {
+	svc, _, _, _ := newTestService(t)
+	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	access := &fakeDocumentAccess{err: errors.New("out of scope")}
+	svc.SetDocumentAccess(access)
+	if _, err := svc.Start(context.Background(), def.ID, "doc-1", "admin"); err == nil {
+		t.Fatal("expected document access error")
+	}
+	if access.calls != 1 {
+		t.Fatalf("calls = %d", access.calls)
+	}
+}
+
+func TestTransitionChecksDocumentDataScope(t *testing.T) {
+	svc, _, _, _ := newTestService(t)
+	def, _ := svc.RegisterDefinition(context.Background(), testDefinition(), "admin")
+	inst, _ := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	access := &fakeDocumentAccess{err: errors.New("out of scope")}
+	svc.SetDocumentAccess(access)
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); err == nil {
+		t.Fatal("expected document access error")
+	}
+	if access.calls != 1 {
+		t.Fatalf("calls = %d", access.calls)
+	}
+}
+
+func (f *fakeRepo) CreateTask(ctx context.Context, t *domain.Task) error {
+	if f.tasks == nil {
+		f.tasks = map[string]*domain.Task{}
+	}
+	key := t.InstanceID + "\x00" + t.State
+	if _, ok := f.tasks[key]; ok {
+		return domain.ErrTaskRequired
+	}
+	f.tasks[key] = t
+	return nil
+}
+
+func (f *fakeRepo) GetTask(ctx context.Context, instanceID, state string) (*domain.Task, error) {
+	if f.tasks == nil {
+		return nil, nil
+	}
+	return f.tasks[instanceID+"\x00"+state], nil
+}
+
+func (f *fakeRepo) ListOpenTasks(ctx context.Context, limit int) ([]domain.Task, error) {
+	out := make([]domain.Task, 0, len(f.tasks))
+	for _, t := range f.tasks {
+		out = append(out, *t)
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) EscalateTask(ctx context.Context, id, permission string, at time.Time) error {
+	for _, t := range f.tasks {
+		if t.ID == id {
+			t.RequiredPermission = permission
+			t.EscalatedAt = &at
+			return nil
+		}
+	}
+	return domain.ErrTaskNotFound
+}
+
+func (f *fakeRepo) CompleteTask(ctx context.Context, instanceID, state string) error {
+	delete(f.tasks, instanceID+"\x00"+state)
+	return nil
+}
+
+func taskDefinition() domain.Definition {
+	def := testDefinition()
+	def.States[1].AssigneePermission = "article.review"
+	def.States[1].TimeoutMinutes = 1
+	def.States[1].EscalatePermission = "article.escalated"
+	return def
+}
+
+func TestTaskAssignedAndCompletedOnTransition(t *testing.T) {
+	repo := newFakeRepo()
+	decider := &fakeDecider{allow: map[string]bool{
+		"article.submit": true, "article.review": true, "article.approve": true, "article.escalated": true,
+	}}
+	svc := NewService(repo, decider, &fakeAudit{})
+	def, err := svc.RegisterDefinition(context.Background(), taskDefinition(), "admin")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	inst, err := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if len(repo.tasks) != 0 {
+		t.Fatalf("initial state must not create a task: %+v", repo.tasks)
+	}
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	task, err := repo.GetTask(context.Background(), inst.ID, "review")
+	if err != nil || task == nil {
+		t.Fatalf("task not created: %v", err)
+	}
+	if task.RequiredPermission != "article.review" || task.DueAt == nil {
+		t.Fatalf("unexpected task: %+v", task)
+	}
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "approve", "admin", ""); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if len(repo.tasks) != 0 {
+		t.Fatalf("task must be removed after leaving state: %+v", repo.tasks)
+	}
+}
+
+func TestTransitionRequiresOpenTask(t *testing.T) {
+	repo := newFakeRepo()
+	decider := &fakeDecider{allow: map[string]bool{"article.submit": true, "article.approve": true}}
+	svc := NewService(repo, decider, &fakeAudit{})
+	def, err := svc.RegisterDefinition(context.Background(), taskDefinition(), "admin")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	inst, err := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	delete(repo.tasks, inst.ID+"\x00review")
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "approve", "admin", ""); !errors.Is(err, domain.ErrTaskRequired) {
+		t.Fatalf("want ErrTaskRequired, got %v", err)
+	}
+}
+
+func TestEscalateOverdueTaskChangesPermission(t *testing.T) {
+	repo := newFakeRepo()
+	decider := &fakeDecider{allow: map[string]bool{"article.submit": true}}
+	svc := NewService(repo, decider, &fakeAudit{})
+	def, err := svc.RegisterDefinition(context.Background(), taskDefinition(), "admin")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	inst, err := svc.Start(context.Background(), def.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if _, _, err := svc.Transition(context.Background(), inst.ID, "submit", "admin", ""); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	task := repo.tasks[inst.ID+"\x00review"]
+	past := time.Now().Add(-time.Minute)
+	task.DueAt = &past
+
+	count, err := svc.EscalateOverdue(context.Background(), 10)
+	if err != nil || count != 1 {
+		t.Fatalf("escalate = %d, %v", count, err)
+	}
+	if task.RequiredPermission != "article.escalated" || task.EscalatedAt == nil {
+		t.Fatalf("task not escalated: %+v", task)
+	}
+	if count, err := svc.EscalateOverdue(context.Background(), 10); err != nil || count != 0 {
+		t.Fatalf("second escalation = %d, %v", count, err)
 	}
 }

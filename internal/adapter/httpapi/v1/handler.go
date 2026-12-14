@@ -9,11 +9,13 @@ import (
 	"regexp"
 	"strings"
 
-	appsvc "metaweave/internal/app/metadata"
-	permsvc "metaweave/internal/app/permission"
-	domaindoc "metaweave/internal/domain/document"
-	domainmeta "metaweave/internal/domain/metadata"
-	domainperm "metaweave/internal/domain/permission"
+	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
+	permsvc "github.com/huzibaile/metaweave/internal/app/permission"
+	domainaudit "github.com/huzibaile/metaweave/internal/domain/audit"
+	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
+	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
+	"github.com/huzibaile/metaweave/internal/platform/auth"
 )
 
 // MetadataService 是元数据操作的应用服务。
@@ -24,6 +26,8 @@ type MetadataService interface {
 	PublishPackage(ctx context.Context, packageID, version, actor string) (*domainmeta.PublishRecord, error)
 	GetPublishedResourceSchema(ctx context.Context, packageNamespace, resourceLogicalID string) (*appsvc.UISchema, error)
 	InstallPackage(ctx context.Context, manifest []byte, actor string) (*domainmeta.InstallRecord, error)
+	InstallPackageWithAssets(ctx context.Context, manifest []byte, assets []domainmeta.PackageAsset, actor string) (*domainmeta.InstallRecord, error)
+	GetPackageAsset(ctx context.Context, namespace, path string) (*domainmeta.PackageAsset, error)
 	DeactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error)
 	ReactivatePackage(ctx context.Context, namespace, actor string) (*domainmeta.InstallRecord, error)
 	RollbackPackage(ctx context.Context, namespace, revisionID, actor string) (*domainmeta.InstallRecord, error)
@@ -34,9 +38,14 @@ type MetadataService interface {
 type PermissionService interface {
 	CreatePrincipal(ctx context.Context, p domainperm.Principal) (*domainperm.Principal, error)
 	CreateRole(ctx context.Context, r domainperm.Role) (*domainperm.Role, error)
+	GetRoleByName(ctx context.Context, name string) (*domainperm.Role, error)
 	AssignRole(ctx context.Context, principalID, roleID, actor string) error
 	CreateGrant(ctx context.Context, g domainperm.Grant, actor string) (*domainperm.Grant, error)
 	Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error)
+	CreateOrgUnit(ctx context.Context, name, parentID, actor string) (*domainperm.OrgUnit, error)
+	ListOrgUnits(ctx context.Context) ([]domainperm.OrgUnit, error)
+	AssignPrincipalOrg(ctx context.Context, principalID, orgUnitID string, primary bool, actor string) (*domainperm.PrincipalOrg, error)
+	ListPrincipalOrgs(ctx context.Context, principalID string) ([]domainperm.PrincipalOrg, error)
 }
 
 // DocumentServices 将文档层的依赖分组，供处理器使用。
@@ -51,7 +60,18 @@ type Services struct {
 	Permission PermissionService
 	Documents  DocumentServices
 	Actions    ActionService
+	AI         AIService
+	AIDesign   AIDesignService
 	Workflows  WorkflowService
+	Retention  RetentionService
+	DMS        DMSService
+	// OpsAudit 记录运维接口（保留期清理、死信重放）的审计。
+	OpsAudit OpsAudit
+}
+
+// OpsAudit 是运维操作审计的最小接口；由审计服务实现。
+type OpsAudit interface {
+	Write(ctx context.Context, record domainaudit.Record) error
 }
 
 // Handler 是 v1 API 处理器。
@@ -61,18 +81,50 @@ type Handler struct {
 	permission PermissionService
 	documents  DocumentServices
 	actions    ActionService
+	ai         AIService
+	aiDesign   AIDesignService
 	workflows  WorkflowService
+	retention  RetentionService
+	dms        DMSService
+	// authenticator 非空时强制 Bearer 令牌，忽略 X-Actor-ID。
+	authenticator auth.Authenticator
+	// operationsToken 保护运维接口；为空时运维接口一律拒绝。
+	operationsToken string
+	// opsAudit 记录运维接口的请求与结果。
+	opsAudit OpsAudit
+}
+
+// Option 配置 v1 处理器。
+type Option func(*Handler)
+
+// WithOperationsToken 设置 /retention 与 /outbox 接口所需的
+// 运维令牌；未设置时这些接口返回 403，避免默认匿名可调用。
+func WithOperationsToken(token string) Option {
+	return func(h *Handler) { h.operationsToken = token }
+}
+
+// WithAuthenticator 启用请求主体认证；未启用时保留开发用 X-Actor-ID。
+func WithAuthenticator(a auth.Authenticator) Option {
+	return func(h *Handler) { h.authenticator = a }
 }
 
 // NewHandler 创建 v1 处理器。
-func NewHandler(services Services) http.Handler {
+func NewHandler(services Services, opts ...Option) http.Handler {
 	h := &Handler{
 		router:     http.NewServeMux(),
 		metadata:   services.Metadata,
 		permission: services.Permission,
 		documents:  services.Documents,
 		actions:    services.Actions,
+		ai:         services.AI,
+		aiDesign:   services.AIDesign,
 		workflows:  services.Workflows,
+		retention:  services.Retention,
+		dms:        services.DMS,
+		opsAudit:   services.OpsAudit,
+	}
+	for _, opt := range opts {
+		opt(h)
 	}
 
 	// 元数据端点
@@ -88,9 +140,14 @@ func NewHandler(services Services) http.Handler {
 	// 权限端点
 	h.router.HandleFunc("POST /principals", h.createPrincipal)
 	h.router.HandleFunc("POST /roles", h.createRole)
+	h.router.HandleFunc("GET /roles/{name}", h.getRoleByName)
 	h.router.HandleFunc("POST /role-assignments", h.assignRole)
 	h.router.HandleFunc("POST /grants", h.createGrant)
 	h.router.HandleFunc("GET /decisions", h.getDecision)
+	h.router.HandleFunc("POST /org-units", h.createOrgUnit)
+	h.router.HandleFunc("GET /org-units", h.listOrgUnits)
+	h.router.HandleFunc("POST /principals/{id}/org-units", h.assignPrincipalOrg)
+	h.router.HandleFunc("GET /principals/{id}/org-units", h.listPrincipalOrgs)
 
 	// 文档端点
 	h.registerDocumentRoutes()
@@ -101,10 +158,38 @@ func NewHandler(services Services) http.Handler {
 	// 动作端点
 	h.registerActionRoutes()
 
+	// 运维保留期清理
+	h.registerRetentionRoutes()
+
+	// 受控 AI 端点
+	h.registerAIRoutes()
+	h.registerAIDesignRoutes()
+
 	// 工作流端点
 	h.registerWorkflowRoutes()
 
+	// 文档多版本管理端点
+	h.registerDMSRoutes()
+
+	if h.authenticator != nil {
+		return h.authenticated(h.router)
+	}
 	return h.router
+}
+
+type principalContextKey struct{}
+
+// authenticated 校验 Bearer 令牌并把主体放入上下文；失败直接 401。
+func (h *Handler) authenticated(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, err := h.authenticator.Authenticate(r)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid credentials")
+			return
+		}
+		ctx := context.WithValue(r.Context(), principalContextKey{}, principal)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 func (h *Handler) registerPackage(w http.ResponseWriter, r *http.Request) {
@@ -170,6 +255,8 @@ func (h *Handler) registerField(w http.ResponseWriter, r *http.Request) {
 		DefaultValue        string `json:"defaultValue"`
 		Formula             string `json:"formula"`
 		ReferenceResourceID string `json:"referenceResourceId"`
+		ReadPermission      string `json:"readPermission"`
+		WritePermission     string `json:"writePermission"`
 		SortOrder           int    `json:"sortOrder"`
 	}
 	if !decodeOrFail(w, r, &req) {
@@ -187,6 +274,8 @@ func (h *Handler) registerField(w http.ResponseWriter, r *http.Request) {
 		DefaultValue:        req.DefaultValue,
 		Formula:             req.Formula,
 		ReferenceResourceID: req.ReferenceResourceID,
+		ReadPermission:      req.ReadPermission,
+		WritePermission:     req.WritePermission,
 		SortOrder:           req.SortOrder,
 	}
 	created, err := h.metadata.RegisterField(r.Context(), f, actor(r))
@@ -264,6 +353,16 @@ func (h *Handler) createRole(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, created)
 }
 
+// getRoleByName 返回种子角色，供实施人员按稳定名称分配权限。
+func (h *Handler) getRoleByName(w http.ResponseWriter, r *http.Request) {
+	role, err := h.permission.GetRoleByName(r.Context(), r.PathValue("name"))
+	if err != nil {
+		mapPermissionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, role)
+}
+
 func (h *Handler) assignRole(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PrincipalID string `json:"principalId"`
@@ -285,6 +384,7 @@ func (h *Handler) createGrant(w http.ResponseWriter, r *http.Request) {
 		ResourceID string `json:"resourceId"`
 		Action     string `json:"action"`
 		Effect     string `json:"effect"`
+		DataScope  string `json:"dataScope"`
 	}
 	if !decodeOrFail(w, r, &req) {
 		return
@@ -294,6 +394,7 @@ func (h *Handler) createGrant(w http.ResponseWriter, r *http.Request) {
 		ResourceID: req.ResourceID,
 		Action:     req.Action,
 		Effect:     domainperm.Effect(req.Effect),
+		DataScope:  domainperm.DataScope(req.DataScope),
 	}
 	created, err := h.permission.CreateGrant(r.Context(), g, actor(r))
 	if err != nil {
@@ -322,7 +423,10 @@ func (h *Handler) getDecision(w http.ResponseWriter, r *http.Request) {
 var actorUUIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 func actor(r *http.Request) string {
-	// TODO: IAM 层实现后替换为已认证的主体。
+	if principal, ok := r.Context().Value(principalContextKey{}).(auth.Principal); ok {
+		return principal.ID
+	}
+	// 仅在未启用认证的开发/测试模式下回退到请求头；启用认证后中间件保证上下文有主体。
 	return r.Header.Get("X-Actor-ID")
 }
 
@@ -359,6 +463,8 @@ func mapMetadataError(w http.ResponseWriter, err error) {
 
 func mapPermissionError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, permsvc.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "permission object not found")
 	case errors.Is(err, permsvc.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
 	default:
@@ -399,4 +505,55 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 type errorResponse struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+}
+
+func (h *Handler) createOrgUnit(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name     string `json:"name"`
+		ParentID string `json:"parentId"`
+	}
+	if !decodeOrFail(w, r, &req) {
+		return
+	}
+	unit, err := h.permission.CreateOrgUnit(r.Context(), req.Name, req.ParentID, actor(r))
+	if err != nil {
+		mapPermissionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, unit)
+}
+
+func (h *Handler) listOrgUnits(w http.ResponseWriter, r *http.Request) {
+	units, err := h.permission.ListOrgUnits(r.Context())
+	if err != nil {
+		mapPermissionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": units})
+}
+
+func (h *Handler) assignPrincipalOrg(w http.ResponseWriter, r *http.Request) {
+	principalID := r.PathValue("id")
+	var req struct {
+		OrgUnitID string `json:"orgUnitId"`
+		Primary   bool   `json:"primary"`
+	}
+	if !decodeOrFail(w, r, &req) {
+		return
+	}
+	m, err := h.permission.AssignPrincipalOrg(r.Context(), principalID, req.OrgUnitID, req.Primary, actor(r))
+	if err != nil {
+		mapPermissionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, m)
+}
+
+func (h *Handler) listPrincipalOrgs(w http.ResponseWriter, r *http.Request) {
+	items, err := h.permission.ListPrincipalOrgs(r.Context(), r.PathValue("id"))
+	if err != nil {
+		mapPermissionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }

@@ -7,12 +7,16 @@ import (
 	"net/http"
 	"time"
 
-	"metaweave/internal/adapter/httpapi/v1"
-	"metaweave/internal/platform/metrics"
+	"github.com/huzibaile/metaweave/internal/adapter/httpapi/v1"
+	"github.com/huzibaile/metaweave/internal/platform/auth"
+	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
 
 //go:embed console.html
 var consoleHTML []byte
+
+//go:embed dms.html
+var dmsHTML []byte
 
 const defaultReadinessTimeout = 2 * time.Second
 
@@ -28,7 +32,35 @@ type Services = v1.Services
 type Option func(*handlerConfig)
 
 type handlerConfig struct {
-	collectors []func(*metrics.Registry)
+	collectors      []func(*metrics.Registry)
+	registry        *metrics.Registry
+	authenticator   auth.Authenticator
+	operationsToken string
+}
+
+// WithAuthenticator 启用 v1 API 的 Bearer 令牌认证；
+// 健康检查、就绪检查与指标端点保持匿名。
+func WithAuthenticator(authenticator auth.Authenticator) Option {
+	return func(c *handlerConfig) {
+		c.authenticator = authenticator
+	}
+}
+
+// WithOperationsToken 设置 /retention 与 /outbox 运维接口令牌。
+func WithOperationsToken(token string) Option {
+	return func(c *handlerConfig) {
+		c.operationsToken = token
+	}
+}
+
+// WithRegistry 使用外部指标登记表，使同一登记表可同时暴露
+// 应用服务（如 AI 网关）与数据库连接池指标。
+func WithRegistry(registry *metrics.Registry) Option {
+	return func(c *handlerConfig) {
+		if registry != nil {
+			c.registry = registry
+		}
+	}
 }
 
 // WithCollectors 注册在抓取 /metrics 时求值的额外指标
@@ -49,7 +81,10 @@ func newHandler(database Pinger, services Services, readinessTimeout time.Durati
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	registry := metrics.NewRegistry()
+	registry := cfg.registry
+	if registry == nil {
+		registry = metrics.NewRegistry()
+	}
 	for _, collect := range cfg.collectors {
 		collect(registry)
 	}
@@ -78,6 +113,12 @@ func newHandler(database Pinger, services Services, readinessTimeout time.Durati
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
 		_, _ = w.Write(consoleHTML)
 	})
+	mux.HandleFunc("GET /dms", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+		_, _ = w.Write(dmsHTML)
+	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/console", http.StatusFound)
 	})
@@ -89,7 +130,12 @@ func newHandler(database Pinger, services Services, readinessTimeout time.Durati
 		}
 	})
 
-	api := v1.NewHandler(services)
+	var apiOptions []v1.Option
+	if cfg.authenticator != nil {
+		apiOptions = append(apiOptions, v1.WithAuthenticator(cfg.authenticator))
+	}
+	apiOptions = append(apiOptions, v1.WithOperationsToken(cfg.operationsToken))
+	api := v1.NewHandler(services, apiOptions...)
 	mux.Handle("/api/v1/", http.StripPrefix("/api/v1", api))
 
 	return withObservability(registry, mux)

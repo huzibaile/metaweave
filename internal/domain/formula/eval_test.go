@@ -2,8 +2,9 @@ package formula
 
 import (
 	"testing"
+	"time"
 
-	"metaweave/internal/platform/decimal"
+	"github.com/huzibaile/metaweave/internal/platform/decimal"
 )
 
 func evalExpr(t *testing.T, src string, ctx Context) any {
@@ -173,5 +174,143 @@ func TestEvalTreatsDecimalStringsAsNumbers(t *testing.T) {
 	// 字符串操作数保持字符串拼接语义。
 	if v := evalExpr(t, `"1" + "2"`, MapContext{}); v != StringValue("12") {
 		t.Fatalf("expected string concat, got %T %v", v, v)
+	}
+}
+
+func TestDateTimeFunctions(t *testing.T) {
+	ev := NewEvaluator()
+	fixed := time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)
+	ev.Now = func() time.Time { return fixed }
+
+	node, err := NewParser(`now()`).Parse()
+	if err != nil {
+		t.Fatalf("parse now: %v", err)
+	}
+	got, err := ev.Eval(node, MapContext{})
+	if err != nil {
+		t.Fatalf("eval now: %v", err)
+	}
+	if dt, ok := got.(DateTimeValue); !ok || !dt.Equal(fixed) {
+		t.Fatalf("now = %#v", got)
+	}
+
+	cases := []struct {
+		expr string
+		want any
+	}{
+		{`date_add("2026-01-31T00:00:00Z", 1, "month")`, time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC)},
+		{`date_add("2024-02-29T10:00:00Z", 1, "year")`, time.Date(2025, 2, 28, 10, 0, 0, 0, time.UTC)},
+		{`date_add("2026-01-01T00:00:00Z", 90, "minute")`, time.Date(2026, 1, 1, 1, 30, 0, 0, time.UTC)},
+		{`date_add("2026-01-01T00:00:00Z", -1, "day")`, time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)},
+		{`date_diff("day", "2026-01-01T00:00:00Z", "2026-01-03T12:00:00Z")`, IntValue(2)},
+		{`date_diff("hour", "2026-01-01T00:00:00Z", "2026-01-01T05:30:00Z")`, IntValue(5)},
+		{`"2026-01-02T00:00:00Z" > "2026-01-01T00:00:00Z"`, BoolValue(true)},
+	}
+	for _, tc := range cases {
+		node, err := NewParser(tc.expr).Parse()
+		if err != nil {
+			t.Fatalf("parse %s: %v", tc.expr, err)
+		}
+		got, err := ev.Eval(node, MapContext{})
+		if err != nil {
+			t.Fatalf("eval %s: %v", tc.expr, err)
+		}
+		switch want := tc.want.(type) {
+		case time.Time:
+			dt, ok := got.(DateTimeValue)
+			if !ok || !dt.Equal(want) {
+				t.Fatalf("%s = %#v, want %v", tc.expr, got, want)
+			}
+		default:
+			if got != tc.want {
+				t.Fatalf("%s = %#v, want %#v", tc.expr, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestDateTimeFunctionsRejectInvalidInput(t *testing.T) {
+	ev := NewEvaluator()
+	for _, expr := range []string{
+		`now(1)`,
+		`date_add("nope", 1, "day")`,
+		`date_add("2026-01-01T00:00:00Z", "1", "day")`,
+		`date_add("2026-01-01T00:00:00Z", 1, "fortnight")`,
+		`date_diff("month", "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z")`,
+		`date_diff("day", "2026-01-01T00:00:00Z")`,
+	} {
+		node, err := NewParser(expr).Parse()
+		if err != nil {
+			continue
+		}
+		if _, err := ev.Eval(node, MapContext{}); err == nil {
+			t.Fatalf("%s: expected error", expr)
+		}
+	}
+}
+
+func TestStringAndNumericFunctions(t *testing.T) {
+	cases := []struct {
+		src  string
+		want any
+	}{
+		{"upper(\"MetaWeave\")", StringValue("METAWEAVE")},
+		{"lower(\"MetaWeave\")", StringValue("metaweave")},
+		{"trim(\"  x  \")", StringValue("x")},
+		{"length(\"审批单\")", IntValue(3)},
+		{"concat(\"a\", 1, null, \"b\")", StringValue("a1b")},
+		{"abs(-2.5)", decimal.New(-25, 1).Neg()},
+		{"floor(2.9)", IntValue(2)},
+		{"floor(-2.1)", IntValue(-3)},
+		{"ceil(2.1)", IntValue(3)},
+		{"ceil(-2.9)", IntValue(-2)},
+		{"round(2.345, 2)", decimal.New(235, 2)},
+		{"round(-2.5)", decimal.New(-3, 0)},
+	}
+	for _, c := range cases {
+		v := evalExpr(t, c.src, MapContext{})
+		switch want := c.want.(type) {
+		case decimal.Decimal:
+			got, ok := v.(decimal.Decimal)
+			if !ok || got.Cmp(want) != 0 {
+				t.Fatalf("%s = %v, want %v", c.src, v, want)
+			}
+		case IntValue:
+			if v != want {
+				t.Fatalf("%s = %v, want %v", c.src, v, want)
+			}
+		default:
+			if v != want {
+				t.Fatalf("%s = %v, want %v", c.src, v, want)
+			}
+		}
+	}
+}
+
+func TestFormulaFunctionsRejectInvalidInput(t *testing.T) {
+	for _, src := range []string{
+		"upper(1)",
+		"length(true)",
+		"abs(\"x\")",
+		"round(1.2, -1)",
+		"round(1.2, 1, 2)",
+		"concat()",
+	} {
+		node, err := NewParser(src).Parse()
+		if err != nil {
+			continue
+		}
+		if _, err := NewEvaluator().Eval(node, MapContext{}); err == nil {
+			t.Fatalf("%s should fail", src)
+		}
+	}
+}
+
+func TestStringFunctionsPropagateNull(t *testing.T) {
+	for _, src := range []string{"upper(null)", "length(null)", "round(null)"} {
+		v := evalExpr(t, src, MapContext{})
+		if _, ok := v.(NullValue); !ok {
+			t.Fatalf("%s = %v, want null", src, v)
+		}
 	}
 }

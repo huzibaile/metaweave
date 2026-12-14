@@ -128,8 +128,11 @@ type Resource struct {
 	Description string
 	Label       string
 	PluralLabel string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// Deprecated 标记已进入删除观察期；只有上一发布快照中
+	// 已标记的资源才允许在升级清单中显式删除。
+	Deprecated bool
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // Field 是属于某个资源的逻辑字段。
@@ -146,9 +149,16 @@ type Field struct {
 	DefaultValue        string
 	Formula             string
 	ReferenceResourceID string
-	SortOrder           int
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
+	// ReadPermission/WritePermission 是字段级动作名；为空表示
+	// 不附加字段级限制。非空时由文档服务按主体授权判定。
+	ReadPermission  string
+	WritePermission string
+	SortOrder       int
+	// Deprecated 标记已进入删除观察期；只有上一发布快照中
+	// 已标记的字段才允许在升级清单中显式删除。
+	Deprecated bool
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // Relation 定义两个资源之间的关联。OwnerField 仅对
@@ -245,4 +255,9 @@ func ValidateIdentifier(kind, value string) error {
 		return fmt.Errorf("%s %q must match %s", kind, value, identifierPattern.String())
 	}
 	return nil
+}
+
+// PhysicalTableName 返回资源对应的确定性物理表名（ADR-019）。
+func PhysicalTableName(namespace, resourceLogicalID string) string {
+	return fmt.Sprintf("mw_doc_%s_%s", namespace, resourceLogicalID)
 }

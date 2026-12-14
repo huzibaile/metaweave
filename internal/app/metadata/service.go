@@ -3,16 +3,18 @@ package metadata
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
-	"metaweave/internal/domain/audit"
-	"metaweave/internal/domain/formula"
-	domain "metaweave/internal/domain/metadata"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/id"
+	"github.com/huzibaile/metaweave/internal/domain/audit"
+	"github.com/huzibaile/metaweave/internal/domain/formula"
+	domain "github.com/huzibaile/metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/id"
 )
 
 // 常见错误。
@@ -43,6 +45,15 @@ func WithSeedSink(sink SeedSink) Option {
 	return func(s *Service) { s.seedSink = sink }
 }
 
+// WithPackageTrust 配置清单签名信任公钥；require 为 true 时
+// 拒绝未签名清单（ADR-043）。
+func WithPackageTrust(keys map[string]ed25519.PublicKey, require bool) Option {
+	return func(s *Service) {
+		s.trustedPackageKeys = keys
+		s.requirePackageSignature = require
+	}
+}
+
 // Service 编排元数据操作。
 type Service struct {
 	repo          domain.Repository
@@ -50,6 +61,9 @@ type Service struct {
 	schemaApplier SchemaApplier
 	seedSink      SeedSink
 	now           func() time.Time
+
+	trustedPackageKeys      map[string]ed25519.PublicKey
+	requirePackageSignature bool
 }
 
 // NewService 创建一个元数据服务。
@@ -74,10 +88,14 @@ func (s *Service) RegisterPackage(ctx context.Context, p domain.Package, actor s
 	p.ID = id.New()
 	p.CreatedAt = s.now()
 	p.UpdatedAt = p.CreatedAt
-	if err := s.repo.CreatePackage(ctx, &p); err != nil {
+	if err := dbtx.RunInTxOn(ctx, s.repo, func(ctx context.Context) error {
+		if err := s.repo.CreatePackage(ctx, &p); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, actor, "package.register", audit.ResourceKindPackage, p.ID, audit.EffectAllow, nil, packageToMap(p), "")
+	}); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, "package.register", audit.ResourceKindPackage, p.ID, audit.EffectAllow, nil, packageToMap(p), "")
 	return &p, nil
 }
 
@@ -89,10 +107,14 @@ func (s *Service) RegisterResource(ctx context.Context, r domain.Resource, actor
 	r.ID = id.New()
 	r.CreatedAt = s.now()
 	r.UpdatedAt = r.CreatedAt
-	if err := s.repo.CreateResource(ctx, &r); err != nil {
+	if err := dbtx.RunInTxOn(ctx, s.repo, func(ctx context.Context) error {
+		if err := s.repo.CreateResource(ctx, &r); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, actor, "resource.register", audit.ResourceKindResource, r.ID, audit.EffectAllow, nil, resourceToMap(r), "")
+	}); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, "resource.register", audit.ResourceKindResource, r.ID, audit.EffectAllow, nil, resourceToMap(r), "")
 	return &r, nil
 }
 
@@ -104,10 +126,14 @@ func (s *Service) RegisterField(ctx context.Context, f domain.Field, actor strin
 	f.ID = id.New()
 	f.CreatedAt = s.now()
 	f.UpdatedAt = f.CreatedAt
-	if err := s.repo.CreateField(ctx, &f); err != nil {
+	if err := dbtx.RunInTxOn(ctx, s.repo, func(ctx context.Context) error {
+		if err := s.repo.CreateField(ctx, &f); err != nil {
+			return err
+		}
+		return s.writeAudit(ctx, actor, "field.register", audit.ResourceKindField, f.ID, audit.EffectAllow, nil, fieldToMap(f), "")
+	}); err != nil {
 		return nil, err
 	}
-	s.writeAudit(ctx, actor, "field.register", audit.ResourceKindField, f.ID, audit.EffectAllow, nil, fieldToMap(f), "")
 	return &f, nil
 }
 
@@ -131,7 +157,10 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 		return nil, err
 	}
 
-	snapshot := buildSnapshot(pkg, nil)
+	snapshot, err := buildSnapshot(pkg, nil)
+	if err != nil {
+		return nil, err
+	}
 
 	rev := domain.Revision{
 		ID:        id.New(),
@@ -164,11 +193,10 @@ func (s *Service) PublishPackage(ctx context.Context, packageID, version, actor 
 				}
 			}
 		}
-		s.writeAudit(ctx, actor, "package.publish", audit.ResourceKindPackage, packageID, audit.EffectAllow, nil, map[string]any{
+		return s.writeAudit(ctx, actor, "package.publish", audit.ResourceKindPackage, packageID, audit.EffectAllow, nil, map[string]any{
 			"version":    version,
 			"revisionId": rev.ID,
 		}, "")
-		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -218,12 +246,14 @@ type UISchema struct {
 
 // UIField 是 UI schema 中的单个字段。
 type UIField struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Label    string `json:"label"`
-	Type     string `json:"type"`
-	Required bool   `json:"required"`
-	Formula  string `json:"formula,omitempty"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Label           string `json:"label"`
+	Type            string `json:"type"`
+	Required        bool   `json:"required"`
+	Formula         string `json:"formula,omitempty"`
+	ReadPermission  string `json:"readPermission,omitempty"`
+	WritePermission string `json:"writePermission,omitempty"`
 }
 
 func validatePackage(p domain.Package) error {
@@ -277,6 +307,12 @@ func validateField(f domain.Field) error {
 	if !f.FieldType.Valid() {
 		return fmt.Errorf("%w: unsupported field type %q", ErrInvalidInput, f.FieldType)
 	}
+	if err := validatePermissionName(f.ReadPermission); err != nil {
+		return fmt.Errorf("%w: field readPermission: %v", ErrInvalidInput, err)
+	}
+	if err := validatePermissionName(f.WritePermission); err != nil {
+		return fmt.Errorf("%w: field writePermission: %v", ErrInvalidInput, err)
+	}
 	if f.FieldType == domain.FieldTypeFormula {
 		if strings.TrimSpace(f.Formula) == "" {
 			return fmt.Errorf("%w: formula fields require an expression", ErrInvalidInput)
@@ -286,6 +322,19 @@ func validateField(f domain.Field) error {
 		}
 	} else if strings.TrimSpace(f.Formula) != "" {
 		return fmt.Errorf("%w: only formula fields may define an expression (%q)", ErrInvalidInput, f.LogicalID)
+	}
+	return nil
+}
+
+var permissionNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]{0,63}$`)
+
+// validatePermissionName 校验字段级权限动作名；空表示不限。
+func validatePermissionName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if len(name) > 64 || !permissionNamePattern.MatchString(name) {
+		return fmt.Errorf("must match %s", permissionNamePattern)
 	}
 	return nil
 }
@@ -305,6 +354,9 @@ func validateForPublish(pkg *domain.PublishedPackage) error {
 		}
 		knownByResource[f.ResourceID][f.LogicalID] = struct{}{}
 		if f.FieldType == domain.FieldTypeFormula {
+			if f.Unique || f.Indexed {
+				return fmt.Errorf("%w: formula field %q cannot be unique or indexed", ErrValidation, f.LogicalID)
+			}
 			if byResource[f.ResourceID] == nil {
 				byResource[f.ResourceID] = make(map[string]string)
 			}
@@ -317,6 +369,9 @@ func validateForPublish(pkg *domain.PublishedPackage) error {
 	for _, rel := range pkg.Relations {
 		if knownByResource[rel.SourceResourceID] == nil {
 			knownByResource[rel.SourceResourceID] = make(map[string]struct{})
+		}
+		if _, collides := knownByResource[rel.SourceResourceID][rel.Name]; collides {
+			return fmt.Errorf("%w: relation %q collides with an existing field name", ErrValidation, rel.Name)
 		}
 		knownByResource[rel.SourceResourceID][rel.Name] = struct{}{}
 	}
@@ -413,100 +468,72 @@ func validateRelationsForPublish(pkg *domain.PublishedPackage) error {
 	return nil
 }
 
-func buildSnapshot(pkg *domain.PublishedPackage, seeds *domain.ManifestSeeds) map[string]any {
-	snapshot := map[string]any{
-		"package": packageToMap(pkg.Package),
+func buildSnapshot(pkg *domain.PublishedPackage, seeds *domain.ManifestSeeds) (map[string]any, error) {
+	snapshot := &domain.Snapshot{
+		Package: domain.SnapshotPackage{
+			ID:          pkg.Package.ID,
+			Namespace:   pkg.Package.Namespace,
+			Name:        pkg.Package.Name,
+			Kind:        string(pkg.Package.Kind),
+			Description: pkg.Package.Description,
+			Version:     pkg.Package.Version,
+		},
+		Resources: make([]domain.SnapshotResource, 0, len(pkg.Resources)),
+		Fields:    make([]domain.SnapshotField, 0, len(pkg.Fields)),
+		Relations: make([]domain.SnapshotRelation, 0, len(pkg.Relations)),
+		Seeds:     seeds,
 	}
-	resources := make([]map[string]any, 0, len(pkg.Resources))
 	for _, r := range pkg.Resources {
-		resources = append(resources, resourceToMap(r))
+		snapshot.Resources = append(snapshot.Resources, domain.SnapshotResource{
+			ID: r.ID, PackageID: r.PackageID, LogicalID: r.LogicalID, Name: r.Name,
+			Kind: string(r.Kind), Description: r.Description, Label: r.Label, PluralLabel: r.PluralLabel, Deprecated: r.Deprecated,
+		})
 	}
-	snapshot["resources"] = resources
-
-	fields := make([]map[string]any, 0, len(pkg.Fields))
 	for _, f := range pkg.Fields {
-		fields = append(fields, fieldToMap(f))
+		snapshot.Fields = append(snapshot.Fields, domain.SnapshotField{
+			ID: f.ID, ResourceID: f.ResourceID, LogicalID: f.LogicalID, Name: f.Name, Label: f.Label,
+			FieldType: string(f.FieldType), Required: f.Required, Unique: f.Unique, Indexed: f.Indexed,
+			DefaultValue: f.DefaultValue, Formula: f.Formula, ReferenceResourceID: f.ReferenceResourceID,
+			ReadPermission: f.ReadPermission, WritePermission: f.WritePermission, SortOrder: f.SortOrder, Deprecated: f.Deprecated,
+		})
 	}
-	snapshot["fields"] = fields
-
-	relations := make([]map[string]any, 0, len(pkg.Relations))
 	for _, r := range pkg.Relations {
-		relations = append(relations, relationToMap(r))
+		snapshot.Relations = append(snapshot.Relations, domain.SnapshotRelation{
+			ID: r.ID, PackageID: r.PackageID, Name: r.Name,
+			SourceResourceID: r.SourceResourceID, TargetResourceID: r.TargetResourceID,
+			Kind: string(r.Kind), OwnerField: r.OwnerField,
+		})
 	}
-	snapshot["relations"] = relations
-	if seeds != nil {
-		snapshot["seeds"] = seeds
-	}
-	return snapshot
+	return snapshot.Encode()
 }
 
-func extractResourceUISchema(snapshot map[string]any, resourceLogicalID string) (*UISchema, error) {
-	resList := mapSlice(snapshot["resources"])
-	if resList == nil {
+func extractResourceUISchema(raw map[string]any, resourceLogicalID string) (*UISchema, error) {
+	snapshot, err := domain.DecodeSnapshot(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	target, ok := snapshot.Resource(resourceLogicalID)
+	if !ok {
 		return nil, ErrNotFound
 	}
-	var target map[string]any
-	for _, res := range resList {
-		if asString(res["logicalId"]) == resourceLogicalID {
-			target = res
-			break
-		}
-	}
-	if target == nil {
-		return nil, ErrNotFound
-	}
-
 	schema := &UISchema{
-		ResourceID: asString(target["id"]),
-		Name:       asString(target["name"]),
-		Label:      asString(target["label"]),
+		ResourceID: target.ID,
+		Name:       target.Name,
+		Label:      target.Label,
 	}
-
-	fieldList := mapSlice(snapshot["fields"])
-	if fieldList == nil {
-		return schema, nil
-	}
-	for _, f := range fieldList {
-		if asString(f["resourceId"]) != asString(target["id"]) {
-			continue
-		}
+	for _, field := range snapshot.FieldsFor(target.ID) {
 		schema.Fields = append(schema.Fields, UIField{
-			ID:       asString(f["id"]),
-			Name:     asString(f["name"]),
-			Label:    asString(f["label"]),
-			Type:     asString(f["fieldType"]),
-			Required: asBool(f["required"]),
-			Formula:  asString(f["formula"]),
+			ID:              field.ID,
+			Name:            field.Name,
+			Label:           field.Label,
+			Type:            field.FieldType,
+			Required:        field.Required,
+			Formula:         field.Formula,
+			ReadPermission:  field.ReadPermission,
+			WritePermission: field.WritePermission,
 		})
 	}
 	return schema, nil
-}
-
-func mapSlice(v any) []map[string]any {
-	switch s := v.(type) {
-	case []map[string]any:
-		return s
-	case []any:
-		var out []map[string]any
-		for _, item := range s {
-			if m, ok := item.(map[string]any); ok {
-				out = append(out, m)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
-func asString(v any) string {
-	s, _ := v.(string)
-	return s
-}
-
-func asBool(v any) bool {
-	b, _ := v.(bool)
-	return b
 }
 
 func packageToMap(p domain.Package) map[string]any {
@@ -548,26 +575,16 @@ func fieldToMap(f domain.Field) map[string]any {
 		"defaultValue":        f.DefaultValue,
 		"formula":             f.Formula,
 		"referenceResourceId": f.ReferenceResourceID,
+		"readPermission":      f.ReadPermission,
+		"writePermission":     f.WritePermission,
 	}
 }
 
-func relationToMap(r domain.Relation) map[string]any {
-	return map[string]any{
-		"id":               r.ID,
-		"packageId":        r.PackageID,
-		"name":             r.Name,
-		"sourceResourceId": r.SourceResourceID,
-		"targetResourceId": r.TargetResourceID,
-		"kind":             r.Kind,
-		"ownerField":       r.OwnerField,
-	}
-}
-
-func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceKind, resourceID, effect string, before, after map[string]any, msg string) {
+func (s *Service) writeAudit(ctx context.Context, principalID, action, resourceKind, resourceID, effect string, before, after map[string]any, msg string) error {
 	if s.audit == nil {
-		return
+		return nil
 	}
-	_ = s.audit.Write(ctx, audit.Record{
+	return s.audit.Write(ctx, audit.Record{
 		Timestamp:    s.now(),
 		PrincipalID:  principalID,
 		Action:       action,

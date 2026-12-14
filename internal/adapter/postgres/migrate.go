@@ -13,7 +13,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
-	"metaweave/migrations"
+	"github.com/huzibaile/metaweave/migrations"
 )
 
 // migrationLockID 是应用专用的 PostgreSQL advisory lock 键。

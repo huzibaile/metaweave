@@ -14,11 +14,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/document"
-	"metaweave/internal/platform/dbtx"
+	domain "github.com/huzibaile/metaweave/internal/domain/document"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/pgerr"
 )
 
-const recordColumns = `id, resource_id, data, version, docstatus, archived_at, deleted_at, created_at, updated_at, created_by, updated_by`
+const recordColumns = `id, resource_id, data, version, docstatus, archived_at, deleted_at, created_at, updated_at, created_by, updated_by, COALESCE(org_unit_id::text, '')`
 
 // RecordRepository 使用 PostgreSQL 实现 domain.RecordRepository。
 type RecordRepository struct {
@@ -42,10 +43,13 @@ func (r *RecordRepository) Create(ctx context.Context, tableName string, record 
 		return fmt.Errorf("marshal data: %w", err)
 	}
 	_, err = dbtx.From(ctx, r.pool).Exec(ctx,
-		fmt.Sprintf(`INSERT INTO %s (id, resource_id, data, version, docstatus, created_at, updated_at, created_by, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, pgx.Identifier{tableName}.Sanitize()),
-		record.ID, record.ResourceID, dataJSON, record.Version, domain.DocStatusDraft, record.CreatedAt, record.UpdatedAt, record.CreatedBy, record.UpdatedBy,
+		fmt.Sprintf(`INSERT INTO %s (id, resource_id, data, version, docstatus, created_at, updated_at, created_by, updated_by, org_unit_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,'')::uuid)`, pgx.Identifier{tableName}.Sanitize()),
+		record.ID, record.ResourceID, dataJSON, record.Version, domain.DocStatusDraft, record.CreatedAt, record.UpdatedAt, record.CreatedBy, record.UpdatedBy, record.OrgUnitID,
 	)
 	if err != nil {
+		if pgerr.IsUniqueViolation(err) {
+			return domain.ErrDuplicateValue
+		}
 		return fmt.Errorf("create record: %w", err)
 	}
 	return nil
@@ -71,6 +75,9 @@ func (r *RecordRepository) Restore(ctx context.Context, tableName, id string, ve
 			pgx.Identifier{tableName}.Sanitize()),
 		id, version, at, actor)
 	if err != nil {
+		if pgerr.IsUniqueViolation(err) {
+			return domain.ErrDuplicateValue
+		}
 		return fmt.Errorf("restore record: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
@@ -100,7 +107,7 @@ func (r *RecordRepository) getRecord(ctx context.Context, tableName, id string, 
 	var rec domain.Record
 	var dataJSON []byte
 	if err := row.Scan(&rec.ID, &rec.ResourceID, &dataJSON, &rec.Version, &rec.DocStatus, &rec.ArchivedAt, &rec.DeletedAt,
-		&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy); err != nil {
+		&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy, &rec.OrgUnitID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
@@ -154,6 +161,9 @@ func (r *RecordRepository) Update(ctx context.Context, tableName string, record 
 		dataJSON, record.Version, record.UpdatedAt, record.UpdatedBy, record.ID, record.Version-1, domain.DocStatusDraft,
 	)
 	if err != nil {
+		if pgerr.IsUniqueViolation(err) {
+			return domain.ErrDuplicateValue
+		}
 		return fmt.Errorf("update record: %w", err)
 	}
 	if cmd.RowsAffected() == 0 {
@@ -266,7 +276,7 @@ func (r *RecordRepository) ListByOwner(ctx context.Context, tableName, ownerFiel
 		var rec domain.Record
 		var dataJSON []byte
 		if err := rows.Scan(&rec.ID, &rec.ResourceID, &dataJSON, &rec.Version, &rec.DocStatus, &rec.ArchivedAt, &rec.DeletedAt,
-			&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy); err != nil {
+			&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy, &rec.OrgUnitID); err != nil {
 			return nil, fmt.Errorf("scan owner record: %w", err)
 		}
 		data, err := unmarshalData(dataJSON)
@@ -299,6 +309,82 @@ var listSortColumnPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
 // List 返回一页记录及匹配总数。排序总是追加 id 作为最后一级键，
 // 保证分页稳定；过滤值以参数传入，过滤键作为 JSONB 操作数传入。
+// Aggregate 在版本快照映射出的物理表上执行受控聚合。列名由服务层
+// 从发布快照映射并通过白名单正则复核；过滤键作为参数传入。
+func (r *RecordRepository) Aggregate(ctx context.Context, tableName string, opts domain.AggregateOptions) ([]domain.AggregateRow, error) {
+	if (opts.Column != "" && !listSortColumnPattern.MatchString(opts.Column)) || (opts.GroupBy != "" && !listSortColumnPattern.MatchString(opts.GroupBy)) {
+		return nil, fmt.Errorf("invalid aggregate column")
+	}
+	conditions := make([]string, 0, 2+len(opts.Filters))
+	args := make([]any, 0, 2+2*len(opts.Filters))
+	switch opts.Deleted {
+	case "":
+		conditions = append(conditions, "deleted_at IS NULL")
+	case "only":
+		conditions = append(conditions, "deleted_at IS NOT NULL")
+	}
+	if opts.Status != nil {
+		args = append(args, *opts.Status)
+		conditions = append(conditions, fmt.Sprintf("docstatus = $%d", len(args)))
+	}
+	for _, filter := range opts.Filters {
+		args = append(args, filter.Column, filter.Value)
+		conditions = append(conditions, fmt.Sprintf("data->>$%d = $%d", len(args)-1, len(args)))
+	}
+	if opts.SelfPrincipal != "" {
+		args = append(args, opts.SelfPrincipal)
+		conditions = append(conditions, fmt.Sprintf("created_by = $%d", len(args)))
+	}
+	if opts.OrgUnitIDs != nil {
+		args = append(args, opts.OrgUnitIDs)
+		conditions = append(conditions, fmt.Sprintf("org_unit_id = ANY($%d::uuid[])", len(args)))
+	}
+	where := ""
+	if len(conditions) > 0 {
+		where = " WHERE " + strings.Join(conditions, " AND ")
+	}
+	table := pgx.Identifier{tableName}.Sanitize()
+
+	var aggExpr string
+	if opts.Agg == "count" {
+		aggExpr = "count(*)"
+	} else {
+		args = append(args, opts.Column)
+		aggExpr = fmt.Sprintf("%s((data->>$%d)::numeric)", opts.Agg, len(args))
+	}
+	groupSelect, groupBy := "", ""
+	if opts.GroupBy != "" {
+		args = append(args, opts.GroupBy)
+		groupSelect = fmt.Sprintf("data->>$%d::text AS group_value, ", len(args))
+		groupBy = " GROUP BY 1 ORDER BY 1"
+	}
+	query := fmt.Sprintf("SELECT %s%s FROM %s%s%s LIMIT 1000", groupSelect, aggExpr, table, where, groupBy)
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("aggregate records: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]domain.AggregateRow, 0)
+	for rows.Next() {
+		var row domain.AggregateRow
+		if opts.GroupBy != "" {
+			var group string
+			if err := rows.Scan(&group, &row.Value); err != nil {
+				return nil, fmt.Errorf("scan aggregate row: %w", err)
+			}
+			row.Group = group
+		} else if err := rows.Scan(&row.Value); err != nil {
+			return nil, fmt.Errorf("scan aggregate row: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate aggregate rows: %w", err)
+	}
+	return out, nil
+}
+
 func (r *RecordRepository) List(ctx context.Context, tableName string, opts domain.ListOptions) ([]domain.Record, int64, error) {
 	if !listSortColumnPattern.MatchString(opts.Sort) {
 		return nil, 0, fmt.Errorf("invalid sort column %q", opts.Sort)
@@ -319,6 +405,14 @@ func (r *RecordRepository) List(ctx context.Context, tableName string, opts doma
 	for _, filter := range opts.Filters {
 		args = append(args, filter.Column, filter.Value)
 		conditions = append(conditions, fmt.Sprintf("data->>$%d = $%d", len(args)-1, len(args)))
+	}
+	if opts.SelfPrincipal != "" {
+		args = append(args, opts.SelfPrincipal)
+		conditions = append(conditions, fmt.Sprintf("created_by = $%d", len(args)))
+	}
+	if opts.OrgUnitIDs != nil {
+		args = append(args, opts.OrgUnitIDs)
+		conditions = append(conditions, fmt.Sprintf("org_unit_id = ANY($%d::uuid[])", len(args)))
 	}
 	where := ""
 	if len(conditions) > 0 {
@@ -353,7 +447,7 @@ func (r *RecordRepository) List(ctx context.Context, tableName string, opts doma
 		var rec domain.Record
 		var dataJSON []byte
 		if err := rows.Scan(&rec.ID, &rec.ResourceID, &dataJSON, &rec.Version, &rec.DocStatus, &rec.ArchivedAt, &rec.DeletedAt,
-			&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy); err != nil {
+			&rec.CreatedAt, &rec.UpdatedAt, &rec.CreatedBy, &rec.UpdatedBy, &rec.OrgUnitID); err != nil {
 			return nil, 0, fmt.Errorf("scan listed record: %w", err)
 		}
 		data, err := unmarshalData(dataJSON)

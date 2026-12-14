@@ -5,7 +5,7 @@
 # 构建阶段包含 Go 工具链，运行阶段是 scratch 空镜像，只拷贝静态二进制。
 # 需要预编译二进制（无 Go 工具链的离线环境）时改用 deploy/test-env/Dockerfile。
 
-ARG GO_IMAGE=golang:1.27-bookworm
+ARG GO_IMAGE=golang:1.27.5-bookworm
 
 FROM ${GO_IMAGE} AS build
 

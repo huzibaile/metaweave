@@ -3,17 +3,18 @@ package document
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	domain "metaweave/internal/domain/document"
-	"metaweave/internal/domain/metadata"
-	"metaweave/internal/platform/dbtx"
-	"metaweave/internal/platform/id"
+	domain "github.com/huzibaile/metaweave/internal/domain/document"
+	"github.com/huzibaile/metaweave/internal/domain/metadata"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
+	"github.com/huzibaile/metaweave/internal/platform/id"
 )
 
 // SchemaApplier 根据已发布的元数据创建物理表。
@@ -38,8 +39,8 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 		return fmt.Errorf("check existing table: %w", err)
 	}
 	if existing != nil {
-		// 该版本已经应用过。
-		return nil
+		// 该版本已经应用过；仍补齐回滚后可能缺失的列映射。
+		return a.ensureColumns(ctx, existing, rev, res)
 	}
 
 	fields, err := extractFields(rev.Snapshot, res.LogicalID)
@@ -61,7 +62,7 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 		}
 	}
 
-	tableName := physicalTableName(pkg.Namespace, res.LogicalID)
+	tableName := metadata.PhysicalTableName(pkg.Namespace, res.LogicalID)
 	if len(tableName) > 63 {
 		return fmt.Errorf("physical table name %q exceeds 63 characters", tableName)
 	}
@@ -101,6 +102,8 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 			Required:            f.Required,
 			DefaultValue:        f.DefaultValue,
 			ReferenceResourceID: f.ReferenceResourceID,
+			ReadPermission:      f.ReadPermission,
+			WritePermission:     f.WritePermission,
 			CreatedAt:           time.Now().UTC(),
 		}); err != nil {
 			return fmt.Errorf("record table column: %w", err)
@@ -113,6 +116,8 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 			Required:            f.Required,
 			DefaultValue:        f.DefaultValue,
 			ReferenceResourceID: f.ReferenceResourceID,
+			ReadPermission:      f.ReadPermission,
+			WritePermission:     f.WritePermission,
 		})
 	}
 
@@ -130,46 +135,69 @@ func (a *SchemaApplier) Apply(ctx context.Context, pkg metadata.Package, res met
 	return nil
 }
 
-// physicalTableName 为已发布资源推导确定性的
-// 物理表名。
-func physicalTableName(namespace, resourceLogicalID string) string {
-	return fmt.Sprintf("mw_doc_%s_%s", namespace, resourceLogicalID)
+// ensureColumns 为已存在的物理表补齐缺失的字段映射。删除字段会级联
+// 删除映射行；回滚到删除前修订时表行仍在，必须恢复列映射才能读写。
+func (a *SchemaApplier) ensureColumns(ctx context.Context, table *domain.ResourceTable, rev metadata.Revision, res metadata.Resource) error {
+	fields, err := extractFields(rev.Snapshot, res.LogicalID)
+	if err != nil {
+		return fmt.Errorf("extract fields: %w", err)
+	}
+	present := make(map[string]struct{}, len(table.Columns))
+	for _, c := range table.Columns {
+		present[c.FieldLogicalID] = struct{}{}
+	}
+	for _, f := range fields {
+		if _, ok := present[f.LogicalID]; ok {
+			continue
+		}
+		if err := a.schema.CreateColumn(ctx, &domain.TableColumn{
+			ID:                  id.New(),
+			ResourceTableID:     table.ID,
+			FieldID:             f.ID,
+			FieldLogicalID:      f.LogicalID,
+			ColumnName:          f.LogicalID,
+			ColumnType:          string(f.FieldType),
+			Formula:             f.Formula,
+			Required:            f.Required,
+			DefaultValue:        f.DefaultValue,
+			ReferenceResourceID: f.ReferenceResourceID,
+			ReadPermission:      f.ReadPermission,
+			WritePermission:     f.WritePermission,
+			CreatedAt:           time.Now().UTC(),
+		}); err != nil {
+			return fmt.Errorf("restore table column %s: %w", f.LogicalID, err)
+		}
+	}
+	return nil
 }
 
 // extractMasterDetailRelations 返回源为指定资源的
 // master_detail 绑定，并附带确定性的子表名和
 // 取自快照的 owner 字段。
-func extractMasterDetailRelations(snapshot map[string]any, namespace, sourceResourceID string) ([]domain.TableRelation, error) {
-	relList := mapSlice(snapshot["relations"])
-	if relList == nil {
-		return nil, nil
+func extractMasterDetailRelations(raw map[string]any, namespace, sourceResourceID string) ([]domain.TableRelation, error) {
+	snapshot, err := metadata.DecodeSnapshot(raw)
+	if err != nil {
+		return nil, err
 	}
-	resList := mapSlice(snapshot["resources"])
-	logicalByID := make(map[string]string, len(resList))
-	for _, resMap := range resList {
-		logicalByID[stringValue(resMap["id"])] = stringValue(resMap["logicalId"])
-	}
-
 	now := time.Now().UTC()
 	var relations []domain.TableRelation
-	for _, rm := range relList {
-		if stringValue(rm["sourceResourceId"]) != sourceResourceID {
+	for _, rel := range snapshot.Relations {
+		if rel.SourceResourceID != sourceResourceID {
 			continue
 		}
-		if metadata.RelationKind(stringValue(rm["kind"])) != metadata.RelationKindMasterDetail {
+		if metadata.RelationKind(rel.Kind) != metadata.RelationKindMasterDetail {
 			continue
 		}
-		targetID := stringValue(rm["targetResourceId"])
-		childLogicalID := logicalByID[targetID]
-		if childLogicalID == "" {
-			return nil, fmt.Errorf("relation %q target resource is not in snapshot", stringValue(rm["name"]))
+		target, ok := snapshot.ResourceByID(rel.TargetResourceID)
+		if !ok {
+			return nil, fmt.Errorf("relation %q target resource is not in snapshot", rel.Name)
 		}
 		relations = append(relations, domain.TableRelation{
 			ID:               id.New(),
-			Name:             stringValue(rm["name"]),
-			TargetResourceID: targetID,
-			ChildTableName:   physicalTableName(namespace, childLogicalID),
-			OwnerField:       stringValue(rm["ownerField"]),
+			Name:             rel.Name,
+			TargetResourceID: rel.TargetResourceID,
+			ChildTableName:   metadata.PhysicalTableName(namespace, target.LogicalID),
+			OwnerField:       rel.OwnerField,
 			CreatedAt:        now,
 		})
 	}
@@ -189,115 +217,76 @@ func (a *SchemaApplier) createPhysicalTable(ctx context.Context, tableName strin
 	sb.WriteString("created_at TIMESTAMPTZ NOT NULL DEFAULT now(),")
 	sb.WriteString("updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),")
 	sb.WriteString("created_by TEXT NOT NULL DEFAULT '',")
-	sb.WriteString("updated_by TEXT NOT NULL DEFAULT ''")
+	sb.WriteString("updated_by TEXT NOT NULL DEFAULT '',")
+	sb.WriteString("org_unit_id UUID")
 	sb.WriteString(")")
 
-	_, err := dbtx.From(ctx, a.pool).Exec(ctx, sb.String())
-	return err
-}
-
-func extractFields(snapshot map[string]any, resourceLogicalID string) ([]metadata.Field, error) {
-	resList := mapSlice(snapshot["resources"])
-	if resList == nil {
-		return nil, fmt.Errorf("snapshot resources invalid")
+	if _, err := dbtx.From(ctx, a.pool).Exec(ctx, sb.String()); err != nil {
+		return err
 	}
 
-	var targetResourceID string
-	for _, resMap := range resList {
-		if stringValue(resMap["logicalId"]) != resourceLogicalID {
+	// JSONB 模式下唯一与索引约束通过表达式索引落地；
+	// 软删除记录不参与唯一性判断，避免删除后无法复用值。
+	for _, f := range fields {
+		if f.Formula != "" || (!f.Unique && !f.Indexed) {
 			continue
 		}
-		targetResourceID = stringValue(resMap["id"])
-		break
+		expr, err := jsonColumnExpr(f)
+		if err != nil {
+			return err
+		}
+		indexName := jsonIndexName(f.LogicalID, f.Unique)
+		statement := fmt.Sprintf(`CREATE INDEX IF NOT EXISTS "%s" ON "%s" ((%s)) WHERE deleted_at IS NULL`,
+			indexName, tableName, expr)
+		if f.Unique {
+			statement = fmt.Sprintf(`CREATE UNIQUE INDEX IF NOT EXISTS "%s" ON "%s" ((%s)) WHERE deleted_at IS NULL AND data ? '%s' AND (data->>'%s') IS NOT NULL`,
+				indexName, tableName, expr, f.LogicalID, f.LogicalID)
+		}
+		if _, err := dbtx.From(ctx, a.pool).Exec(ctx, statement); err != nil {
+			return fmt.Errorf("create index %s: %w", indexName, err)
+		}
 	}
-	if targetResourceID == "" {
+	return nil
+}
+
+// jsonColumnExpr 返回按字段类型比较的 JSONB 表达式，
+// 使数值与布尔值按语义而不是文本字面量判重。
+func jsonColumnExpr(f metadata.Field) (string, error) {
+	key := fmt.Sprintf("data->>'%s'", f.LogicalID)
+	switch f.FieldType {
+	case metadata.FieldTypeInteger:
+		return "(" + key + ")::bigint", nil
+	case metadata.FieldTypeDecimal:
+		return "(" + key + ")::numeric", nil
+	case metadata.FieldTypeBoolean:
+		return "(" + key + ")::boolean", nil
+	default:
+		return key, nil
+	}
+}
+
+// jsonIndexName 生成确定性索引名，避免超长表名与字段名的 63 字节限制。
+func jsonIndexName(fieldLogicalID string, unique bool) string {
+	sum := sha1.Sum([]byte(fieldLogicalID))
+	prefix := "ix_mw_"
+	if unique {
+		prefix = "uq_mw_"
+	}
+	return prefix + hex.EncodeToString(sum[:8])
+}
+
+func extractFields(raw map[string]any, resourceLogicalID string) ([]metadata.Field, error) {
+	snapshot, err := metadata.DecodeSnapshot(raw)
+	if err != nil {
+		return nil, err
+	}
+	target, ok := snapshot.Resource(resourceLogicalID)
+	if !ok {
 		return nil, fmt.Errorf("resource %s not found in snapshot", resourceLogicalID)
 	}
-
-	fieldList := mapSlice(snapshot["fields"])
-	if fieldList == nil {
-		return nil, nil
-	}
-	var fields []metadata.Field
-	for _, fm := range fieldList {
-		if stringValue(fm["resourceId"]) != targetResourceID {
-			continue
-		}
-		f, err := fieldFromMap(fm)
-		if err != nil {
-			return nil, err
-		}
-		fields = append(fields, f)
+	fields := make([]metadata.Field, 0, len(snapshot.Fields))
+	for _, field := range snapshot.FieldsFor(target.ID) {
+		fields = append(fields, field.Field())
 	}
 	return fields, nil
-}
-
-func mapSlice(v any) []map[string]any {
-	switch s := v.(type) {
-	case []map[string]any:
-		return s
-	case []any:
-		var out []map[string]any
-		for _, item := range s {
-			if m, ok := item.(map[string]any); ok {
-				out = append(out, m)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
-func fieldFromMap(m map[string]any) (metadata.Field, error) {
-	f := metadata.Field{
-		ID:                  stringValue(m["id"]),
-		ResourceID:          stringValue(m["resourceId"]),
-		LogicalID:           stringValue(m["logicalId"]),
-		Name:                stringValue(m["name"]),
-		Label:               stringValue(m["label"]),
-		FieldType:           metadata.FieldType(stringValue(m["fieldType"])),
-		Formula:             stringValue(m["formula"]),
-		ReferenceResourceID: stringValue(m["referenceResourceId"]),
-		DefaultValue:        stringValue(m["defaultValue"]),
-	}
-	if v, ok := m["required"].(bool); ok {
-		f.Required = v
-	}
-	if v, ok := m["unique"].(bool); ok {
-		f.Unique = v
-	}
-	if v, ok := m["indexed"].(bool); ok {
-		f.Indexed = v
-	}
-	if v, ok := numberValue(m["sortOrder"]); ok {
-		f.SortOrder = v
-	}
-	return f, nil
-}
-
-func numberValue(v any) (int, bool) {
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case int64:
-		return int(n), true
-	case float64:
-		return int(n), true
-	case json.Number:
-		i, err := n.Int64()
-		return int(i), err == nil
-	default:
-		return 0, false
-	}
-}
-
-func stringValue(v any) string {
-	if v == nil {
-		return ""
-	}
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return fmt.Sprint(v)
 }
