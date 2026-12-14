@@ -2,7 +2,6 @@ package ai
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -69,8 +68,4 @@ func toolResultText(text string) string {
 		cut--
 	}
 	return text[:cut] + "\n...(工具输出已截断)"
-}
-
-func toolArgsSummary(tool string) string {
-	return fmt.Sprintf("tool=%s", tool)
 }

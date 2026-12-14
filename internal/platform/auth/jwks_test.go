@@ -44,9 +44,16 @@ func (s *jwksServer) document(t *testing.T) []byte {
 				N: base64.RawURLEncoding.EncodeToString(public.N.Bytes()),
 				E: base64.RawURLEncoding.EncodeToString(big.NewInt(int64(public.E)).Bytes())})
 		case *ecdsa.PublicKey:
+			point, pointErr := public.Bytes()
+			if pointErr != nil {
+				t.Fatalf("encode P-256 public key: %v", pointErr)
+			}
+			if len(point) != 65 {
+				t.Fatalf("unexpected P-256 point length %d", len(point))
+			}
 			keys = append(keys, jwk{Kty: "EC", Kid: kid, Use: "sig", Alg: "ES256", Crv: "P-256",
-				X: base64.RawURLEncoding.EncodeToString(public.X.FillBytes(make([]byte, 32))),
-				Y: base64.RawURLEncoding.EncodeToString(public.Y.FillBytes(make([]byte, 32)))})
+				X: base64.RawURLEncoding.EncodeToString(point[1:33]),
+				Y: base64.RawURLEncoding.EncodeToString(point[33:])})
 		}
 	}
 	raw, err := json.Marshal(map[string]any{"keys": keys})

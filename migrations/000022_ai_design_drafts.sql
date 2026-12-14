@@ -2,7 +2,7 @@
 -- +goose StatementBegin
 -- DEF-041：设计态 AI 草案。模型只生成完整包清单提案，
 -- 人工审批通过后才允许安装；审批与创建人分离（四眼）。
-CREATE TABLE mw_ai_design_draft (
+CREATE TABLE IF NOT EXISTS mw_ai_design_draft (
     id              TEXT PRIMARY KEY,
     namespace       TEXT NOT NULL,
     kind            TEXT NOT NULL DEFAULT 'package',
@@ -27,7 +27,7 @@ CREATE TABLE mw_ai_design_draft (
 );
 -- +goose StatementEnd
 -- +goose StatementBegin
-CREATE INDEX mw_ai_design_draft_namespace_idx ON mw_ai_design_draft (namespace, created_at DESC);
+CREATE INDEX IF NOT EXISTS mw_ai_design_draft_namespace_idx ON mw_ai_design_draft (namespace, created_at DESC);
 -- +goose StatementEnd
 
 -- +goose Down

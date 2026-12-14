@@ -20,8 +20,6 @@ const (
 	nodeNameConstraint = "dms_node_parent_name_key"
 	// documentTitleConstraint 是节点内文档标题唯一索引名。
 	documentTitleConstraint = "dms_document_node_title_key"
-	// templateNameConstraint 是模板名称唯一约束名。
-	templateNameConstraint = "dms_template_doc_type_name_key"
 )
 
 // Repository 使用 PostgreSQL 实现 domain.Repository。

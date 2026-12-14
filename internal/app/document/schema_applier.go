@@ -290,13 +290,3 @@ func extractFields(raw map[string]any, resourceLogicalID string) ([]metadata.Fie
 	}
 	return fields, nil
 }
-
-func stringValue(v any) string {
-	if v == nil {
-		return ""
-	}
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return fmt.Sprint(v)
-}

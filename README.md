@@ -207,7 +207,7 @@ METAWEAVE_TEST_DATABASE_URL=postgresql://metaweave:metaweave@localhost:5432/meta
 - **方案基线**：为实现目标提出的设计建议，需经项目负责人评审后才转为正式约束。
 - **待决策**：尚无足够信息，不能擅自确定的产品、技术或服务目标。
 
-因此，“原生 PostgreSQL”“Go 后端”“通用行业平台”“公式编辑器”“AI”“信创”属于已确认方向；“具体数据库版本”“前端框架”“模型供应商”“RPO/RTO”“兼容产品清单”等仍需决策。
+因此，“原生 PostgreSQL”“Go 后端”“通用行业平台”“公式编辑器”“AI”“信创”属于已确认方向；“具体数据库版本”“模型供应商”“RPO/RTO”“兼容产品清单”等仍需决策（前端框架已于 2026-12-14 决策为 Vue 3 + TypeScript + Element Plus，见 [ADR-053](docs/02-架构/决策记录/ADR-053-前端技术栈.md)）。
 
 ## 5. 贡献流程
 

@@ -907,7 +907,3 @@ func roundValue(args []any) (any, error) {
 	}
 	return DecimalValue(rounded), nil
 }
-
-func decimalFromInt(value int64) decimal.Decimal {
-	return decimal.New(value, 0)
-}

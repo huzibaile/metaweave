@@ -32,15 +32,6 @@ func main() {
 	}
 }
 
-type brokenLink struct {
-	file   string
-	target string
-}
-
-func (b brokenLink) String() string {
-	return fmt.Sprintf("%s: %s", b.file, b.target)
-}
-
 func check(root string) ([]string, error) {
 	var broken []string
 	err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {

@@ -302,7 +302,15 @@ func parseJWKS(body []byte) (map[string]crypto.PublicKey, error) {
 			if errX != nil || errY != nil || len(x) != 32 || len(y) != 32 {
 				continue
 			}
-			keys[jwk.Kid] = &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y)}
+			raw := make([]byte, 0, 1+len(x)+len(y))
+			raw = append(raw, 4) // SEC 1 未压缩点前缀。
+			raw = append(raw, x...)
+			raw = append(raw, y...)
+			pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), raw)
+			if err != nil {
+				continue
+			}
+			keys[jwk.Kid] = pub
 		}
 	}
 	if len(keys) == 0 {

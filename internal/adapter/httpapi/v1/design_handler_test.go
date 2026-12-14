@@ -62,14 +62,6 @@ func (m *mockAIDesignService) ApplyDraft(_ context.Context, _ string, actor stri
 
 const testActor = "11111111-1111-4111-8111-111111111111"
 
-func designRequest(t *testing.T, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	request := httptest.NewRequest(http.MethodPost, "/ai/design-drafts", strings.NewReader(body))
-	request.Header.Set("X-Actor-ID", testActor)
-	recorder := httptest.NewRecorder()
-	return recorder
-}
-
 func TestCreateDesignDraft(t *testing.T) {
 	mock := &mockAIDesignService{}
 	handler := NewHandler(Services{AIDesign: mock})
