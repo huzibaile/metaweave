@@ -27,7 +27,7 @@ var (
 	ErrTooLarge = errors.New("uploaded file is too large")
 )
 
-// NodeType 是树节点类型，按层级从粗到细排序。
+// NodeType 是树节点类型。类型如何分层由前端按需约定，服务端不做限制。
 type NodeType string
 
 // 支持的节点类型。
@@ -38,24 +38,15 @@ const (
 	NodePhase   NodeType = "phase"
 )
 
-// Rank 返回节点类型层级；层级更细的节点只能挂在更粗的节点下。
-func (t NodeType) Rank() int {
+// Valid 报告节点类型是否受支持。
+func (t NodeType) Valid() bool {
 	switch t {
-	case NodeSpace:
-		return 0
-	case NodeProject:
-		return 1
-	case NodeModule:
-		return 2
-	case NodePhase:
-		return 3
+	case NodeSpace, NodeProject, NodeModule, NodePhase:
+		return true
 	default:
-		return -1
+		return false
 	}
 }
-
-// Valid 报告节点类型是否受支持。
-func (t NodeType) Valid() bool { return t.Rank() >= 0 }
 
 // State 是文档的流程状态；标准流程只有编辑中与已定稿两态。
 type State string

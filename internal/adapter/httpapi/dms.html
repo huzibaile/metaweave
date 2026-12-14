@@ -92,8 +92,17 @@ h3 small{font-weight:400;color:var(--muted)}
       <button class="primary" type="submit">添加</button>
     </form>
     <div class="row small muted" style="margin-top:6px">
-      <label><input type="checkbox" id="asChild"> 作为选中节点的子节点</label>
+      <label><input type="checkbox" id="asChild" onchange="renderTypeOptions()"> 作为选中节点的子节点</label>
     </div>
+    <details style="margin-top:6px">
+      <summary class="small muted" style="cursor:pointer">层级规则（仅前端，可留空）</summary>
+      <textarea id="hierarchyRules" rows="3" style="width:100%;margin-top:6px;font-family:ui-monospace,monospace" placeholder='{"root":["project"],"project":["module"],"module":["phase"],"phase":[]}'></textarea>
+      <div class="row small muted" style="margin-top:6px">
+        <button type="button" onclick="saveHierarchyRules()">保存规则</button>
+        <button type="button" onclick="clearHierarchyRules()">清空（自由层级）</button>
+        <span id="hierarchyState"></span>
+      </div>
+    </details>
     <div id="tree" class="tree"></div>
     <div class="actions">
       <button class="danger" onclick="deleteSelectedNode()">删除选中节点</button>
@@ -265,10 +274,88 @@ function typeLabel(type) {
   return {space:'空间', project:'项目', module:'模块', phase:'阶段'}[type] || type;
 }
 
+const NODE_TYPES = ['space', 'project', 'module', 'phase'];
+const HIERARCHY_KEY = 'dms.hierarchyRules';
+
+// 层级规则只存在浏览器端，用于约束/提示新建节点的类型；服务端不校验父子类型与深度。
+function readHierarchyRules(silent) {
+  const raw = localStorage.getItem(HIERARCHY_KEY);
+  if (!raw) return null;
+  try {
+    const rules = JSON.parse(raw);
+    if (!rules || typeof rules !== 'object' || Array.isArray(rules)) throw new Error('规则必须是对象');
+    const out = {};
+    for (const [parent, children] of Object.entries(rules)) {
+      if (!Array.isArray(children) || children.some((t) => !NODE_TYPES.includes(t))) {
+        throw new Error('“' + parent + '”的值必须是类型数组');
+      }
+      out[parent] = children;
+    }
+    return Object.keys(out).length ? out : null;
+  } catch (e) {
+    if (!silent) toast('层级规则无效：' + e.message, 'err');
+    return null;
+  }
+}
+
+function allowedChildTypes(parentType) {
+  const rules = readHierarchyRules(true);
+  if (!rules) return null;
+  const allow = rules[parentType || 'root'];
+  return Array.isArray(allow) ? allow : null;
+}
+
+function renderTypeOptions() {
+  const sel = $('nodeType');
+  if (!sel) return;
+  const asChild = $('asChild').checked && state.selectedNode;
+  const parent = asChild ? state.nodes.find((n) => n.id === state.selectedNode) : null;
+  const parentType = parent ? parent.type : '';
+  const allow = allowedChildTypes(parentType);
+  const options = allow || NODE_TYPES;
+  const current = sel.value;
+  sel.innerHTML = options.map((t) => '<option value="' + t + '">' + typeLabel(t) + '</option>').join('');
+  if (options.includes(current)) sel.value = current;
+  const scope = parent ? '父节点“' + parent.name + '”' : '根节点';
+  $('hierarchyState').textContent = allow
+    ? '当前：' + scope + ' 仅允许 ' + (allow.map(typeLabel).join(' / ') || '无子类型')
+    : '当前：自由层级（服务端不限制）';
+}
+
+function saveHierarchyRules() {
+  let rules;
+  try {
+    const raw = $('hierarchyRules').value.trim();
+    rules = raw ? JSON.parse(raw) : {};
+    if (!rules || typeof rules !== 'object' || Array.isArray(rules)) throw new Error('规则必须是对象');
+    for (const [parent, children] of Object.entries(rules)) {
+      if (!NODE_TYPES.includes(parent) && parent !== 'root') throw new Error('未知父类型“' + parent + '”');
+      if (!Array.isArray(children) || children.some((t) => !NODE_TYPES.includes(t))) {
+        throw new Error('“' + parent + '”的值必须是类型数组');
+      }
+    }
+  } catch (e) {
+    toast('规则未保存：' + e.message, 'err');
+    return;
+  }
+  if (Object.keys(rules).length) localStorage.setItem(HIERARCHY_KEY, JSON.stringify(rules));
+  else localStorage.removeItem(HIERARCHY_KEY);
+  toast('层级规则已保存（仅前端生效）', 'ok');
+  renderTypeOptions();
+}
+
+function clearHierarchyRules() {
+  localStorage.removeItem(HIERARCHY_KEY);
+  $('hierarchyRules').value = '';
+  renderTypeOptions();
+  toast('已切换为自由层级', 'ok');
+}
+
 async function loadTree() {
   const data = await api('/dms/tree');
   state.nodes = data.nodes || [];
   renderTree();
+  renderTypeOptions();
 }
 
 async function selectNode(id) {
@@ -279,6 +366,7 @@ async function selectNode(id) {
   $('docDetail').classList.add('hidden');
   const node = state.nodes.find((n) => n.id === id);
   $('docsTitle').innerHTML = '文档 <span class="hint">' + esc(node ? node.name : '') + '</span>';
+  renderTypeOptions();
   await loadDocs();
 }
 
@@ -313,8 +401,9 @@ async function createNode(event) {
     const type = $('nodeType').value;
     const name = $('nodeName').value.trim();
     const parentId = $('asChild').checked && state.selectedNode ? state.selectedNode : '';
-    if (!$('asChild').checked && ['module','phase'].includes(type)) {
-      toast('模块/阶段请勾选“作为选中节点的子节点”', 'err');
+    const parent = state.nodes.find((n) => n.id === parentId);
+    const allow = allowedChildTypes(parent ? parent.type : '');
+    if (allow && !allow.includes(type) && !confirm('当前前端层级规则不建议把“' + typeLabel(type) + '”放在这里，仍要创建吗？')) {
       return false;
     }
     await api('/dms/nodes', { method: 'POST', body: { parentId, type, name } });
@@ -571,6 +660,8 @@ async function uploadTemplateVersion(id) {
 }
 
 initActor();
+$('hierarchyRules').value = localStorage.getItem(HIERARCHY_KEY) || '';
+renderTypeOptions();
 reloadAll().catch((e) => toast(e.message, 'err'));
 </script>
 </body>

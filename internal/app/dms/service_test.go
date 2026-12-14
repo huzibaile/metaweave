@@ -44,11 +44,11 @@ func TestNodeTreeAndDocumentLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create phase: %v", err)
 	}
-	if _, err := svc.CreateNode(ctx, appdms.CreateNodeInput{Actor: actor, Type: domaindms.NodePhase, Name: "孤立阶段"}); !errors.Is(err, domaindms.ErrInvalidInput) {
-		t.Fatalf("root phase should be rejected, got %v", err)
+	if _, err := svc.CreateNode(ctx, appdms.CreateNodeInput{Actor: actor, Type: domaindms.NodePhase, Name: "根阶段"}); err != nil {
+		t.Fatalf("root phase should be accepted: %v", err)
 	}
-	if _, err := svc.CreateNode(ctx, appdms.CreateNodeInput{Actor: actor, ParentID: phase.ID, Type: domaindms.NodeProject, Name: "反向层级"}); !errors.Is(err, domaindms.ErrInvalidInput) {
-		t.Fatalf("coarse child under phase should be rejected, got %v", err)
+	if _, err := svc.CreateNode(ctx, appdms.CreateNodeInput{Actor: actor, ParentID: phase.ID, Type: domaindms.NodeProject, Name: "阶段下的项目"}); err != nil {
+		t.Fatalf("any type under any parent should be accepted: %v", err)
 	}
 
 	template, err := svc.CreateTemplate(ctx, "需求规格说明书", "SRS 模板", actor)

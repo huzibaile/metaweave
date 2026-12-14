@@ -116,7 +116,8 @@ type CreateNodeInput struct {
 	Sequence int
 }
 
-// CreateNode 在父节点下创建节点；根节点只允许空间或项目。
+// CreateNode 在父节点下创建节点；父节点为空表示根节点。
+// 类型与层级只影响展示，服务端不限制父子组合与深度。
 func (s *Service) CreateNode(ctx context.Context, in CreateNodeInput) (*domain.Node, error) {
 	if err := s.authorize(ctx, in.Actor, ActionWrite); err != nil {
 		return nil, err
@@ -128,17 +129,10 @@ func (s *Service) CreateNode(ctx context.Context, in CreateNodeInput) (*domain.N
 	if !in.Type.Valid() {
 		return nil, fmt.Errorf("%w: 未知节点类型", domain.ErrInvalidInput)
 	}
-	if in.ParentID == "" {
-		if in.Type.Rank() > domain.NodeProject.Rank() {
-			return nil, fmt.Errorf("%w: 根节点只能是空间或项目", domain.ErrInvalidInput)
-		}
-	} else {
-		parent, err := s.repo.GetNode(ctx, in.ParentID)
+	if in.ParentID != "" {
+		_, err := s.repo.GetNode(ctx, in.ParentID)
 		if err != nil {
 			return nil, err
-		}
-		if in.Type.Rank() <= parent.Type.Rank() {
-			return nil, fmt.Errorf("%w: 子节点层级必须比父节点更细", domain.ErrInvalidInput)
 		}
 	}
 	node := &domain.Node{
