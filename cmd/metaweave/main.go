@@ -19,6 +19,7 @@ import (
 
 	"github.com/huzibaile/metaweave/internal/adapter/ai/embedding"
 	aigateway "github.com/huzibaile/metaweave/internal/adapter/ai/gateway"
+	aitools "github.com/huzibaile/metaweave/internal/adapter/ai/tools"
 	"github.com/huzibaile/metaweave/internal/adapter/httpapi"
 	"github.com/huzibaile/metaweave/internal/adapter/httpapi/v1"
 	outboxwebhook "github.com/huzibaile/metaweave/internal/adapter/outbox/webhook"
@@ -173,7 +174,10 @@ func serve(ctx context.Context, cfg config.Config) error {
 		slog.Info("ai knowledge retrieval enabled", "provider", cfg.AIEmbedding.Provider,
 			"model", cfg.AIEmbedding.Model, "dim", cfg.AIEmbedding.Dim)
 	}
-	aiOptions := []aisvc.Option{}
+	aiOptions := []aisvc.Option{
+		aisvc.WithMetrics(registry),
+		aisvc.WithTool(aitools.NewDocumentLookup(metaService, docSchemaRepo, docService)),
+	}
 	if knowledgeRetriever != nil {
 		aiOptions = append(aiOptions, aisvc.WithRetriever(knowledgeRetriever))
 	}

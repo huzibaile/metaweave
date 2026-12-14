@@ -99,7 +99,7 @@ METAWEAVE_TEST_DATABASE_URL=postgresql://metaweave@127.0.0.1:55432/metaweave_tes
 ## 9. 边界与后续
 
 - 设计态 AI（自然语言生成元数据/公式/流程草稿）与人工审批流未实现，见 DEF-041。
-- 降级指标与告警已接入 Prometheus/Alertmanager；RAG/知识库、工具白名单执行、异步慢任务与评测集仍未实现，见 DEF-042。
+- 降级指标与告警已接入 Prometheus/Alertmanager；RAG 见 [S6-011](S6-011-ai-knowledge-retrieval.md)，工具白名单与运营告警见 [S6-012](S6-012-ai-tool-execution.md)；异步慢任务与评测趋势见 DEF-049。
 - 只实现对话/结构化生成；Embedding、Rerank、OCR 未接入。
 - 人工确认仅由调用方在请求体声明，尚无可验证的审批令牌；生产级确认流程随 DEF-041 一并设计。
 - 动作注册对 `resourceId` 的存在性依赖数据库外键，错误以约束错误返回；后续可在应用层显式校验。

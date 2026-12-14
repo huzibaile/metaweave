@@ -83,3 +83,19 @@ groups:
         annotations:
           summary: "AI 知识检索失败"
           description: "最近 10 分钟 RAG 检索持续报错；动作已按降级执行或失败，检查 embedding 服务与权限服务。"
+
+      - alert: MetaweaveAIToolFailures
+        expr: sum by (tool) (rate(metaweave_ai_tool_total{result=~"error|timeout|missing|forbidden"}[10m])) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "AI 工具执行失败升高"
+          description: "工具 {{ $labels.tool }} 最近 10 分钟持续失败/超时/未注册/越权；检查工具适配器、权限与下游服务。"
+
+      - alert: MetaweaveAIQuotaRejected
+        expr: sum(rate(metaweave_ai_quota_total{result="rejected"}[5m])) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "AI 动作配额持续拒绝"
+          description: "最近 10 分钟 AI 动作因配额被拒绝；确认是否为业务突增、滥用或配额配置过低。"

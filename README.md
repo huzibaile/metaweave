@@ -18,7 +18,7 @@
 - S7 字段级读写权限与脱敏、元数据快照 DTO、包结构弃用/删除、包停用/启用审计
 - S8 已交付高风险切片独立评审与整改（S8-001）、组织模型与行级数据范围（S8-002）、实施人员二次开发验证包（S8-003）
 
-详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)、[S6-001](docs/09-execution/S6-001-ai-gateway.md)、[S6-011](docs/09-execution/S6-011-ai-knowledge-retrieval.md)、[S7-001](docs/09-execution/S7-001-field-level-permissions.md)、[S8-001](docs/09-execution/S8-001-independent-review-and-remediation.md)、[S8-002](docs/09-execution/S8-002-organization-and-data-scope.md)、[S8-003](docs/09-execution/S8-003-implementation-secondary-development-kit.md)。设计器、多租户、真实 IdP、包仓库、AI 工具执行与告警闭环仍未实现；本文档不代表已通过任何认证或生产就绪。
+详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)、[S6-001](docs/09-execution/S6-001-ai-gateway.md)、[S6-011](docs/09-execution/S6-011-ai-knowledge-retrieval.md)、[S6-012](docs/09-execution/S6-012-ai-tool-execution.md)、[S7-001](docs/09-execution/S7-001-field-level-permissions.md)、[S8-001](docs/09-execution/S8-001-independent-review-and-remediation.md)、[S8-002](docs/09-execution/S8-002-organization-and-data-scope.md)、[S8-003](docs/09-execution/S8-003-implementation-secondary-development-kit.md)。设计器、多租户、真实 IdP、包仓库、AI 异步慢任务仍未实现；本文档不代表已通过任何认证或生产就绪。
 
 ## 1. 阅读顺序
 
@@ -123,6 +123,7 @@
 - [S6-009 AI 动作离线评测](docs/09-execution/S6-009-ai-offline-eval.md)
 - [S6-010 设计态 AI 草案与人工审批](docs/09-execution/S6-010-ai-design-draft-approval.md)
 - [S6-011 AI 知识检索（RAG）](docs/09-execution/S6-011-ai-knowledge-retrieval.md)
+- [S6-012 AI 工具执行与运营告警闭环](docs/09-execution/S6-012-ai-tool-execution.md)
 - [S7-001 字段级读写权限与脱敏](docs/09-execution/S7-001-field-level-permissions.md)
 - [S7-002 元数据发布快照 DTO 化](docs/09-execution/S7-002-metadata-snapshot-dto.md)
 - [S7-003 包结构弃用与删除](docs/09-execution/S7-003-package-structure-deprecation-and-removal.md)
@@ -159,6 +160,7 @@
 - [ADR-046 设计态 AI 草案与四眼审批](docs/02-architecture/adr/ADR-046-ai-design-draft-approval.md)
 - [ADR-047 组织树与行级数据范围](docs/02-architecture/adr/ADR-047-organization-and-row-data-scope.md)
 - [ADR-048 AI 知识检索与国产化向量存储](docs/02-architecture/adr/ADR-048-ai-knowledge-retrieval.md)
+- [ADR-049 AI 工具执行白名单与降级边界](docs/02-architecture/adr/ADR-049-ai-tool-execution.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 

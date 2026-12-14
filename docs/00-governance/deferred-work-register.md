@@ -14,7 +14,7 @@
 - 尚未开始的 S4–S7 整体路线图仍由[路线图与验收](../01-product/roadmap-and-acceptance.md)管理，不机械地把所有未来能力列为技术债；已交付阶段明确推迟且由后续阶段承接的事项必须在此登记。
 - 本次基线覆盖提交 `e1cc98a` 的重构遗留，以及 S0–S3 已交付文档中仍有效的明确遗留项。
 
-当前基线共 **46 项**（已关闭 34 项，余 12 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据，S6-011 补登 embedding 提供方选型。未关闭项优先级为 P0 0 项、P1 1 项、P2 11 项（含 1 项部分完成，计入 P2）。
+当前基线共 **47 项**（已关闭 35 项，余 12 项待推进）：截图四项拆成 7 个可独立关闭的事项，另补登审计契约冲突及其余 26 项遗留，S4-001 交付后再补 4 项包管理遗留，S4-004 补登公式存储精度，S4-005 补登日期时间公式函数，S6 补登设计态 AI 与 AI 运营证据，S6-011 补登 embedding 提供方选型，S6-012 关闭 AI 工具执行并补登异步慢任务。未关闭项优先级为 P0 0 项、P1 0 项、P2 12 项。
 
 ## 2. 统一管理规则
 
@@ -101,10 +101,11 @@
 | DEF-039 | 公式计算结果的存储精度 | 数据模型 | P2 | 待决策 |
 | DEF-040 | 公式语言缺少日期时间函数 | 数据模型 | P2 | 已关闭（S4-007） |
 | DEF-041 | 设计态 AI 生成与人工审批流 | AI | P1 | 已关闭（S6-010） |
-| DEF-042 | AI 运营证据：RAG、工具执行与评测告警 | AI | P1 | 待排期 |
+| DEF-042 | AI 运营证据：RAG、工具执行与评测告警 | AI | P1 | 已关闭（S6-012 工具执行与告警） |
 | DEF-044 | 独立评审批次整改（S6-003…S7-002） | 安全/可靠性 | P1 | 已关闭（评审整改） |
 | DEF-045 | 包资产内容签名 | 包管理/安全 | P2 | 已关闭（清单声明签名） |
 | DEF-047 | Embedding 提供方选型与生产接入 | AI/集成 | P2 | 待决策 |
+| DEF-049 | AI 异步慢任务与评测趋势看板 | AI/运维 | P2 | 待排期 |
 
 ## 4. 事项明细
 
@@ -518,11 +519,20 @@
 
 - **责任角色**：架构负责人、安全负责人、运维负责人。
 - **来源**：[S6-001 模型网关与受控 AI 动作](../09-execution/S6-001-ai-gateway.md) 边界记录。
-- **现状与暂缓原因**：RAG 已由 S6-011 交付（`REAL[]` 向量、文档 ACL 过滤、引用回传、OpenAI 兼容 embedding）；工具白名单执行（如 `create_draft`）、异步慢任务、检索/降级告警与独立降级记录仍未实现；离线评测最小闭环已由 S6-009 交付，但不足以满足 AI-001 的完整发布/运维证据要求。
+- **现状与暂缓原因**：RAG 已由 S6-011 交付（`REAL[]` 向量、文档 ACL 过滤、引用回传、OpenAI 兼容 embedding）；S6-012 补齐服务端工具白名单（`knowledge`、`document_lookup`）、2 次/8 KiB 上限、越权拒绝与失败降级、`metaweave_ai_tool_total`/`metaweave_ai_quota_total` 指标、工具失败/配额告警与独立降级记录；异步慢任务与生产评测趋势看板拆出为 DEF-049。
 - **代码证据**：`internal/adapter/ai/gateway/`、`internal/app/ai/service.go`、`internal/app/knowledge/`、`internal/adapter/ai/embedding/`、`internal/adapter/postgres/knowledge/`、`migrations/000024_ai_knowledge.sql`、`internal/app/ai/eval/`、`cmd/metaweave-eval/`、`internal/platform/metrics`。
 - **复查时机**：接入知识问答、工具调用或准备 AI-001 发布验收时。
 - **完成判据**：检索按主体权限过滤且引用不越权；工具执行有白名单、参数范围与循环上限；评测集与离线评测可重复；降级/超时/配额有指标、告警与独立记录；文档、ADR 与追踪矩阵同步。
-- **关闭证据**：RAG 部分见 [S6-011](../09-execution/S6-011-ai-knowledge-retrieval.md) 与 ADR-048；工具执行与告警关闭证据待补。
+- **关闭证据**：[S6-012](../09-execution/S6-012-ai-tool-execution.md) 与 [ADR-049](../02-architecture/adr/ADR-049-ai-tool-execution.md)；`TestInvokeExecutesWhitelistedToolAndInjectsResult`、`TestInvokeToolForbiddenDeniesBeforeModelCall`、`TestInvokeToolFailureDegradesButContinues`、`TestRegisterActionRejectsUnknownOrExcessiveTools`、`TestDocumentLookup*`、`TestInvokeRecordsQuotaRejectionMetric`；告警 `MetaweaveAIToolFailures`、`MetaweaveAIQuotaRejected`；RAG 部分见 [S6-011](../09-execution/S6-011-ai-knowledge-retrieval.md) 与 ADR-048。
+
+#### DEF-049：AI 异步慢任务与评测趋势看板
+
+- **责任角色**：架构负责人、运维负责人、产品负责人。
+- **来源**：[S6-012 AI 工具执行](../09-execution/S6-012-ai-tool-execution.md) 边界与 [ADR-049](../02-architecture/adr/ADR-049-ai-tool-execution.md)。
+- **现状与暂缓原因**：当前工具在模型调用前同步执行，受动作超时约束；批量索引、长文档处理、定期评测与趋势看板仍缺少持久化异步任务、重试/租约与运营视图。离线评测 CLI 已存在，但未形成按日趋势与发布门禁。
+- **代码证据**：`internal/app/ai/service.go`、`internal/app/ai/eval/`、`cmd/metaweave-eval/`、`internal/platform/metrics`。
+- **复查时机**：AI 动作出现超过 15 秒的同步工具、需要按时段统计质量/成本、或 AI-001 发布验收要求趋势证据时。
+- **完成判据**：异步任务持久化、租约与重试有界；任务状态可查询且与调用记录关联；评测按日/版本留存并可对比；失败/延迟/成本看板与告警接通；文档、ADR 与追踪矩阵同步。
 
 #### DEF-047：Embedding 提供方选型与生产接入
 
@@ -606,4 +616,5 @@
 | 2026-12-13 | 关闭 DEF-041（设计态 AI 草案、四眼审批与安装发布）。 | [S6-010](../09-execution/S6-010-ai-design-draft-approval.md) 与 [ADR-046](../02-architecture/adr/ADR-046-ai-design-draft-approval.md) 交付；AI-001 设计态链路补齐。 |
 | 2026-12-12 | 补登 DEF-041、DEF-042（设计态 AI 与人工审批；RAG/工具执行/评测告警运营证据）；基线更新为 42 项，新增 2 项 P1。 | [S6-001](../09-execution/S6-001-ai-gateway.md) 与 [ADR-029](../02-architecture/adr/ADR-029-ai-gateway-and-controlled-actions.md) 边界记录；AI-001 仍为部分实现。 |
 | 2026-12-10 | 关闭 DEF-020（主子文档与引用完整性）。 | [S4-002](../09-execution/S4-002-master-detail-and-reference-integrity.md) 与 [ADR-025](../02-architecture/adr/ADR-025-s4-master-detail-and-reference-integrity.md) 交付。 |
+| 2026-12-14 | 关闭 DEF-042（AI 工具执行与告警闭环），新增 DEF-049（异步慢任务/评测趋势）；基线 47 项，已关闭 35，余 12（P0 0、P1 0、P2 12）。 | [S6-012](../09-execution/S6-012-ai-tool-execution.md) 与 [ADR-049](../02-architecture/adr/ADR-049-ai-tool-execution.md)；白名单工具、限额、指标/告警与降级记录测试通过。 |
 | 2026-12-10 | 关闭 DEF-037（包内权限与工作流种子分发）；剩余 36 项。 | [S4-003](../09-execution/S4-003-package-seeds.md) 与 [ADR-026](../02-architecture/adr/ADR-026-s4-package-seeds.md) 交付。 |
