@@ -50,12 +50,30 @@ METAWEAVE_AI_EMBEDDING_TIMEOUT=20s
 
 - `go test ./internal/app/knowledge`：切片数量/元数据、空文本删除、self 范围过滤、字段权限拒绝、禁止时不对查询向量化、org 范围缺失拒绝。
 - `go test ./internal/app/ai -run TestInvokeInject|TestInvokeStops`：知识注入系统提示、引用写入、检索拒绝时网关不被调用。
-- `go test ./internal/adapter/ai/embedding`：鉴权头、顺序、维度校验、提供方错误。
+- `go test ./internal/adapter/ai/embedding`：鉴权头、顺序、维度校验、提供方错误、注册表选择与未知提供方拒绝。
 - `go test -tags=integration ./internal/adapter/postgres/integration -run TestKnowledgeChunksFilterAndReplace`：向量往返、组织/创建人过滤、替换清理。
 - `make check` 与全量集成测试通过。
 - 指标：`metaweave_ai_knowledge_index_total{result}`、`metaweave_ai_knowledge_retrieval_total{result}`；告警规则见 `deploy/test-env/alert-rules.yml`（索引/检索错误持续 10 分钟）。
 
-## 5. 边界与后续
+## 5. 提供方扩展点
+
+适配层 `internal/adapter/ai/embedding` 以注册表隔离厂商差异：
+
+```go
+embedder, err := embedding.New(embedding.Config{
+    Provider: "openai", // 为空时默认 openai
+    BaseURL:  "https://api.siliconflow.cn/v1",
+    Model:    "BAAI/bge-m3",
+    Dim:      1024,
+})
+```
+
+- 已注册：`openai`、`openai-compatible`（同一 OpenAI 兼容工厂）。
+- 新增厂商：实现 `Embed(ctx, texts)`、`Dimension()`、`Model()`，在适配层 `Register("vendor", factory)`；若为独立包，在 `main` 增加空白导入。知识服务只依赖 `Embedder` 端口，不需要改动。
+- 启动期校验：未知 `METAWEAVE_AI_EMBEDDING_PROVIDER`、缺少 Base URL/模型、维度非正数都会直接失败，避免运行期静默降级。
+- 选型未冻结，登记为 DEF-047；确定后补真实凭据、维度和端到端验收即可接入。
+
+## 6. 边界与后续
 
 - 候选集上限 200，未做 ANN；大知识库需评估 pgvector 或外部向量库。
 - 字段权限按切片整片过滤：同片多字段时只要一个字段被拒就丢弃整片，可能损失可读内容。

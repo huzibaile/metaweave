@@ -498,13 +498,14 @@ func parseAIProviders(raw string) ([]AIProviderConfig, error) {
 	return providers, nil
 }
 
-// AIEmbeddingConfig 描述 OpenAI 兼容的向量化服务。
+// AIEmbeddingConfig 描述向量化服务；Provider 选择已注册的实现。
 type AIEmbeddingConfig struct {
-	BaseURL string
-	APIKey  string
-	Model   string
-	Dim     int
-	Timeout time.Duration
+	Provider string
+	BaseURL  string
+	APIKey   string
+	Model    string
+	Dim      int
+	Timeout  time.Duration
 }
 
 func loadEmbedding(lookup func(string) (string, bool)) (*AIEmbeddingConfig, error) {
@@ -520,11 +521,15 @@ func loadEmbedding(lookup func(string) (string, bool)) (*AIEmbeddingConfig, erro
 		return nil, fmt.Errorf("METAWEAVE_AI_EMBEDDING_BASE_URL is invalid: %w", err)
 	}
 	cfg := &AIEmbeddingConfig{
-		BaseURL: baseURL,
-		APIKey:  strings.TrimSpace(getenv(lookup, "METAWEAVE_AI_EMBEDDING_API_KEY")),
-		Model:   model,
-		Dim:     1024,
-		Timeout: 20 * time.Second,
+		Provider: strings.ToLower(strings.TrimSpace(getenv(lookup, "METAWEAVE_AI_EMBEDDING_PROVIDER"))),
+		BaseURL:  baseURL,
+		APIKey:   strings.TrimSpace(getenv(lookup, "METAWEAVE_AI_EMBEDDING_API_KEY")),
+		Model:    model,
+		Dim:      1024,
+		Timeout:  20 * time.Second,
+	}
+	if cfg.Provider == "" {
+		cfg.Provider = "openai"
 	}
 	if raw := strings.TrimSpace(getenv(lookup, "METAWEAVE_AI_EMBEDDING_DIM")); raw != "" {
 		dim, err := strconv.Atoi(raw)

@@ -155,13 +155,23 @@ func serve(ctx context.Context, cfg config.Config) error {
 	)
 	var knowledgeRetriever domainknowledge.Retriever
 	if cfg.AIEmbedding != nil {
-		embedder := embedding.NewClient(cfg.AIEmbedding.BaseURL, cfg.AIEmbedding.APIKey, cfg.AIEmbedding.Model,
-			cfg.AIEmbedding.Dim, &http.Client{Timeout: cfg.AIEmbedding.Timeout})
+		embedder, err := embedding.New(embedding.Config{
+			Provider: cfg.AIEmbedding.Provider,
+			BaseURL:  cfg.AIEmbedding.BaseURL,
+			APIKey:   cfg.AIEmbedding.APIKey,
+			Model:    cfg.AIEmbedding.Model,
+			Dim:      cfg.AIEmbedding.Dim,
+			Timeout:  cfg.AIEmbedding.Timeout,
+		})
+		if err != nil {
+			return fmt.Errorf("init embedding provider: %w", err)
+		}
 		knowledgeService := appknowledge.NewService(postgresknowledge.NewRepository(database), embedder, permService,
 			appknowledge.WithMetrics(registry))
 		docService.SetKnowledgeIndexer(knowledgeService)
 		knowledgeRetriever = knowledgeService
-		slog.Info("ai knowledge retrieval enabled", "model", cfg.AIEmbedding.Model, "dim", cfg.AIEmbedding.Dim)
+		slog.Info("ai knowledge retrieval enabled", "provider", cfg.AIEmbedding.Provider,
+			"model", cfg.AIEmbedding.Model, "dim", cfg.AIEmbedding.Dim)
 	}
 	aiOptions := []aisvc.Option{}
 	if knowledgeRetriever != nil {

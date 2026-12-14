@@ -40,6 +40,7 @@ Kimi（Moonshot）目前只提供对话/生成，不提供 embedding；OpenCode 
 
 ```bash
 export METAWEAVE_DATABASE_URL='postgresql://metaweave:***@127.0.0.1:5432/metaweave?sslmode=disable'
+export METAWEAVE_AI_EMBEDDING_PROVIDER='openai'
 export METAWEAVE_AI_EMBEDDING_BASE_URL='https://api.siliconflow.cn/v1'
 export METAWEAVE_AI_EMBEDDING_API_KEY='sk-...'
 export METAWEAVE_AI_EMBEDDING_MODEL='BAAI/bge-m3'
@@ -61,6 +62,8 @@ curl -sS "$METAWEAVE_AI_EMBEDDING_BASE_URL/embeddings" \
 ```
 
 输出维度必须等于 `METAWEAVE_AI_EMBEDDING_DIM`。
+
+`METAWEAVE_AI_EMBEDDING_PROVIDER` 默认 `openai`（OpenAI 兼容接口，适配表中全部服务均走该工厂，包括本地 Ollama）。新增厂商实现 `Embed`/`Dimension`/`Model` 后注册到 `internal/adapter/ai/embedding`，不需要改知识服务或 AI 服务接线。
 
 ## 5. 验证 RAG
 

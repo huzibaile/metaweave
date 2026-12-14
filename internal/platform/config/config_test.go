@@ -405,6 +405,7 @@ func TestLoadRejectsInvalidPackageTrust(t *testing.T) {
 func TestLoadEmbeddingConfiguration(t *testing.T) {
 	cfg, err := load(environment(map[string]string{
 		"METAWEAVE_DATABASE_URL":          validDatabaseURL,
+		"METAWEAVE_AI_EMBEDDING_PROVIDER": "openai-compatible",
 		"METAWEAVE_AI_EMBEDDING_BASE_URL": "https://api.siliconflow.cn/v1",
 		"METAWEAVE_AI_EMBEDDING_API_KEY":  "sk-test",
 		"METAWEAVE_AI_EMBEDDING_MODEL":    "BAAI/bge-m3",
@@ -414,8 +415,22 @@ func TestLoadEmbeddingConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load embedding config: %v", err)
 	}
-	if cfg.AIEmbedding == nil || cfg.AIEmbedding.Model != "BAAI/bge-m3" || cfg.AIEmbedding.Dim != 1024 || cfg.AIEmbedding.Timeout != 25*time.Second {
+	if cfg.AIEmbedding == nil || cfg.AIEmbedding.Provider != "openai-compatible" || cfg.AIEmbedding.Model != "BAAI/bge-m3" || cfg.AIEmbedding.Dim != 1024 || cfg.AIEmbedding.Timeout != 25*time.Second {
 		t.Fatalf("unexpected embedding config: %+v", cfg.AIEmbedding)
+	}
+}
+
+func TestLoadEmbeddingProviderDefaultsToOpenAI(t *testing.T) {
+	cfg, err := load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL":          validDatabaseURL,
+		"METAWEAVE_AI_EMBEDDING_BASE_URL": "https://api.siliconflow.cn/v1",
+		"METAWEAVE_AI_EMBEDDING_MODEL":    "BAAI/bge-m3",
+	}))
+	if err != nil {
+		t.Fatalf("load embedding config: %v", err)
+	}
+	if cfg.AIEmbedding == nil || cfg.AIEmbedding.Provider != "openai" {
+		t.Fatalf("unexpected provider: %+v", cfg.AIEmbedding)
 	}
 }
 
