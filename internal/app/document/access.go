@@ -21,12 +21,49 @@ func (s *Service) SetAccessResolver(a AccessResolver) {
 	s.access = a
 }
 
+// accessCacheKey 是单次请求内复用授权判定的上下文键。
+type accessCacheKey struct{}
+
+type accessKey struct {
+	principal string
+	resource  string
+	action    string
+}
+
+type accessResult struct {
+	decision   *domainperm.Decision
+	configured bool
+	err        error
+}
+
+// withAccessCache 为一次请求开启授权判定复用。批量操作会为每个条目
+// 重复校验同一主体/资源/动作，复用后只做一次授权与范围解析。
+func withAccessCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, accessCacheKey{}, map[accessKey]accessResult{})
+}
+
 // access 返回动作判定与是否已配置授权。未配置授权时视为兼容模式，
 // 返回 nil decision 并以 all 范围放行；已配置时严格执行默认拒绝。
+// 若上下文携带请求级缓存，同一主体/资源/动作只解析一次。
 func (s *Service) accessFor(ctx context.Context, resourceID, action, actor string) (*domainperm.Decision, bool, error) {
 	if s.access == nil {
 		return nil, false, nil
 	}
+	key := accessKey{principal: actor, resource: resourceID, action: action}
+	cache, cached := ctx.Value(accessCacheKey{}).(map[accessKey]accessResult)
+	if cached {
+		if hit, ok := cache[key]; ok {
+			return hit.decision, hit.configured, hit.err
+		}
+	}
+	decision, configured, err := s.resolveAccess(ctx, resourceID, action, actor)
+	if cached {
+		cache[key] = accessResult{decision: decision, configured: configured, err: err}
+	}
+	return decision, configured, err
+}
+
+func (s *Service) resolveAccess(ctx context.Context, resourceID, action, actor string) (*domainperm.Decision, bool, error) {
 	configured, err := s.access.HasGrantsForResource(ctx, actor, resourceID)
 	if err != nil {
 		return nil, false, err
@@ -102,7 +139,7 @@ func (s *Service) preflightBatch(ctx context.Context, table *domaindoc.ResourceT
 	if action == "delete" {
 		docAction = "document.delete"
 	}
-	_, configured, err := s.accessFor(ctx, table.ResourceID, docAction, actor)
+	decision, configured, err := s.accessFor(ctx, table.ResourceID, docAction, actor)
 	if err != nil || !configured {
 		return err
 	}
@@ -112,8 +149,8 @@ func (s *Service) preflightBatch(ctx context.Context, table *domaindoc.ResourceT
 			// 不存在或已删除的条目交给单项执行产生各自的错误。
 			continue
 		}
-		if err := s.requireVisible(ctx, table, rec, docAction, actor); err != nil {
-			return fmt.Errorf("batch %s rejected: %w", action, err)
+		if !visible(decision, rec, actor) {
+			return fmt.Errorf("batch %s rejected: %w: record is outside the data scope", action, ErrForbidden)
 		}
 	}
 	return nil

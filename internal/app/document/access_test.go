@@ -13,9 +13,11 @@ type fakeAccessResolver struct {
 	configured bool
 	decision   domainperm.Decision
 	primaryOrg string
+	decisions  int
 }
 
 func (f *fakeAccessResolver) Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error) {
+	f.decisions++
 	return f.decision, nil
 }
 
@@ -153,4 +155,22 @@ func (e *errorAccessResolver) HasGrantsForResource(ctx context.Context, principa
 
 func (e *errorAccessResolver) PrimaryOrgID(ctx context.Context, principalID string) (string, error) {
 	return "", nil
+}
+
+func TestBatchReusesAccessDecision(t *testing.T) {
+	repo := newFakeRecordRepository()
+	for _, id := range []string{"doc-1", "doc-2", "doc-3"} {
+		repo.records[id] = &domain.Record{ID: id, CreatedBy: "alice", Data: map[string]any{"title": id}, DocStatus: domain.DocStatusDraft}
+	}
+	svc := NewService(&fakeSchemaRepository{}, repo)
+	resolver := &fakeAccessResolver{configured: true, decision: domainperm.Decision{Allowed: true, DataScope: domainperm.DataScopeAll}}
+	svc.SetAccessResolver(resolver)
+	ctx := domain.WithPrincipal(context.Background(), "alice")
+	if _, err := svc.Batch(ctx, accessTable(), "delete", []domain.BatchItem{{ID: "doc-1"}, {ID: "doc-2"}, {ID: "doc-3"}}, "alice"); err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	// 预检(delete)、逐条读取(read)各一次，且不随条目数增长。
+	if resolver.decisions != 2 {
+		t.Fatalf("decisions = %d, want 2 for the whole batch", resolver.decisions)
+	}
 }

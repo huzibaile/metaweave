@@ -991,6 +991,8 @@ func (s *Service) Batch(ctx context.Context, table *domain.ResourceTable, action
 	}
 	// 批量操作先做一次范围预检：任一条目越权时整批拒绝，
 	// 避免出现部分成功、部分越权的混合结果（ADR-019/021 的批量语义）。
+	// 预检与逐条执行的授权判定按同一请求缓存复用。
+	ctx = withAccessCache(ctx)
 	if err := s.preflightBatch(ctx, table, action, items, actor); err != nil {
 		return nil, err
 	}
