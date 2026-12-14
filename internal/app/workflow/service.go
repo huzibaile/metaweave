@@ -455,13 +455,16 @@ func (s *Service) EscalateOverdue(ctx context.Context, limit int) (int, error) {
 		if task.EscalatedAt != nil || task.DueAt == nil || task.EscalatePermission == "" || now.Before(*task.DueAt) {
 			continue
 		}
-		if err := s.repo.EscalateTask(ctx, task.ID, task.EscalatePermission, now); err != nil {
-			return escalated, err
-		}
-		if err := s.writeAudit(ctx, "system", "workflow.task.escalate", task.ResourceID, task.DocumentID,
-			map[string]any{"permission": task.RequiredPermission},
-			map[string]any{"taskId": task.ID, "permission": task.EscalatePermission, "state": task.State},
-		); err != nil {
+		err := s.runInTx(ctx, func(ctx context.Context) error {
+			if err := s.repo.EscalateTask(ctx, task.ID, task.EscalatePermission, now); err != nil {
+				return err
+			}
+			return s.writeAudit(ctx, "system", "workflow.task.escalate", task.ResourceID, task.DocumentID,
+				map[string]any{"permission": task.RequiredPermission},
+				map[string]any{"taskId": task.ID, "permission": task.EscalatePermission, "state": task.State},
+			)
+		})
+		if err != nil {
 			return escalated, err
 		}
 		escalated++
