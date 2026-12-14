@@ -61,8 +61,10 @@ func (e *Evaluator) Eval(node Node, ctx Context) (any, error) {
 	if now == nil {
 		now = time.Now
 	}
-	start := now()
-	state := &evalState{ctx: ctx, steps: 0, start: start, maxSteps: e.MaxSteps, maxDur: e.MaxDur, nowAt: start}
+	// 超时预算必须使用真实单调时钟；Now 可被调用方注入为业务时间，
+	// 用它计算耗时会把固定时钟误判为已超时。
+	start := time.Now()
+	state := &evalState{ctx: ctx, steps: 0, start: start, maxSteps: e.MaxSteps, maxDur: e.MaxDur, nowAt: now()}
 	return state.eval(node)
 }
 

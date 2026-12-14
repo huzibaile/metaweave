@@ -15,6 +15,9 @@ import (
 //go:embed console.html
 var consoleHTML []byte
 
+//go:embed dms.html
+var dmsHTML []byte
+
 const defaultReadinessTimeout = 2 * time.Second
 
 // Pinger 检查所需依赖是否可用。
@@ -109,6 +112,12 @@ func newHandler(database Pinger, services Services, readinessTimeout time.Durati
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
 		_, _ = w.Write(consoleHTML)
+	})
+	mux.HandleFunc("GET /dms", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+		_, _ = w.Write(dmsHTML)
 	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/console", http.StatusFound)

@@ -27,6 +27,7 @@ import (
 	postgresaction "github.com/huzibaile/metaweave/internal/adapter/postgres/action"
 	postgresai "github.com/huzibaile/metaweave/internal/adapter/postgres/ai"
 	postgresaudit "github.com/huzibaile/metaweave/internal/adapter/postgres/audit"
+	postgresdms "github.com/huzibaile/metaweave/internal/adapter/postgres/dms"
 	postgresdoc "github.com/huzibaile/metaweave/internal/adapter/postgres/document"
 	postgresknowledge "github.com/huzibaile/metaweave/internal/adapter/postgres/knowledge"
 	postgresmeta "github.com/huzibaile/metaweave/internal/adapter/postgres/metadata"
@@ -37,6 +38,7 @@ import (
 	actionsvc "github.com/huzibaile/metaweave/internal/app/action"
 	aisvc "github.com/huzibaile/metaweave/internal/app/ai"
 	auditsvc "github.com/huzibaile/metaweave/internal/app/audit"
+	appdms "github.com/huzibaile/metaweave/internal/app/dms"
 	docsvc "github.com/huzibaile/metaweave/internal/app/document"
 	appknowledge "github.com/huzibaile/metaweave/internal/app/knowledge"
 	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
@@ -47,6 +49,7 @@ import (
 	domainknowledge "github.com/huzibaile/metaweave/internal/domain/knowledge"
 	"github.com/huzibaile/metaweave/internal/domain/retention"
 	"github.com/huzibaile/metaweave/internal/platform/auth"
+	"github.com/huzibaile/metaweave/internal/platform/blob"
 	"github.com/huzibaile/metaweave/internal/platform/config"
 	"github.com/huzibaile/metaweave/internal/platform/metrics"
 	"github.com/huzibaile/metaweave/internal/platform/telemetry"
@@ -54,6 +57,23 @@ import (
 
 // version 是进程版本；发布构建通过 -ldflags "-X main.version=..." 覆盖。
 var version = "dev"
+
+// dmsPermission 把文档管理动作映射到权限服务的 dms 资源判定。
+type dmsPermission struct {
+	permissions *permsvc.Service
+}
+
+// Authorize 在权限服务拒绝时返回错误。
+func (p dmsPermission) Authorize(ctx context.Context, principalID, action string) error {
+	decision, err := p.permissions.Decide(ctx, principalID, "dms", action)
+	if err != nil {
+		return err
+	}
+	if !decision.Allowed {
+		return fmt.Errorf("permission %s denied", action)
+	}
+	return nil
+}
 
 // authAudience 把逗号分隔的受众配置拆成去空白的列表。
 func authAudience(value string) []string {
@@ -149,6 +169,26 @@ func serve(ctx context.Context, cfg config.Config) error {
 	workflowService.SetDocumentAccess(docService)
 	docService.SetLifecycleListener(workflowService)
 
+	blobStore, err := blob.NewLocal(cfg.DMSBlobDir)
+	if err != nil {
+		return fmt.Errorf("init document blob store: %w", err)
+	}
+	// multipart 大文件会落到 os.TempDir；scratch 镜像与自定义 TMPDIR
+	// 可能没有该目录，启动时补齐，避免大文件上传在临时文件阶段失败。
+	if tempDir := os.TempDir(); tempDir != "" {
+		if mkErr := os.MkdirAll(tempDir, 0o750); mkErr != nil {
+			return fmt.Errorf("prepare temp dir: %w", mkErr)
+		}
+	}
+	dmsService := appdms.NewService(postgresdms.NewRepository(database), blobStore)
+	dmsService.SetAuditWriter(auditService)
+	dmsService.SetMaxUpload(cfg.DMSMaxUploadBytes)
+	dmsService.SetLockTTL(cfg.DMSLockTTL)
+	if cfg.DMSEnforcePermissions {
+		dmsService.SetAuthorizer(dmsPermission{permissions: permService})
+	}
+	slog.Info("document management enabled", "blobDir", blobStore.Root(), "enforcePermissions", cfg.DMSEnforcePermissions)
+
 	aiGateway := aigateway.New(aiProviderSpecs(cfg.AIProviders),
 		aigateway.WithMetrics(registry),
 		aigateway.WithDefaultTimeout(cfg.AIGatewayTimeout),
@@ -236,6 +276,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		AIDesign:   aiDesignService,
 		Workflows:  workflowService,
 		Retention:  retentionService,
+		DMS:        dmsService,
 		OpsAudit:   auditService,
 	}
 

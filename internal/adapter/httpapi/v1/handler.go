@@ -64,6 +64,7 @@ type Services struct {
 	AIDesign   AIDesignService
 	Workflows  WorkflowService
 	Retention  RetentionService
+	DMS        DMSService
 	// OpsAudit 记录运维接口（保留期清理、死信重放）的审计。
 	OpsAudit OpsAudit
 }
@@ -84,6 +85,7 @@ type Handler struct {
 	aiDesign   AIDesignService
 	workflows  WorkflowService
 	retention  RetentionService
+	dms        DMSService
 	// authenticator 非空时强制 Bearer 令牌，忽略 X-Actor-ID。
 	authenticator auth.Authenticator
 	// operationsToken 保护运维接口；为空时运维接口一律拒绝。
@@ -118,6 +120,7 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 		aiDesign:   services.AIDesign,
 		workflows:  services.Workflows,
 		retention:  services.Retention,
+		dms:        services.DMS,
 		opsAudit:   services.OpsAudit,
 	}
 	for _, opt := range opts {
@@ -164,6 +167,9 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 
 	// 工作流端点
 	h.registerWorkflowRoutes()
+
+	// 文档多版本管理端点
+	h.registerDMSRoutes()
 
 	if h.authenticator != nil {
 		return h.authenticated(h.router)

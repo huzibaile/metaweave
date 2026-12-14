@@ -45,6 +45,8 @@ docker run --detach \
   --network host \
   --env-file "$SECRET_DIR/app.env" \
   --env METAWEAVE_HTTP_ADDR="${BIND_ADDR}:${PORT}" \
+  --env METAWEAVE_DMS_BLOB_DIR="/var/lib/metaweave/blobs" \
+  --env TMPDIR="/var/lib/metaweave/tmp" \
   --volume "${STATE_VOLUME}:/var/lib/metaweave" \
   "$IMAGE" >/dev/null
 

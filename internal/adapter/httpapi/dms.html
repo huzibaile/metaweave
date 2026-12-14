@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MetaWeave 文档多版本管理</title>
+<style>
+:root{--bg:#f5f6f8;--panel:#fff;--line:#e3e6ea;--text:#1f2328;--muted:#6b7280;--brand:#2f6fed;--brand-weak:#eaf1ff;--ok:#1a7f37;--warn:#9a6700;--danger:#b42318;--radius:10px}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;align-items:center;gap:16px;padding:14px 22px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0;font-weight:650}
+header .sub{color:var(--muted);font-size:12px}
+header .spacer{flex:1}
+header input{width:310px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;font:inherit}
+main{display:grid;grid-template-columns:340px 1fr;gap:18px;padding:18px 22px;align-items:start}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px}
+.panel h2{font-size:14px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.panel h2 .hint{font-weight:400;color:var(--muted);font-size:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input[type=text],select,textarea{padding:6px 8px;border:1px solid var(--line);border-radius:7px;font:inherit;background:#fff}
+input[type=text]{min-width:0}
+button{padding:6px 12px;border:1px solid var(--line);background:#fff;border-radius:7px;font:inherit;cursor:pointer}
+button:hover{border-color:#c9ced6}
+button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+button.primary:hover{background:#245ccb}
+button.danger{color:var(--danger);border-color:#f0c8c4}
+button:disabled{opacity:.45;cursor:not-allowed}
+.tree{margin-top:12px;max-height:60vh;overflow:auto}
+.tree .node{display:flex;align-items:center;gap:6px;padding:5px 6px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.tree .node:hover{background:#f3f5f8}
+.tree .node.active{background:var(--brand-weak);color:#174ea6}
+.tree .node .name{overflow:hidden;text-overflow:ellipsis}
+.tree .children{margin-left:14px;border-left:1px dashed var(--line);padding-left:6px}
+.badge{display:inline-block;font-size:11px;padding:1px 6px;border-radius:99px;background:#eef0f3;color:#4b5563}
+.badge.space{background:#f0e9ff;color:#5b3fb8}
+.badge.project{background:#e7f0ff;color:#1b56b3}
+.badge.module{background:#e9f7ef;color:#1a7f37}
+.badge.phase{background:#fff4e5;color:#9a6700}
+.badge.editing{background:#eaf1ff;color:#1b56b3}
+.badge.finalized{background:#e9f7ef;color:#1a7f37}
+.doclist{width:100%;border-collapse:collapse;margin-top:10px}
+.doclist th,.doclist td{text-align:left;padding:8px 8px;border-bottom:1px solid var(--line);vertical-align:top;font-size:13px}
+.doclist th{color:var(--muted);font-weight:500;font-size:12px}
+.doclist tr:hover td{background:#fafbfc}
+.doclist .title{font-weight:600}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.empty{padding:18px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:8px;margin-top:10px}
+.split{display:grid;grid-template-columns:1.15fr .85fr;gap:16px;align-items:start}
+.box{border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:10px}
+.box h3{font-size:13px;margin:0 0 8px}
+.kv{display:grid;grid-template-columns:88px 1fr;gap:6px 10px;font-size:13px}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;overflow-wrap:anywhere}
+.actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.file{font-size:12px}
+#toast{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:20}
+#toast div{padding:9px 14px;border-radius:8px;background:#1f2328;color:#fff;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.16);max-width:440px}
+#toast div.err{background:#b42318}
+#toast div.ok{background:#1a7f37}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.tabs button{border:none;border-bottom:2px solid transparent;border-radius:0;background:none;padding:8px 12px;color:var(--muted)}
+.tabs button.active{border-bottom-color:var(--brand);color:var(--text);font-weight:600}
+.hidden{display:none!important}
+h3 small{font-weight:400;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>文档多版本管理</h1>
+    <div class="sub">项目 / 模块 / 实施阶段 / 模板文件 · 版本不可变 · 定稿受控</div>
+  </div>
+  <div class="spacer"></div>
+  <label class="small muted" for="actor">操作人主体 ID（UUID）</label>
+  <input id="actor" spellcheck="false" title="开发模式下通过 X-Actor-ID 传递">
+  <button onclick="reloadAll()">刷新</button>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>目录树 <span class="hint">点击节点查看文档</span></h2>
+    <form id="nodeForm" class="row" onsubmit="return createNode(event)">
+      <select id="nodeType" title="节点类型">
+        <option value="project">项目</option>
+        <option value="space">空间</option>
+        <option value="module">模块</option>
+        <option value="phase">阶段</option>
+      </select>
+      <input id="nodeName" type="text" placeholder="节点名称" style="flex:1" required maxlength="100">
+      <button class="primary" type="submit">添加</button>
+    </form>
+    <div class="row small muted" style="margin-top:6px">
+      <label><input type="checkbox" id="asChild"> 作为选中节点的子节点</label>
+    </div>
+    <div id="tree" class="tree"></div>
+    <div class="actions">
+      <button class="danger" onclick="deleteSelectedNode()">删除选中节点</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="tabs">
+      <button id="tabDocs" class="active" onclick="switchTab('docs')">文档</button>
+      <button id="tabTemplates" onclick="switchTab('templates')">模板库</button>
+    </div>
+
+    <div id="docsView">
+      <div class="panel">
+        <h2 id="docsTitle">文档 <span class="hint" id="docsHint">请选择一个节点</span></h2>
+        <form id="docForm" class="row" onsubmit="return createDocument(event)">
+          <input id="docTitle" type="text" placeholder="文档标题" required maxlength="200" style="flex:1">
+          <input id="docType" type="text" placeholder="文档类型，如 需求规格说明书" required maxlength="50" style="width:200px">
+          <select id="docTemplate" title="从模板创建">
+            <option value="">不使用模板</option>
+          </select>
+          <button class="primary" type="submit">新建文档</button>
+        </form>
+        <div id="docList"></div>
+      </div>
+
+      <div id="docDetail" class="panel hidden" style="margin-top:16px">
+        <h2 id="detailTitle">文档详情</h2>
+        <div class="split">
+          <div>
+            <dl class="kv" id="detailMeta"></dl>
+            <div class="actions" id="detailActions"></div>
+            <div class="box">
+              <h3>上传新版本 <small id="uploadBaseHint"></small></h3>
+              <form id="uploadForm" class="row" onsubmit="return uploadVersion(event)">
+                <input id="uploadFile" type="file" required class="file">
+                <input id="uploadLabel" type="text" placeholder="变更说明（如：补充接口章节）" style="flex:1;min-width:180px">
+                <button class="primary" type="submit">上传</button>
+              </form>
+            </div>
+          </div>
+          <div>
+            <div class="box">
+              <h3>版本历史</h3>
+              <div id="versionList"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="templatesView" class="hidden">
+      <div class="panel">
+        <h2>模板库 <span class="hint">模板按类型管理，可多版本</span></h2>
+        <form id="templateForm" class="row" onsubmit="return createTemplate(event)">
+          <input id="templateDocType" type="text" placeholder="文档类型" required maxlength="50" style="width:220px">
+          <input id="templateName" type="text" placeholder="模板名称" required maxlength="100" style="flex:1">
+          <button class="primary" type="submit">新建模板</button>
+        </form>
+        <div id="templateList"></div>
+      </div>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const API = '/api/v1';
+const state = { nodes: [], selectedNode: '', docs: [], doc: null, versions: [], templates: [] };
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (iso) => iso ? new Date(iso).toLocaleString('zh-CN', {hour12:false}) : '';
+const size = (n) => n > 1048576 ? (n/1048576).toFixed(1)+' MB' : n > 1024 ? (n/1024).toFixed(1)+' KB' : n+' B';
+
+function toast(message, kind) {
+  const div = document.createElement('div');
+  if (kind) div.className = kind;
+  div.textContent = message;
+  $('toast').appendChild(div);
+  setTimeout(() => div.remove(), kind === 'err' ? 6000 : 3200);
+}
+
+function actorId() {
+  const v = $('actor').value.trim();
+  return v;
+}
+function ensureActor() {
+  if (!actorId()) {
+    toast('请先填写操作人主体 UUID', 'err');
+    throw new Error('missing actor');
+  }
+  return actorId();
+}
+function randomUUID() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.random()*16|0, v = c === 'x' ? r : (r&0x3|0x8);
+    return v.toString(16);
+  });
+}
+function initActor() {
+  let id = localStorage.getItem('mw-dms-actor');
+  if (!id) { id = randomUUID(); localStorage.setItem('mw-dms-actor', id); }
+  $('actor').value = id;
+  $('actor').addEventListener('change', () => localStorage.setItem('mw-dms-actor', actorId()));
+}
+
+async function api(path, options = {}) {
+  const opts = { ...options, headers: { ...(options.headers || {}) } };
+  opts.headers['X-Actor-ID'] = actorId();
+  if (opts.body && !(opts.body instanceof FormData)) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(opts.body);
+  }
+  const res = await fetch(API + path, opts);
+  const text = await res.text();
+  let data = null;
+  if (text) { try { data = JSON.parse(text); } catch (_) { data = text; } }
+  if (!res.ok) {
+    const msg = (data && data.message) || ('请求失败：HTTP ' + res.status);
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function switchTab(tab) {
+  $('tabDocs').classList.toggle('active', tab === 'docs');
+  $('tabTemplates').classList.toggle('active', tab === 'templates');
+  $('docsView').classList.toggle('hidden', tab !== 'docs');
+  $('templatesView').classList.toggle('hidden', tab !== 'templates');
+}
+
+async function reloadAll() {
+  try {
+    await Promise.all([loadTree(), loadTemplates()]);
+    if (state.selectedNode) await selectNode(state.selectedNode);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function buildTree(nodes) {
+  const children = new Map();
+  nodes.forEach((n) => {
+    const key = n.parentId || '';
+    if (!children.has(key)) children.set(key, []);
+    children.get(key).push(n);
+  });
+  return children;
+}
+
+function renderTree() {
+  const children = buildTree(state.nodes);
+  const renderNodes = (parent) => {
+    const list = children.get(parent) || [];
+    if (!list.length) return '';
+    return '<div class="' + (parent ? 'children' : '') + '">' + list.map((n) => {
+      const active = n.id === state.selectedNode ? ' active' : '';
+      return '<div class="node' + active + '" onclick="selectNode(\'' + n.id + '\')" title="' + esc(n.name) + '">'
+        + '<span class="badge ' + n.type + '">' + typeLabel(n.type) + '</span>'
+        + '<span class="name">' + esc(n.name) + '</span></div>'
+        + renderNodes(n.id);
+    }).join('') + '</div>';
+  };
+  const root = renderNodes('');
+  $('tree').innerHTML = root || '<div class="empty">还没有节点，先创建一个项目</div>';
+}
+
+function typeLabel(type) {
+  return {space:'空间', project:'项目', module:'模块', phase:'阶段'}[type] || type;
+}
+
+async function loadTree() {
+  const data = await api('/dms/tree');
+  state.nodes = data.nodes || [];
+  renderTree();
+}
+
+async function selectNode(id) {
+  state.selectedNode = id;
+  state.doc = null;
+  state.versions = [];
+  renderTree();
+  $('docDetail').classList.add('hidden');
+  const node = state.nodes.find((n) => n.id === id);
+  $('docsTitle').innerHTML = '文档 <span class="hint">' + esc(node ? node.name : '') + '</span>';
+  await loadDocs();
+}
+
+async function loadDocs() {
+  if (!state.selectedNode) {
+    $('docList').innerHTML = '<div class="empty">请选择一个节点</div>';
+    return;
+  }
+  const data = await api('/dms/documents?nodeId=' + encodeURIComponent(state.selectedNode));
+  state.docs = data.documents || [];
+  renderDocs();
+}
+
+function renderDocs() {
+  if (!state.docs.length) {
+    $('docList').innerHTML = '<div class="empty">该节点还没有文档</div>';
+    return;
+  }
+  $('docList').innerHTML = '<table class="doclist"><thead><tr><th>标题</th><th>类型</th><th>当前版本</th><th>状态</th><th>检出</th><th></th></tr></thead><tbody>'
+    + state.docs.map((d) => '<tr><td class="title">' + esc(d.title) + '</td><td>' + esc(d.docType) + '</td>'
+      + '<td>' + (d.currentVersion ? 'v' + d.currentVersion : '<span class="muted">—</span>') + '</td>'
+      + '<td><span class="badge ' + d.state + '">' + (d.state === 'finalized' ? '已定稿' : '编辑中') + '</span></td>'
+      + '<td class="small">' + (d.lockedBy ? '🔒 ' + esc(d.lockedBy.slice(0, 8)) : '<span class="muted">—</span>') + '</td>'
+      + '<td><button onclick="openDoc(\'' + d.id + '\')">详情</button></td></tr>').join('')
+    + '</tbody></table>';
+}
+
+async function createNode(event) {
+  event.preventDefault();
+  try {
+    ensureActor();
+    const type = $('nodeType').value;
+    const name = $('nodeName').value.trim();
+    const parentId = $('asChild').checked && state.selectedNode ? state.selectedNode : '';
+    if (!$('asChild').checked && ['module','phase'].includes(type)) {
+      toast('模块/阶段请勾选“作为选中节点的子节点”', 'err');
+      return false;
+    }
+    await api('/dms/nodes', { method: 'POST', body: { parentId, type, name } });
+    $('nodeName').value = '';
+    toast('节点已创建', 'ok');
+    await loadTree();
+  } catch (e) { toast(e.message, 'err'); }
+  return false;
+}
+
+async function deleteSelectedNode() {
+  if (!state.selectedNode) { toast('请先选择节点', 'err'); return; }
+  if (!confirm('确定删除该节点？仅空节点可以删除。')) return;
+  try {
+    ensureActor();
+    await api('/dms/nodes/' + state.selectedNode, { method: 'DELETE' });
+    state.selectedNode = '';
+    toast('节点已删除', 'ok');
+    await loadTree();
+    $('docList').innerHTML = '';
+    $('docDetail').classList.add('hidden');
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function createDocument(event) {
+  event.preventDefault();
+  try {
+    ensureActor();
+    if (!state.selectedNode) { toast('请先选择节点', 'err'); return false; }
+    const body = {
+      nodeId: state.selectedNode,
+      title: $('docTitle').value.trim(),
+      docType: $('docType').value.trim(),
+      templateId: $('docTemplate').value || '',
+    };
+    const doc = await api('/dms/documents', { method: 'POST', body });
+    $('docTitle').value = '';
+    toast(doc.currentVersion ? '文档已按模板创建并生成 v1' : '文档已创建', 'ok');
+    await loadDocs();
+    await openDoc(doc.id);
+  } catch (e) { toast(e.message, 'err'); }
+  return false;
+}
+
+async function openDoc(id) {
+  try {
+    state.doc = await api('/dms/documents/' + id);
+    const data = await api('/dms/documents/' + id + '/versions');
+    state.versions = data.versions || [];
+    renderDocDetail();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function renderDocDetail() {
+  const d = state.doc;
+  if (!d) return;
+  $('docDetail').classList.remove('hidden');
+  $('detailTitle').innerHTML = esc(d.title) + ' <span class="badge ' + d.state + '">' + (d.state === 'finalized' ? '已定稿' : '编辑中') + '</span>';
+  const version = state.versions.find((v) => v.versionNo === d.currentVersion);
+  $('detailMeta').innerHTML = [
+    ['文档类型', esc(d.docType)],
+    ['当前版本', d.currentVersion ? 'v' + d.currentVersion + (version ? ' · ' + size(version.size) : '') : '<span class="muted">无版本</span>'],
+    ['检出状态', d.lockedBy ? '🔒 ' + esc(d.lockedBy) + (d.lockExpiresAt ? '<br><span class="small muted">到期 ' + fmt(d.lockExpiresAt) + '</span>' : '') : '<span class="muted">未检出</span>'],
+    ['定稿信息', d.state === 'finalized' ? esc(d.finalizedBy) + ' · ' + fmt(d.finalizedAt) : '<span class="muted">—</span>'],
+    ['状态说明', d.statusReason ? esc(d.statusReason) : '<span class="muted">—</span>'],
+    ['创建时间', fmt(d.createdAt)],
+  ].map(([k, v]) => '<dt>' + k + '</dt><dd>' + v + '</dd>').join('');
+
+  const finalized = d.state === 'finalized';
+  const lockedByOther = d.lockedBy && d.lockedBy !== actorId();
+  let actions = '';
+  actions += '<button class="primary" onclick="downloadCurrent()" ' + (d.currentVersion ? '' : 'disabled') + '>下载当前版本</button>';
+  actions += '<button onclick="toggleLock()" ' + (finalized ? 'disabled' : '') + '>' + (d.lockedBy === actorId() ? '释放检出' : '检出（锁定）') + '</button>';
+  if (lockedByOther) actions += '<button onclick="forceUnlock()">强制释放</button>';
+  actions += finalized
+    ? '<button class="danger" onclick="reopenDoc()">取消定稿</button>'
+    : '<button onclick="finalizeDoc()" ' + (d.currentVersion ? '' : 'disabled') + '>定稿</button>';
+  actions += '<button onclick="renameDoc()">重命名</button>';
+  $('detailActions').innerHTML = actions;
+
+  const list = state.versions;
+  $('versionList').innerHTML = list.length ? list.map((v) => {
+    const current = v.versionNo === d.currentVersion;
+    return '<div class="box" style="margin-top:0">'
+      + '<div class="row" style="justify-content:space-between">'
+      + '<strong>v' + v.versionNo + (current ? ' <span class="badge editing">当前</span>' : '') + '</strong>'
+      + '<span class="small muted">' + fmt(v.createdAt) + '</span></div>'
+      + '<div class="small" style="margin-top:4px">' + esc(v.filename) + ' · ' + size(v.size) + '</div>'
+      + (v.label ? '<div class="small">说明：' + esc(v.label) + '</div>' : '')
+      + (v.comment ? '<div class="small muted">备注：' + esc(v.comment) + '</div>' : '')
+      + '<div class="small muted">上传人 ' + esc(v.uploader || '—') + (v.baseVersion ? ' · 基线 v' + v.baseVersion : '') + '</div>'
+      + '<div class="actions"><button onclick="downloadVersion(' + v.versionNo + ')">下载</button>'
+      + (current || finalized ? '' : '<button onclick="rollbackTo(' + v.versionNo + ')">回滚到此版本</button>')
+      + '</div></div>';
+  }).join('') : '<div class="empty">还没有版本</div>';
+}
+
+async function uploadVersion(event) {
+  event.preventDefault();
+  try {
+    ensureActor();
+    const d = state.doc;
+    if (!d) return false;
+    const file = $('uploadFile').files[0];
+    if (!file) return false;
+    const form = new FormData();
+    form.append('file', file);
+    form.append('label', $('uploadLabel').value.trim());
+    form.append('baseVersion', String(d.currentVersion));
+    const version = await api('/dms/documents/' + d.id + '/versions', { method: 'POST', body: form });
+    $('uploadFile').value = '';
+    $('uploadLabel').value = '';
+    toast('已上传 v' + version.versionNo, 'ok');
+    await loadDocs();
+    await openDoc(d.id);
+  } catch (e) { toast(e.message, 'err'); }
+  return false;
+}
+
+async function downloadCurrent() {
+  if (!state.doc || !state.doc.currentVersion) return;
+  await downloadVersion(state.doc.currentVersion);
+}
+
+async function downloadVersion(no) {
+  try {
+    const res = await fetch(API + '/dms/documents/' + state.doc.id + '/versions/' + no + '/download', { headers: { 'X-Actor-ID': actorId() } });
+    if (!res.ok) throw new Error('下载失败：HTTP ' + res.status);
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = /filename\*=UTF-8''([^;]+)/.exec(disposition);
+    const name = match ? decodeURIComponent(match[1]) : ('document-v' + no);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function toggleLock() {
+  try {
+    ensureActor();
+    const d = state.doc;
+    if (d.lockedBy === actorId()) {
+      await api('/dms/documents/' + d.id + '/unlock', { method: 'POST', body: { force: false } });
+      toast('已释放检出', 'ok');
+    } else {
+      await api('/dms/documents/' + d.id + '/lock', { method: 'POST', body: {} });
+      toast('已检出，其他人在锁过期前无法上传', 'ok');
+    }
+    await openDoc(d.id); await loadDocs();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function forceUnlock() {
+  try {
+    ensureActor();
+    if (!confirm('强制释放会丢弃他人的检出锁，确定继续？')) return;
+    await api('/dms/documents/' + state.doc.id + '/unlock', { method: 'POST', body: { force: true } });
+    toast('已强制释放', 'ok');
+    await openDoc(state.doc.id); await loadDocs();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function finalizeDoc() {
+  try {
+    ensureActor();
+    if (!confirm('定稿后文档内容不可修改，确定？')) return;
+    await api('/dms/documents/' + state.doc.id + '/finalize', { method: 'POST', body: {} });
+    toast('文档已定稿', 'ok');
+    await openDoc(state.doc.id); await loadDocs();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function reopenDoc() {
+  const reason = prompt('取消定稿理由（必填）：');
+  if (!reason || !reason.trim()) return;
+  try {
+    ensureActor();
+    await api('/dms/documents/' + state.doc.id + '/reopen', { method: 'POST', body: { reason: reason.trim() } });
+    toast('已回到编辑中', 'ok');
+    await openDoc(state.doc.id); await loadDocs();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function renameDoc() {
+  const title = prompt('新的文档标题：', state.doc.title);
+  if (!title || !title.trim()) return;
+  try {
+    ensureActor();
+    await api('/dms/documents/' + state.doc.id, { method: 'PATCH', body: { title: title.trim() } });
+    await openDoc(state.doc.id); await loadDocs();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function rollbackTo(no) {
+  const reason = prompt('回滚原因（必填）：');
+  if (!reason || !reason.trim()) return;
+  try {
+    ensureActor();
+    const version = await api('/dms/documents/' + state.doc.id + '/rollback', { method: 'POST', body: { versionNo: no, comment: reason.trim() } });
+    toast('已回滚，生成 v' + version.versionNo, 'ok');
+    await loadDocs(); await openDoc(state.doc.id);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function loadTemplates() {
+  const data = await api('/dms/templates');
+  state.templates = data.templates || [];
+  renderTemplates();
+  $('docTemplate').innerHTML = '<option value="">不使用模板</option>' + state.templates
+    .filter((t) => t.currentVersion > 0)
+    .map((t) => '<option value="' + t.id + '">' + esc(t.name) + '（v' + t.currentVersion + '）</option>').join('');
+}
+
+function renderTemplates() {
+  if (!state.templates.length) {
+    $('templateList').innerHTML = '<div class="empty">模板库为空</div>';
+    return;
+  }
+  $('templateList').innerHTML = '<table class="doclist"><thead><tr><th>名称</th><th>类型</th><th>当前版本</th><th>更新时间</th><th></th></tr></thead><tbody>'
+    + state.templates.map((t) => '<tr><td class="title">' + esc(t.name) + '</td><td>' + esc(t.docType) + '</td>'
+      + '<td>' + (t.currentVersion ? 'v' + t.currentVersion : '<span class="muted">待上传</span>') + '</td>'
+      + '<td class="small">' + fmt(t.createdAt) + '</td>'
+      + '<td><input type="file" class="file" id="tpl-' + t.id + '" style="width:170px"> '
+      + '<button onclick="uploadTemplateVersion(\'' + t.id + '\')">上传新版本</button></td></tr>').join('')
+    + '</tbody></table>';
+}
+
+async function createTemplate(event) {
+  event.preventDefault();
+  try {
+    ensureActor();
+    await api('/dms/templates', { method: 'POST', body: { docType: $('templateDocType').value.trim(), name: $('templateName').value.trim() } });
+    $('templateName').value = '';
+    toast('模板已创建', 'ok');
+    await loadTemplates();
+  } catch (e) { toast(e.message, 'err'); }
+  return false;
+}
+
+async function uploadTemplateVersion(id) {
+  const input = $('tpl-' + id);
+  if (!input || !input.files[0]) { toast('请选择文件', 'err'); return; }
+  try {
+    ensureActor();
+    const form = new FormData();
+    form.append('file', input.files[0]);
+    const version = await api('/dms/templates/' + id + '/versions', { method: 'POST', body: form });
+    toast('模板已更新到 v' + version.versionNo, 'ok');
+    await loadTemplates();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+initActor();
+reloadAll().catch((e) => toast(e.message, 'err'));
+</script>
+</body>
+</html>

@@ -33,6 +33,9 @@ const (
 	defaultAICooldown       = 30 * time.Second
 	defaultWebhookTimeout   = 10 * time.Second
 	minWebhookSecretLength  = 16
+
+	defaultDMSLockTTL   = 24 * time.Hour
+	defaultDMSMaxUpload = int64(200 << 20)
 )
 
 // AIProviderConfig 描述一个 OpenAI 兼容的模型提供方。
@@ -117,6 +120,14 @@ type Config struct {
 	PackageTrustedKeys map[string]string
 	// RequirePackageSignature 为 true 时拒绝未签名清单。
 	RequirePackageSignature bool
+	// DMSBlobDir 是文档版本内容寻址存储的根目录。
+	DMSBlobDir string
+	// DMSMaxUploadBytes 是单个文档/模板文件的大小上限。
+	DMSMaxUploadBytes int64
+	// DMSLockTTL 是检出锁的默认有效期。
+	DMSLockTTL time.Duration
+	// DMSEnforcePermissions 为 true 时文档管理按权限服务判定读写动作。
+	DMSEnforcePermissions bool
 }
 
 // Load 从进程环境读取配置。
@@ -141,6 +152,9 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		RetentionBatchSize:   1000,
 		RetentionMaxBatches:  10,
 		OutboxWebhookTimeout: defaultWebhookTimeout,
+		DMSBlobDir:           "./data/blobs",
+		DMSMaxUploadBytes:    defaultDMSMaxUpload,
+		DMSLockTTL:           defaultDMSLockTTL,
 	}
 
 	if value, ok := lookup("METAWEAVE_HTTP_ADDR"); ok && value != "" {
@@ -312,6 +326,27 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if cfg.RequirePackageSignature && len(cfg.PackageTrustedKeys) == 0 {
 		return Config{}, errors.New("METAWEAVE_REQUIRE_PACKAGE_SIGNATURE requires METAWEAVE_PACKAGE_TRUSTED_KEYS")
+	}
+
+	if value, ok := lookup("METAWEAVE_DMS_BLOB_DIR"); ok && strings.TrimSpace(value) != "" {
+		cfg.DMSBlobDir = strings.TrimSpace(value)
+	}
+	if value, ok := lookup("METAWEAVE_DMS_MAX_UPLOAD_BYTES"); ok && strings.TrimSpace(value) != "" {
+		parsed, parseErr := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if parseErr != nil || parsed < 1<<20 {
+			return Config{}, errors.New("METAWEAVE_DMS_MAX_UPLOAD_BYTES must be an integer of at least 1 MiB")
+		}
+		cfg.DMSMaxUploadBytes = parsed
+	}
+	if cfg.DMSLockTTL, err = duration(lookup, "METAWEAVE_DMS_LOCK_TTL", cfg.DMSLockTTL); err != nil {
+		return Config{}, err
+	}
+	if value, ok := lookup("METAWEAVE_DMS_ENFORCE_PERMISSIONS"); ok && strings.TrimSpace(value) != "" {
+		parsed, parseErr := strconv.ParseBool(strings.TrimSpace(value))
+		if parseErr != nil {
+			return Config{}, errors.New("METAWEAVE_DMS_ENFORCE_PERMISSIONS must be a boolean")
+		}
+		cfg.DMSEnforcePermissions = parsed
 	}
 
 	if value, ok := lookup("METAWEAVE_OTEL_ENDPOINT"); ok {
