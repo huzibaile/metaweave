@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/huzibaile/metaweave/internal/adapter/ai/embedding"
 	aigateway "github.com/huzibaile/metaweave/internal/adapter/ai/gateway"
 	"github.com/huzibaile/metaweave/internal/adapter/httpapi"
 	"github.com/huzibaile/metaweave/internal/adapter/httpapi/v1"
@@ -26,6 +27,7 @@ import (
 	postgresai "github.com/huzibaile/metaweave/internal/adapter/postgres/ai"
 	postgresaudit "github.com/huzibaile/metaweave/internal/adapter/postgres/audit"
 	postgresdoc "github.com/huzibaile/metaweave/internal/adapter/postgres/document"
+	postgresknowledge "github.com/huzibaile/metaweave/internal/adapter/postgres/knowledge"
 	postgresmeta "github.com/huzibaile/metaweave/internal/adapter/postgres/metadata"
 	postgresperm "github.com/huzibaile/metaweave/internal/adapter/postgres/permission"
 	postgresretention "github.com/huzibaile/metaweave/internal/adapter/postgres/retention"
@@ -35,11 +37,13 @@ import (
 	aisvc "github.com/huzibaile/metaweave/internal/app/ai"
 	auditsvc "github.com/huzibaile/metaweave/internal/app/audit"
 	docsvc "github.com/huzibaile/metaweave/internal/app/document"
+	appknowledge "github.com/huzibaile/metaweave/internal/app/knowledge"
 	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
 	permsvc "github.com/huzibaile/metaweave/internal/app/permission"
 	retentionsvc "github.com/huzibaile/metaweave/internal/app/retention"
 	workflowsvc "github.com/huzibaile/metaweave/internal/app/workflow"
 	domainai "github.com/huzibaile/metaweave/internal/domain/ai"
+	domainknowledge "github.com/huzibaile/metaweave/internal/domain/knowledge"
 	"github.com/huzibaile/metaweave/internal/domain/retention"
 	"github.com/huzibaile/metaweave/internal/platform/auth"
 	"github.com/huzibaile/metaweave/internal/platform/config"
@@ -149,7 +153,21 @@ func serve(ctx context.Context, cfg config.Config) error {
 		aigateway.WithDefaultTimeout(cfg.AIGatewayTimeout),
 		aigateway.WithCircuitCooldown(cfg.AICircuitCooldown),
 	)
-	aiService := aisvc.NewService(aiRepo, aiGateway, permService, auditService)
+	var knowledgeRetriever domainknowledge.Retriever
+	if cfg.AIEmbedding != nil {
+		embedder := embedding.NewClient(cfg.AIEmbedding.BaseURL, cfg.AIEmbedding.APIKey, cfg.AIEmbedding.Model,
+			cfg.AIEmbedding.Dim, &http.Client{Timeout: cfg.AIEmbedding.Timeout})
+		knowledgeService := appknowledge.NewService(postgresknowledge.NewRepository(database), embedder, permService,
+			appknowledge.WithMetrics(registry))
+		docService.SetKnowledgeIndexer(knowledgeService)
+		knowledgeRetriever = knowledgeService
+		slog.Info("ai knowledge retrieval enabled", "model", cfg.AIEmbedding.Model, "dim", cfg.AIEmbedding.Dim)
+	}
+	aiOptions := []aisvc.Option{}
+	if knowledgeRetriever != nil {
+		aiOptions = append(aiOptions, aisvc.WithRetriever(knowledgeRetriever))
+	}
+	aiService := aisvc.NewService(aiRepo, aiGateway, permService, auditService, aiOptions...)
 	aiDesignService := aisvc.NewDesignService(aiRepo, aiGateway, metaService, auditService)
 
 	var publisher actionsvc.EventHandler

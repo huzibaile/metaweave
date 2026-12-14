@@ -69,6 +69,13 @@ type LifecycleListener interface {
 	RestoreDocument(ctx context.Context, documentID, actor string) error
 }
 
+// KnowledgeIndexer 接收文档内容变更，用于重建 AI 检索索引。
+// 索引失败不影响文档写入；调用方通过重建接口修复。
+type KnowledgeIndexer interface {
+	IndexDocument(ctx context.Context, table *domain.ResourceTable, rec *domain.Record) error
+	RemoveDocument(ctx context.Context, resourceID, documentID string) error
+}
+
 // Service 处理业务文档的 CRUD 与生命周期。
 type Service struct {
 	access    AccessResolver
@@ -76,6 +83,7 @@ type Service struct {
 	records   domain.RecordRepository
 	audit     AuditWriter
 	lifecycle LifecycleListener
+	indexer   KnowledgeIndexer
 	fields    FieldAuthorizer
 	now       func() time.Time
 }
@@ -94,6 +102,12 @@ func NewService(schema domain.SchemaRepository, records domain.RecordRepository,
 // 开始处理请求前调用。
 func (s *Service) SetLifecycleListener(l LifecycleListener) {
 	s.lifecycle = l
+}
+
+// SetKnowledgeIndexer 注册文档内容索引器。必须在服务开始
+// 处理请求前调用；索引失败不会影响文档写入。
+func (s *Service) SetKnowledgeIndexer(indexer KnowledgeIndexer) {
+	s.indexer = indexer
 }
 
 // Create 创建一条业务记录。当资源具有 master_detail
@@ -160,6 +174,7 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 		return nil, err
 	}
 	s.sanitizeRecord(ctx, table, rec)
+	s.indexRecord(ctx, table, rec)
 	return rec, nil
 }
 
@@ -502,6 +517,7 @@ func (s *Service) Update(ctx context.Context, table *domain.ResourceTable, input
 		return nil, err
 	}
 	s.sanitizeRecord(ctx, table, rec)
+	s.indexRecord(ctx, table, rec)
 	return rec, nil
 }
 
@@ -617,6 +633,7 @@ func (s *Service) Restore(ctx context.Context, table *domain.ResourceTable, id s
 	if err != nil {
 		return nil, fmt.Errorf("reload restored record: %w", err)
 	}
+	s.indexRecord(ctx, table, restored)
 	return restored, nil
 }
 
@@ -655,6 +672,11 @@ func (s *Service) setArchived(ctx context.Context, table *domain.ResourceTable, 
 	rec.UpdatedAt = now
 	rec.UpdatedBy = actor
 	s.sanitizeRecord(ctx, table, rec)
+	if archived {
+		s.removeIndex(ctx, rec.ResourceID, rec.ID)
+	} else {
+		s.indexRecord(ctx, table, rec)
+	}
 	return rec, nil
 }
 
@@ -714,7 +736,20 @@ func (s *Service) Delete(ctx context.Context, table *domain.ResourceTable, id, a
 		return err
 	}
 	rec.DeletedAt = &now
+	s.removeIndex(ctx, rec.ResourceID, rec.ID)
 	return nil
+}
+
+func (s *Service) indexRecord(ctx context.Context, table *domain.ResourceTable, rec *domain.Record) {
+	if s.indexer != nil {
+		_ = s.indexer.IndexDocument(ctx, table, rec)
+	}
+}
+
+func (s *Service) removeIndex(ctx context.Context, resourceID, documentID string) {
+	if s.indexer != nil {
+		_ = s.indexer.RemoveDocument(ctx, resourceID, documentID)
+	}
 }
 
 // refreshParentAggregates 在明细行变更后重算所有以本表为

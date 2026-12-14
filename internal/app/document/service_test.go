@@ -1331,3 +1331,41 @@ func TestCreateEvaluatesDateTimeFormula(t *testing.T) {
 		t.Fatalf("due = %v, want %v", due, want)
 	}
 }
+
+type fakeIndexer struct {
+	indexed []string
+	removed []string
+}
+
+func (f *fakeIndexer) IndexDocument(_ context.Context, _ *domain.ResourceTable, rec *domain.Record) error {
+	f.indexed = append(f.indexed, rec.ID)
+	return nil
+}
+
+func (f *fakeIndexer) RemoveDocument(_ context.Context, _, documentID string) error {
+	f.removed = append(f.removed, documentID)
+	return nil
+}
+
+func TestCreateIndexesRecordForKnowledge(t *testing.T) {
+	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
+	indexer := &fakeIndexer{}
+	svc.SetKnowledgeIndexer(indexer)
+	table := &domain.ResourceTable{
+		ResourceID: "res-1",
+		TableName:  "t1",
+		Columns: []domain.ColumnMapping{
+			{FieldLogicalID: "title", ColumnName: "title", FieldType: "string"},
+		},
+	}
+	rec, err := svc.Create(context.Background(), table, domain.CreateInput{
+		Data:  map[string]any{"title": "打印机"},
+		Actor: "admin",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if len(indexer.indexed) != 1 || indexer.indexed[0] != rec.ID {
+		t.Fatalf("expected record indexed, got %+v", indexer.indexed)
+	}
+}

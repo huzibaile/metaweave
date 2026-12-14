@@ -104,6 +104,7 @@ type Invocation struct {
 	PromptVersion  string           `json:"promptVersion"`
 	InputHash      string           `json:"inputHash"`
 	Output         map[string]any   `json:"output,omitempty"`
+	Citations      []string         `json:"citations,omitempty"`
 	Status         InvocationStatus `json:"status"`
 	Degraded       bool             `json:"degraded"`
 	Error          string           `json:"error,omitempty"`

@@ -77,6 +77,8 @@ type Config struct {
 	AIGatewayTimeout time.Duration
 	// AICircuitCooldown 是提供方熔断后的冷却时长。
 	AICircuitCooldown time.Duration
+	// AIEmbedding 是 RAG 向量化配置；为空时禁用知识检索。
+	AIEmbedding *AIEmbeddingConfig
 	// Env 是运行环境标识；production 下禁止可伪造主体的 header 模式。
 	Env string
 	// AuthMode 是 HTTP 主体认证模式：header（仅开发测试）、jwt 或 oidc。
@@ -191,6 +193,10 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		if err != nil {
 			return Config{}, err
 		}
+	}
+
+	if cfg.AIEmbedding, err = loadEmbedding(lookup); err != nil {
+		return Config{}, err
 	}
 
 	if value, ok := lookup("METAWEAVE_AUTH_MODE"); ok && strings.TrimSpace(value) != "" {
@@ -490,4 +496,56 @@ func parseAIProviders(raw string) ([]AIProviderConfig, error) {
 		})
 	}
 	return providers, nil
+}
+
+// AIEmbeddingConfig 描述 OpenAI 兼容的向量化服务。
+type AIEmbeddingConfig struct {
+	BaseURL string
+	APIKey  string
+	Model   string
+	Dim     int
+	Timeout time.Duration
+}
+
+func loadEmbedding(lookup func(string) (string, bool)) (*AIEmbeddingConfig, error) {
+	baseURL := strings.TrimSpace(getenv(lookup, "METAWEAVE_AI_EMBEDDING_BASE_URL"))
+	model := strings.TrimSpace(getenv(lookup, "METAWEAVE_AI_EMBEDDING_MODEL"))
+	if baseURL == "" && model == "" {
+		return nil, nil
+	}
+	if baseURL == "" || model == "" {
+		return nil, errors.New("METAWEAVE_AI_EMBEDDING_BASE_URL and METAWEAVE_AI_EMBEDDING_MODEL must be set together")
+	}
+	if _, err := url.ParseRequestURI(baseURL); err != nil {
+		return nil, fmt.Errorf("METAWEAVE_AI_EMBEDDING_BASE_URL is invalid: %w", err)
+	}
+	cfg := &AIEmbeddingConfig{
+		BaseURL: baseURL,
+		APIKey:  strings.TrimSpace(getenv(lookup, "METAWEAVE_AI_EMBEDDING_API_KEY")),
+		Model:   model,
+		Dim:     1024,
+		Timeout: 20 * time.Second,
+	}
+	if raw := strings.TrimSpace(getenv(lookup, "METAWEAVE_AI_EMBEDDING_DIM")); raw != "" {
+		dim, err := strconv.Atoi(raw)
+		if err != nil || dim < 64 || dim > 4096 {
+			return nil, errors.New("METAWEAVE_AI_EMBEDDING_DIM must be an integer between 64 and 4096")
+		}
+		cfg.Dim = dim
+	}
+	var err error
+	if cfg.Timeout, err = duration(lookup, "METAWEAVE_AI_EMBEDDING_TIMEOUT", cfg.Timeout); err != nil {
+		return nil, err
+	}
+	if cfg.Timeout < time.Second || cfg.Timeout > 2*time.Minute {
+		return nil, errors.New("METAWEAVE_AI_EMBEDDING_TIMEOUT must be between 1s and 2m")
+	}
+	return cfg, nil
+}
+
+func getenv(lookup func(string) (string, bool), key string) string {
+	if value, ok := lookup(key); ok {
+		return value
+	}
+	return ""
 }

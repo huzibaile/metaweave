@@ -517,11 +517,11 @@
 
 - **责任角色**：架构负责人、安全负责人、运维负责人。
 - **来源**：[S6-001 模型网关与受控 AI 动作](../09-execution/S6-001-ai-gateway.md) 边界记录。
-- **现状与暂缓原因**：S6-001 只覆盖对话/结构化生成的最小闭环；RAG/知识库、工具白名单执行、异步慢任务、评测集版本基线与告警、独立降级记录仍未实现；离线评测最小闭环已由 S6-009 交付，但不足以满足 AI-001 的完整发布/运维证据要求。RAG 还依赖文档 ACL 与检索过滤，需与权限演进一并设计。
-- **代码证据**：`internal/adapter/ai/gateway/`、`internal/app/ai/service.go`、`internal/app/ai/eval/`、`cmd/metaweave-eval/`、`internal/platform/metrics`。
+- **现状与暂缓原因**：RAG 已由 S6-011 交付（`REAL[]` 向量、文档 ACL 过滤、引用回传、OpenAI 兼容 embedding）；工具白名单执行（如 `create_draft`）、异步慢任务、检索/降级告警与独立降级记录仍未实现；离线评测最小闭环已由 S6-009 交付，但不足以满足 AI-001 的完整发布/运维证据要求。
+- **代码证据**：`internal/adapter/ai/gateway/`、`internal/app/ai/service.go`、`internal/app/knowledge/`、`internal/adapter/ai/embedding/`、`internal/adapter/postgres/knowledge/`、`migrations/000024_ai_knowledge.sql`、`internal/app/ai/eval/`、`cmd/metaweave-eval/`、`internal/platform/metrics`。
 - **复查时机**：接入知识问答、工具调用或准备 AI-001 发布验收时。
 - **完成判据**：检索按主体权限过滤且引用不越权；工具执行有白名单、参数范围与循环上限；评测集与离线评测可重复；降级/超时/配额有指标、告警与独立记录；文档、ADR 与追踪矩阵同步。
-- **关闭证据**：待补。
+- **关闭证据**：RAG 部分见 [S6-011](../09-execution/S6-011-ai-knowledge-retrieval.md) 与 ADR-048；工具执行与告警关闭证据待补。
 
 #### DEF-044：独立评审批次整改（S6-003…S7-002）
 

@@ -401,3 +401,37 @@ func TestLoadRejectsInvalidPackageTrust(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadEmbeddingConfiguration(t *testing.T) {
+	cfg, err := load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL":          validDatabaseURL,
+		"METAWEAVE_AI_EMBEDDING_BASE_URL": "https://api.siliconflow.cn/v1",
+		"METAWEAVE_AI_EMBEDDING_API_KEY":  "sk-test",
+		"METAWEAVE_AI_EMBEDDING_MODEL":    "BAAI/bge-m3",
+		"METAWEAVE_AI_EMBEDDING_DIM":      "1024",
+		"METAWEAVE_AI_EMBEDDING_TIMEOUT":  "25s",
+	}))
+	if err != nil {
+		t.Fatalf("load embedding config: %v", err)
+	}
+	if cfg.AIEmbedding == nil || cfg.AIEmbedding.Model != "BAAI/bge-m3" || cfg.AIEmbedding.Dim != 1024 || cfg.AIEmbedding.Timeout != 25*time.Second {
+		t.Fatalf("unexpected embedding config: %+v", cfg.AIEmbedding)
+	}
+}
+
+func TestLoadRejectsIncompleteEmbeddingConfiguration(t *testing.T) {
+	if _, err := load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL":          validDatabaseURL,
+		"METAWEAVE_AI_EMBEDDING_BASE_URL": "https://api.siliconflow.cn/v1",
+	})); err == nil || !strings.Contains(err.Error(), "must be set together") {
+		t.Fatalf("expected incomplete embedding error, got %v", err)
+	}
+	if _, err := load(environment(map[string]string{
+		"METAWEAVE_DATABASE_URL":          validDatabaseURL,
+		"METAWEAVE_AI_EMBEDDING_BASE_URL": "https://api.siliconflow.cn/v1",
+		"METAWEAVE_AI_EMBEDDING_MODEL":    "bge",
+		"METAWEAVE_AI_EMBEDDING_DIM":      "10",
+	})); err == nil || !strings.Contains(err.Error(), "between 64 and 4096") {
+		t.Fatalf("expected dim validation error, got %v", err)
+	}
+}

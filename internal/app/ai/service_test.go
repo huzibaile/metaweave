@@ -3,11 +3,13 @@ package ai
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	domain "github.com/huzibaile/metaweave/internal/domain/ai"
 	domainaudit "github.com/huzibaile/metaweave/internal/domain/audit"
+	"github.com/huzibaile/metaweave/internal/domain/knowledge"
 	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
 )
 
@@ -430,5 +432,75 @@ func TestInvokeRejectsDisabledAndMissingAction(t *testing.T) {
 	}
 	if _, err := service.Invoke(context.Background(), "missing", "", "user-1", map[string]any{"text": "x"}, false); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("expected not found, got %v", err)
+	}
+}
+
+type fakeRetriever struct {
+	passages  []knowledge.Passage
+	err       error
+	principal string
+	resource  string
+	query     string
+	calls     int
+}
+
+func (r *fakeRetriever) Retrieve(_ context.Context, principalID, resourceID, query string, _ int) ([]knowledge.Passage, error) {
+	r.calls++
+	r.principal, r.resource, r.query = principalID, resourceID, query
+	return r.passages, r.err
+}
+
+func TestInvokeInjectsKnowledgeContextAndCitations(t *testing.T) {
+	repo := newFakeRepository()
+	gateway := &fakeGateway{response: domain.CompletionResponse{JSON: map[string]any{"label": "硬件"}, Provider: "p", Model: "m"}}
+	permission := &fakePermission{decision: domainperm.Decision{Allowed: true}}
+	retriever := &fakeRetriever{passages: []knowledge.Passage{{DocumentID: "doc-1", Content: "打印机卡纸请检查纸盒", Score: 0.9}}}
+	service := NewService(repo, gateway, permission, &fakeAudit{}, WithRetriever(retriever))
+	definition := testDefinition()
+	definition.Tools = []string{"knowledge"}
+	if _, err := service.RegisterAction(context.Background(), definition, "admin"); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	invocation, err := service.Invoke(context.Background(), definition.Name, "key-1", "alice", map[string]any{"text": "打印机"}, false)
+	if err != nil {
+		t.Fatalf("invoke: %v", err)
+	}
+	if retriever.calls != 1 || retriever.principal != "alice" || retriever.resource != testResourceID {
+		t.Fatalf("unexpected retriever call: %+v", retriever)
+	}
+	if !strings.Contains(gateway.request.System, "打印机卡纸请检查纸盒") {
+		t.Fatalf("knowledge not injected into system prompt: %s", gateway.request.System)
+	}
+	if len(invocation.Citations) != 1 || invocation.Citations[0] != "doc-1" {
+		t.Fatalf("unexpected citations: %+v", invocation.Citations)
+	}
+}
+
+func TestInvokeStopsWhenKnowledgeRetrievalForbidden(t *testing.T) {
+	repo := newFakeRepository()
+	gateway := &fakeGateway{response: domain.CompletionResponse{JSON: map[string]any{"label": "x"}}}
+	permission := &fakePermission{decision: domainperm.Decision{Allowed: true}}
+	retriever := &fakeRetriever{err: knowledge.ErrForbidden}
+	service := NewService(repo, gateway, permission, &fakeAudit{}, WithRetriever(retriever))
+	definition := testDefinition()
+	definition.Tools = []string{"knowledge"}
+	if _, err := service.RegisterAction(context.Background(), definition, "admin"); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if _, err := service.Invoke(context.Background(), definition.Name, "", "alice", map[string]any{"text": "x"}, false); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("expected forbidden, got %v", err)
+	}
+	if gateway.calls != 0 {
+		t.Fatal("gateway must not be called when retrieval is forbidden")
+	}
+}
+
+func TestRegisterActionRejectsUnknownTool(t *testing.T) {
+	service, _, _ := newTestService(t, newFakeRepository(), &fakeGateway{})
+	definition := testDefinition()
+	definition.Tools = []string{"shell"}
+	if _, err := service.RegisterAction(context.Background(), definition, "admin"); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("expected invalid input, got %v", err)
 	}
 }

@@ -67,3 +67,19 @@ groups:
         annotations:
           summary: "AI 输出 Schema 不合规升高"
           description: "最近 10 分钟非法响应比例升高，检查 Prompt/模型版本与输出 Schema 兼容性。"
+
+      - alert: MetaweaveAIKnowledgeIndexErrors
+        expr: sum(rate(metaweave_ai_knowledge_index_total{result="error"}[10m])) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "AI 知识索引写入失败"
+          description: "最近 10 分钟向量化或索引写入持续失败，检查 embedding 服务、密钥、维度和数据库。"
+
+      - alert: MetaweaveAIKnowledgeRetrievalErrors
+        expr: sum(rate(metaweave_ai_knowledge_retrieval_total{result="error"}[10m])) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "AI 知识检索失败"
+          description: "最近 10 分钟 RAG 检索持续报错；动作已按降级执行或失败，检查 embedding 服务与权限服务。"

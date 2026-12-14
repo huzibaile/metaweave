@@ -14,11 +14,11 @@
 - S3 受控业务动作与事务性 Outbox、工作流状态机、文档生命周期与批量操作
 - S4 应用包安装/升级/停用/恢复、主子文档与引用完整性、聚合公式、包内角色/授权/工作流种子
 - S5 可观测性基线、备份与恢复演练、每日备份调度、优雅停机、依赖故障演练、离线制品与升级回退演练
-- S6 AI 网关、签名 Webhook 投递、Outbox 多实例租约/死信、审计失败语义、HTTP 认证、保留期清理
+- S6 AI 网关与知识检索、签名 Webhook 投递、Outbox 多实例租约/死信、审计失败语义、HTTP 认证、保留期清理
 - S7 字段级读写权限与脱敏、元数据快照 DTO、包结构弃用/删除、包停用/启用审计
 - S8 已交付高风险切片独立评审与整改（S8-001）、组织模型与行级数据范围（S8-002）
 
-详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)、[S6-001](docs/09-execution/S6-001-ai-gateway.md)、[S7-001](docs/09-execution/S7-001-field-level-permissions.md)、[S8-001](docs/09-execution/S8-001-independent-review-and-remediation.md)、[S8-002](docs/09-execution/S8-002-organization-and-data-scope.md)。设计器、多租户、真实 IdP、包仓库、AI 运营闭环仍未实现；本文档不代表已通过任何认证或生产就绪。
+详见 [S0-001](docs/09-execution/S0-001-engineering-skeleton.md)、[S1-001](docs/09-execution/S1-001-metadata-and-permission-kernel.md)、[S2-001](docs/09-execution/S2-001-crud-and-formula-engine.md)、[S3-001](docs/09-execution/S3-001-controlled-actions-and-outbox.md)、[S4-001](docs/09-execution/S4-001-package-manifest-and-installation.md)、[S5-001](docs/09-execution/S5-001-observability-baseline.md)、[S6-001](docs/09-execution/S6-001-ai-gateway.md)、[S6-011](docs/09-execution/S6-011-ai-knowledge-retrieval.md)、[S7-001](docs/09-execution/S7-001-field-level-permissions.md)、[S8-001](docs/09-execution/S8-001-independent-review-and-remediation.md)、[S8-002](docs/09-execution/S8-002-organization-and-data-scope.md)。设计器、多租户、真实 IdP、包仓库、AI 工具执行与告警闭环仍未实现；本文档不代表已通过任何认证或生产就绪。
 
 ## 1. 阅读顺序
 
@@ -53,6 +53,7 @@
 - [应用包与行业扩展规范](docs/02-architecture/application-package-and-industry-extension.md)
 - [数据与 PostgreSQL 设计](docs/02-architecture/data-and-postgresql-design.md)
 - [AI 能力架构](docs/02-architecture/ai-architecture.md)
+- [AI 向量化与国产化部署](docs/05-operations/ai-embedding-and-domestic-deployment.md)
 - [信创与部署兼容规范](docs/02-architecture/xinchuang-compatibility.md)
 
 ### 工程、质量与运维
@@ -121,6 +122,7 @@
 - [S6-008 OIDC/JWKS 认证](docs/09-execution/S6-008-oidc-jwks-authentication.md)
 - [S6-009 AI 动作离线评测](docs/09-execution/S6-009-ai-offline-eval.md)
 - [S6-010 设计态 AI 草案与人工审批](docs/09-execution/S6-010-ai-design-draft-approval.md)
+- [S6-011 AI 知识检索（RAG）](docs/09-execution/S6-011-ai-knowledge-retrieval.md)
 - [S7-001 字段级读写权限与脱敏](docs/09-execution/S7-001-field-level-permissions.md)
 - [S7-002 元数据发布快照 DTO 化](docs/09-execution/S7-002-metadata-snapshot-dto.md)
 - [S7-003 包结构弃用与删除](docs/09-execution/S7-003-package-structure-deprecation-and-removal.md)
@@ -155,6 +157,7 @@
 - [ADR-045 包目录制品](docs/02-architecture/adr/ADR-045-package-directory-artifacts.md)
 - [ADR-046 设计态 AI 草案与四眼审批](docs/02-architecture/adr/ADR-046-ai-design-draft-approval.md)
 - [ADR-047 组织树与行级数据范围](docs/02-architecture/adr/ADR-047-organization-and-row-data-scope.md)
+- [ADR-048 AI 知识检索与国产化向量存储](docs/02-architecture/adr/ADR-048-ai-knowledge-retrieval.md)
 
 ## 3. 快速开始（当前仅后端骨架）
 
