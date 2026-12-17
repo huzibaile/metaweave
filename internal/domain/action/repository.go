@@ -18,6 +18,8 @@ type Repository interface {
 	CreateAction(ctx context.Context, a *Action) error
 	// GetActionByName 返回指定名称的操作，不存在时返回 nil。
 	GetActionByName(ctx context.Context, name string) (*Action, error)
+	// ListActions 返回动作定义；resourceID 非空时只返回该资源的动作。
+	ListActions(ctx context.Context, resourceID string) ([]Action, error)
 
 	// CreateExecution 插入新的执行。当相同 (action_id, idempotency_key) 的执行
 	// 已存在时，返回 ErrIdempotencyConflict。

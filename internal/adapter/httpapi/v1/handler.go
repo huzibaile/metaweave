@@ -25,6 +25,7 @@ type MetadataService interface {
 	RegisterField(ctx context.Context, f domainmeta.Field, actor string) (*domainmeta.Field, error)
 	PublishPackage(ctx context.Context, packageID, version, actor string) (*domainmeta.PublishRecord, error)
 	GetPublishedResourceSchema(ctx context.Context, packageNamespace, resourceLogicalID string) (*appsvc.UISchema, error)
+	ListPublishedSchemas(ctx context.Context) ([]appsvc.UISchema, error)
 	InstallPackage(ctx context.Context, manifest []byte, actor string) (*domainmeta.InstallRecord, error)
 	InstallPackageWithAssets(ctx context.Context, manifest []byte, assets []domainmeta.PackageAsset, actor string) (*domainmeta.InstallRecord, error)
 	GetPackageAsset(ctx context.Context, namespace, path string) (*domainmeta.PackageAsset, error)
@@ -133,6 +134,8 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 	h.router.HandleFunc("POST /fields", h.registerField)
 	h.router.HandleFunc("POST /packages/{id}/publish", h.publishPackage)
 	h.router.HandleFunc("GET /schema/{namespace}/{resource}", h.getSchema)
+	h.router.HandleFunc("GET /schemas", h.listSchemas)
+	h.router.HandleFunc("GET /me", h.getMe)
 
 	// 包安装端点
 	h.registerInstallRoutes()
@@ -311,6 +314,34 @@ func (h *Handler) getSchema(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, schema)
+}
+
+// listSchemas 返回所有已启用包中的已发布资源描述，供前端导航与渲染器发现资源。
+func (h *Handler) listSchemas(w http.ResponseWriter, r *http.Request) {
+	schemas, err := h.metadata.ListPublishedSchemas(r.Context())
+	if err != nil {
+		mapMetadataError(w, err)
+		return
+	}
+	if schemas == nil {
+		schemas = []appsvc.UISchema{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schemas": schemas})
+}
+
+// getMe 返回当前请求的主体。SPA 用它在登录后验证令牌并取得权限判定所需的
+// principalId；它不返回任何令牌或密钥内容。
+func (h *Handler) getMe(w http.ResponseWriter, r *http.Request) {
+	if principal, ok := r.Context().Value(principalContextKey{}).(auth.Principal); ok {
+		writeJSON(w, http.StatusOK, map[string]any{"principalId": principal.ID, "kind": string(principal.Kind)})
+		return
+	}
+	id := actor(r)
+	if !actorUUIDPattern.MatchString(id) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "no authenticated principal")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"principalId": id, "kind": "user"})
 }
 
 func (h *Handler) createPrincipal(w http.ResponseWriter, r *http.Request) {

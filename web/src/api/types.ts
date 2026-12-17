@@ -1,0 +1,247 @@
+// 与后端 /api/v1 契约对应的 TypeScript 类型（只消费既有 API 与 ADD-UI 扩展）。
+
+export interface UIField {
+  id: string
+  name: string
+  label: string
+  type: string
+  required: boolean
+  formula?: string
+  readPermission?: string
+  writePermission?: string
+  sortOrder: number
+  referenceResourceId?: string
+  defaultValue?: string
+  deprecated?: boolean
+}
+
+export interface UIListSchema {
+  columns: string[]
+  sort: string
+  pageSize: number
+  filters: string[]
+}
+
+export interface UIFormSchema {
+  fields: string[]
+  formula: string[]
+}
+
+export interface UISchema {
+  resourceId: string
+  namespace?: string
+  resource?: string
+  name: string
+  label: string
+  pluralLabel?: string
+  description?: string
+  fields: UIField[]
+  list: UIListSchema
+  form: UIFormSchema
+}
+
+export interface Principal {
+  principalId: string
+  kind: string
+}
+
+export interface DocumentRecord {
+  id: string
+  resourceId: string
+  data: Record<string, unknown>
+  version: number
+  docStatus: number
+  archivedAt: string | null
+  deletedAt: string | null
+  createdAt: string
+  updatedAt: string
+  createdBy: string
+  updatedBy: string
+  orgUnitId: string
+}
+
+export interface ListResult {
+  items: DocumentRecord[]
+  total: number
+}
+
+export interface AggregateRow {
+  group?: string
+  value: number
+}
+
+export interface AggregateResult {
+  agg: string
+  field?: string
+  rows: AggregateRow[]
+  truncated?: boolean
+}
+
+export interface ActionDef {
+  id: string
+  name: string
+  kind: string
+  resourceId: string
+  permission: string
+  description: string
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ActionExecution {
+  id: string
+  actionId: string
+  idempotencyKey: string
+  principalId: string
+  input: Record<string, unknown>
+  status: string
+  result: Record<string, unknown>
+  error?: string
+  createdAt: string
+}
+
+export interface Decision {
+  allowed: boolean
+  effect?: string
+  resourceId?: string
+  action?: string
+  reason?: string
+}
+
+export interface DmsNode {
+  id: string
+  parentId: string
+  type: string
+  name: string
+  sequence: number
+  createdBy: string
+  createdAt: string
+}
+
+export interface DmsDocument {
+  id: string
+  nodeId: string
+  docType: string
+  title: string
+  templateId?: string
+  currentVersion: number
+  state: string
+  lockedBy?: string
+  lockedAt?: string | null
+  lockExpiresAt?: string | null
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+  finalizedBy?: string
+  finalizedAt?: string | null
+  statusReason?: string
+}
+
+export interface DmsVersion {
+  id: string
+  documentId: string
+  versionNo: number
+  sha256: string
+  size: number
+  filename: string
+  contentType: string
+  label?: string
+  comment?: string
+  baseVersion?: number
+  uploader: string
+  createdAt: string
+}
+
+export interface DmsTemplate {
+  id: string
+  docType: string
+  name: string
+  currentVersion: number
+  createdBy: string
+  createdAt: string
+}
+
+export interface DmsTemplateVersion {
+  id: string
+  templateId: string
+  versionNo: number
+  sha256: string
+  size: number
+  filename: string
+  contentType: string
+  uploader: string
+  createdAt: string
+}
+
+export interface WorkflowState {
+  code: string
+  name: string
+  final: boolean
+  assigneePermission?: string
+  timeoutMinutes?: number
+  escalatePermission?: string
+}
+
+export interface WorkflowTransition {
+  action: string
+  from: string
+  to: string
+  permission?: string
+}
+
+export interface WorkflowDefinition {
+  id: string
+  resourceId: string
+  logicalId: string
+  name: string
+  initialState: string
+  version: number
+  states: WorkflowState[]
+  transitions: WorkflowTransition[]
+  createdAt: string
+  createdBy: string
+}
+
+export interface WorkflowInstance {
+  id: string
+  workflowId: string
+  workflowVersion: number
+  documentId: string
+  currentState: string
+  version: number
+  createdAt: string
+  updatedAt: string
+  createdBy: string
+  disposedAt?: string | null
+  disposeReason?: string
+}
+
+export interface WorkflowHistory {
+  id: string
+  instanceId: string
+  action: string
+  fromState: string
+  toState: string
+  actor: string
+  createdAt: string
+}
+
+export interface WorkflowTask {
+  id: string
+  instanceId: string
+  resourceId: string
+  documentId: string
+  state: string
+  requiredPermission: string
+  escalatePermission?: string
+  dueAt?: string | null
+  escalatedAt?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface TransitionResult {
+  instance: WorkflowInstance
+  history: WorkflowHistory
+}

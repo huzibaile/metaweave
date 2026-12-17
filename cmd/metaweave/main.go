@@ -95,8 +95,11 @@ func main() {
 }
 
 func run(arguments []string) error {
-	if len(arguments) != 1 {
-		return errors.New("usage: metaweave <serve|migrate>")
+	if len(arguments) == 0 {
+		return errors.New("usage: metaweave <serve|migrate|token>")
+	}
+	if arguments[0] != "token" && len(arguments) != 1 {
+		return errors.New("usage: metaweave <serve|migrate|token>")
 	}
 
 	cfg, err := config.Load()
@@ -120,8 +123,10 @@ func run(arguments []string) error {
 		return nil
 	case "serve":
 		return serve(signalContext, cfg)
+	case "token":
+		return runToken(arguments[1:], cfg, os.Stdout)
 	default:
-		return errors.New("usage: metaweave <serve|migrate>")
+		return errors.New("usage: metaweave <serve|migrate|token>")
 	}
 }
 

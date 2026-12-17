@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/huzibaile/metaweave/internal/adapter/httpapi/v1"
+	"github.com/huzibaile/metaweave/internal/adapter/httpapi/webui"
 	"github.com/huzibaile/metaweave/internal/platform/auth"
 	"github.com/huzibaile/metaweave/internal/platform/metrics"
 )
@@ -120,8 +121,11 @@ func newHandler(database Pinger, services Services, readinessTimeout time.Durati
 		_, _ = w.Write(dmsHTML)
 	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/console", http.StatusFound)
+		http.Redirect(w, r, "/app/", http.StatusFound)
 	})
+
+	// 新的元数据驱动控制台（Vue 单页应用）通过 go:embed 同源提供，不引入第二个服务。
+	mux.Handle("GET /app/", http.StripPrefix("/app/", webui.Handler()))
 
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

@@ -17,6 +17,7 @@
 - S6 AI 网关与知识检索、签名 Webhook 投递、Outbox 多实例租约/死信、审计失败语义、HTTP 认证、保留期清理
 - S7 字段级读写权限与脱敏、元数据快照 DTO、包结构弃用/删除、包停用/启用审计
 - S8 已交付高风险切片独立评审与整改（S8-001）、组织模型与行级数据范围（S8-002）、实施人员二次开发验证包（S8-003）
+- S9 项目文档多版本管理（DMS-001～DMS-006）；Web 工作台（REQ-WEB-001 WEB-001～WEB-006：Vue 3 + TS + Element Plus、预签发令牌登录、元数据驱动列表/表单、DMS 界面、任务箱、双端公式 golden）
 
 详见 [S0-001](docs/09-实施/S0-001-工程骨架任务.md)、[S1-001](docs/09-实施/S1-001-元数据与权限内核.md)、[S2-001](docs/09-实施/S2-001-业务CRUD与公式引擎.md)、[S3-001](docs/09-实施/S3-001-受控业务动作与事务性Outbox.md)、[S4-001](docs/09-实施/S4-001-包清单与安装机制.md)、[S5-001](docs/09-实施/S5-001-可观测性基线.md)、[S6-001](docs/09-实施/S6-001-模型网关与受控AI动作.md)、[S6-011](docs/09-实施/S6-011-AI知识检索RAG.md)、[S6-012](docs/09-实施/S6-012-AI工具执行.md)、[S7-001](docs/09-实施/S7-001-字段级读写权限与脱敏.md)、[S8-001](docs/09-实施/S8-001-高风险切片独立评审与整改.md)、[S8-002](docs/09-实施/S8-002-组织模型与行级数据范围.md)、[S8-003](docs/09-实施/S8-003-实施人员二次开发验证包.md)。设计器、多租户、真实 IdP、包仓库、AI 异步慢任务仍未实现；本文档不代表已通过任何认证或生产就绪。
 
@@ -129,6 +130,10 @@
 - [S7-003 包结构弃用与删除](docs/09-实施/S7-003-包结构弃用与删除.md)
 - [S8-002 组织模型与行级数据范围](docs/09-实施/S8-002-组织模型与行级数据范围.md)
 - [S8-003 实施人员二次开发验证包](docs/09-实施/S8-003-实施人员二次开发验证包.md)
+- [S9-001 项目文档多版本管理](docs/09-实施/S9-001-项目文档多版本管理.md)
+- [S9-002 Web 前端与元数据驱动 UI](docs/09-实施/S9-002-Web前端与元数据驱动UI.md)
+- [ADR-053 前端技术栈](docs/02-架构/决策记录/ADR-053-前端技术栈.md)
+- [ADR-054 UI Schema 契约扩展与列表布局](docs/02-架构/决策记录/ADR-054-UI-Schema契约扩展与列表布局.md)
 - [测试环境部署拓扑](docs/09-实施/测试环境部署拓扑.md)
 - [ADR-018 S0 工程基线](docs/02-架构/决策记录/ADR-018-S0工程基线.md)
 - [ADR-019 S1 元数据与权限内核](docs/02-架构/决策记录/ADR-019-S1元数据与权限内核.md)
@@ -162,9 +167,9 @@
 - [ADR-048 AI 知识检索与国产化向量存储](docs/02-架构/决策记录/ADR-048-AI知识检索与国产化向量存储.md)
 - [ADR-049 AI 工具执行白名单与降级边界](docs/02-架构/决策记录/ADR-049-AI工具执行.md)
 
-## 3. 快速开始（当前仅后端骨架）
+## 3. 快速开始（后端 + Web 工作台）
 
-前置：Go 1.27+、可访问的 PostgreSQL 17、`make`。
+前置：Go 1.27+、可访问的 PostgreSQL 17、`make`；构建或开发前端还需 Node 24 + npm。
 
 ```bash
 # 1. 启动本地 PostgreSQL（可选）
@@ -195,9 +200,19 @@ curl 127.0.0.1:8080/readyz    # 就绪：带超时的数据库 Ping
 # 查看事件 -> GET  /api/v1/outbox
 
 # 6. 质量门禁
-make check                    # fmt + vet + test + race + build
+make check                    # fmt + vet + test + race + build + web-check（type-check/lint/Vitest/build+embed）
 METAWEAVE_TEST_DATABASE_URL=postgresql://metaweave:metaweave@localhost:5432/metaweave make test-integration
+
+# 7. Web 工作台（默认 /app/，Go embed 内嵌；独立 /console、/dms 演示页保留）
+npm --prefix web ci
+make web-dev                  # Vite 开发服务器（/api 代理到 :8080；打开 /app/）
+make web-build                # 生产构建并同步进 internal/adapter/httpapi/webui/dist
+./bin/metaweave token issue --subject <主体UUID> --ttl 12h   # 需 METAWEAVE_AUTH_MODE=jwt 与 ≥32 字符 JWT 密钥；输出令牌并写审计
+# 浏览器打开 http://127.0.0.1:8080/app/，粘贴令牌登录；令牌只保存在页面内存
+make web-e2e                  # Playwright（vite preview + 浏览器内 mock API，不依赖后端/数据库）
 ```
+
+Web 使用说明、职责边界与已知限制见 [S9-002](docs/09-实施/S9-002-Web前端与元数据驱动UI.md) 与 [web/e2e/README.md](web/e2e/README.md)。
 
 远程测试环境的容器化部署与限制见[测试环境部署拓扑](docs/09-实施/测试环境部署拓扑.md)；服务、数据库、迁移和冒烟的实际验证记录见 [S0-001](docs/09-实施/S0-001-工程骨架任务.md)。
 

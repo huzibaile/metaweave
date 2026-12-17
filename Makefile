@@ -1,10 +1,10 @@
 GO := go
 BINARY := bin/metaweave
 
-.PHONY: help fmt-check vet comment-check link-check vuln test test-integration race build cross-build check serve migrate release sbom ai-eval secondary-dev-check
+.PHONY: help fmt-check vet comment-check link-check vuln test test-integration race build cross-build check serve migrate release sbom ai-eval secondary-dev-check web-install web-type-check web-lint web-test web-build web-check web-dev web-e2e
 
 help:
-	@printf '%s\n' 'Available targets:' '  make fmt-check' '  make vet' '  make comment-check' '  make link-check' '  make vuln' '  make test' '  make test-integration  # requires METAWEAVE_TEST_DATABASE_URL' '  make race' '  make build' '  make cross-build' '  make check' '  make migrate' '  make serve' '  make release VERSION=0.1.0' '  make sbom'
+	@printf '%s\n' 'Available targets:' '  make fmt-check' '  make vet' '  make comment-check' '  make link-check' '  make vuln' '  make test' '  make test-integration  # requires METAWEAVE_TEST_DATABASE_URL' '  make race' '  make build' '  make cross-build' '  make check' '  make web-install' '  make web-check' '  make web-dev' '  make web-e2e' '  make migrate' '  make serve' '  make release VERSION=0.1.0' '  make sbom'
 
 secondary-dev-check:
 	@scripts/devkit/secondary-dev-check.sh
@@ -48,8 +48,35 @@ cross-build:
 	GOOS=linux GOARCH=amd64 $(GO) build -trimpath -o bin/metaweave-linux-amd64 ./cmd/metaweave
 	GOOS=linux GOARCH=arm64 $(GO) build -trimpath -o bin/metaweave-linux-arm64 ./cmd/metaweave
 
-check: fmt-check vet comment-check link-check test race build
+check: fmt-check vet comment-check link-check test race build web-check
 	$(GO) build ./...
+
+# ---- Web 前端（web/）：质量门禁并入 make check，构建产物经 web/scripts/sync-embed.mjs 同步到 Go embed 目录 ----
+web-install:
+	npm --prefix web ci
+
+web-type-check:
+	npm --prefix web run type-check
+
+web-lint:
+	npm --prefix web run lint
+
+web-test:
+	npm --prefix web run test
+
+# 构建并同步制品到 internal/adapter/httpapi/webui/dist
+web-build:
+	npm --prefix web run build:embed
+
+# type-check + lint + 单测 + 构建（含 embed 同步）
+web-check: web-type-check web-lint web-test web-build
+
+web-dev:
+	npm --prefix web run dev
+
+# 默认用 vite preview + 浏览器内 mock API（先 npm --prefix web run build）；设置 METAWEAVE_WEB_URL 可对真实服务运行
+web-e2e:
+	npm --prefix web run e2e
 
 migrate: build
 	$(BINARY) migrate

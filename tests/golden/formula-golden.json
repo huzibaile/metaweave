@@ -1,0 +1,921 @@
+{
+  "version": 1,
+  "now": "2026-12-13T08:00:00Z",
+  "description": "公式双端 golden：由 Go internal/domain/formula/golden_test.go 与 web/src/formula/golden.test.ts 共同执行；任一端不一致 CI 失败。",
+  "cases": [
+    {
+      "name": "整数优先级",
+      "expr": "1 + 2 * 3",
+      "expect": {
+        "type": "decimal",
+        "value": "7"
+      }
+    },
+    {
+      "name": "括号改变优先级",
+      "expr": "(1 + 2) * 3",
+      "expect": {
+        "type": "decimal",
+        "value": "9"
+      }
+    },
+    {
+      "name": "十进制精确相加",
+      "expr": "0.1 + 0.2",
+      "expect": {
+        "type": "decimal",
+        "value": "0.3"
+      }
+    },
+    {
+      "name": "十进制除法",
+      "expr": "10 / 4",
+      "expect": {
+        "type": "decimal",
+        "value": "2.5"
+      }
+    },
+    {
+      "name": "十进制相等",
+      "expr": "0.1 + 0.2 == 0.3",
+      "expect": {
+        "type": "bool",
+        "value": "true"
+      }
+    },
+    {
+      "name": "一元负号",
+      "expr": "-5 + 2",
+      "expect": {
+        "type": "decimal",
+        "value": "-3"
+      }
+    },
+    {
+      "name": "负十进制",
+      "expr": "-0.5 * 2",
+      "expect": {
+        "type": "decimal",
+        "value": "-1"
+      }
+    },
+    {
+      "name": "取模",
+      "expr": "17 % 5",
+      "expect": {
+        "type": "int",
+        "value": "2"
+      }
+    },
+    {
+      "name": "负数取模",
+      "expr": "-17 % 5",
+      "expect": {
+        "type": "int",
+        "value": "-2"
+      }
+    },
+    {
+      "name": "字符串拼接",
+      "expr": "\"a\" + \"b\"",
+      "expect": {
+        "type": "string",
+        "value": "ab"
+      }
+    },
+    {
+      "name": "数字字符串参与算术",
+      "expr": "\"1.5\" + 1",
+      "expect": {
+        "type": "decimal",
+        "value": "2.5"
+      }
+    },
+    {
+      "name": "两个字符串相加仍是拼接",
+      "expr": "\"1.5\" + \"2.5\"",
+      "expect": {
+        "type": "string",
+        "value": "1.52.5"
+      }
+    },
+    {
+      "name": "逻辑与",
+      "expr": "true && false",
+      "expect": {
+        "type": "bool",
+        "value": "false"
+      }
+    },
+    {
+      "name": "与短路",
+      "expr": "false && (1 / 0 > 0)",
+      "expect": {
+        "type": "bool",
+        "value": "false"
+      }
+    },
+    {
+      "name": "或短路",
+      "expr": "true || (1 / 0 > 0)",
+      "expect": {
+        "type": "bool",
+        "value": "true"
+      }
+    },
+    {
+      "name": "非运算",
+      "expr": "!0 && !\"\"",
+      "expect": {
+        "type": "bool",
+        "value": "true"
+      }
+    },
+    {
+      "name": "三元条件",
+      "expr": "1 > 2 ? \"yes\" : \"no\"",
+      "expect": {
+        "type": "string",
+        "value": "no"
+      }
+    },
+    {
+      "name": "三元空值条件",
+      "expr": "null ? 1 : 2",
+      "expect": {
+        "type": "int",
+        "value": "2"
+      }
+    },
+    {
+      "name": "null 等于 null",
+      "expr": "null == null",
+      "expect": {
+        "type": "bool",
+        "value": "true"
+      }
+    },
+    {
+      "name": "null 不等于 0",
+      "expr": "null == 0",
+      "expect": {
+        "type": "bool",
+        "value": "false"
+      }
+    },
+    {
+      "name": "数字字符串比较按数值",
+      "expr": "\"10\" > \"9\"",
+      "expect": {
+        "type": "bool",
+        "value": "true"
+      }
+    },
+    {
+      "name": "字符串比较",
+      "expr": "\"abc\" < \"abd\"",
+      "expect": {
+        "type": "bool",
+        "value": "true"
+      }
+    },
+    {
+      "name": "日期字符串比较",
+      "expr": "\"2026-01-02\" > \"2026-01-01\"",
+      "expect": {
+        "type": "bool",
+        "value": "true"
+      }
+    },
+    {
+      "name": "字段引用乘法",
+      "expr": "price * quantity",
+      "env": {
+        "price": {
+          "type": "decimal",
+          "value": "25"
+        },
+        "quantity": {
+          "type": "int",
+          "value": "4"
+        },
+        "amount": {
+          "type": "decimal",
+          "value": "0.333333333333333333"
+        },
+        "flag": {
+          "type": "bool",
+          "value": "true"
+        },
+        "name": {
+          "type": "string",
+          "value": "Amy"
+        },
+        "start": {
+          "type": "datetime",
+          "value": "2026-01-01T00:00:00Z"
+        }
+      },
+      "expect": {
+        "type": "decimal",
+        "value": "100"
+      }
+    },
+    {
+      "name": "缺失字段为 null",
+      "expr": "missing == null",
+      "expect": {
+        "type": "bool",
+        "value": "true"
+      }
+    },
+    {
+      "name": "空值算术报错",
+      "expr": "null + 1",
+      "errorContains": "cannot add"
+    },
+    {
+      "name": "concat 混合类型",
+      "expr": "concat(\"ID-\", 42, true)",
+      "expect": {
+        "type": "string",
+        "value": "ID-42true"
+      }
+    },
+    {
+      "name": "concat 十进制固定 10 位",
+      "expr": "concat(1 / 8)",
+      "expect": {
+        "type": "string",
+        "value": "0.1250000000"
+      }
+    },
+    {
+      "name": "concat 跳过空值",
+      "expr": "concat(\"a\", null, \"b\")",
+      "expect": {
+        "type": "string",
+        "value": "ab"
+      }
+    },
+    {
+      "name": "字符串函数",
+      "expr": "upper(trim(\"  hello  \"))",
+      "expect": {
+        "type": "string",
+        "value": "HELLO"
+      }
+    },
+    {
+      "name": "Unicode 字符数",
+      "expr": "length(\"你好\")",
+      "expect": {
+        "type": "int",
+        "value": "2"
+      }
+    },
+    {
+      "name": "coalesce 取首个非空",
+      "expr": "coalesce(null, null, \"fallback\")",
+      "expect": {
+        "type": "string",
+        "value": "fallback"
+      }
+    },
+    {
+      "name": "coalesce 全空",
+      "expr": "coalesce(null, null)",
+      "expect": {
+        "type": "null",
+        "value": null
+      }
+    },
+    {
+      "name": "coalesce 保留零",
+      "expr": "coalesce(null, 0, 5)",
+      "expect": {
+        "type": "int",
+        "value": "0"
+      }
+    },
+    {
+      "name": "if 函数",
+      "expr": "if(2 > 1, \"big\", \"small\")",
+      "expect": {
+        "type": "string",
+        "value": "big"
+      }
+    },
+    {
+      "name": "if 空串为假",
+      "expr": "if(\"\", 1, 2)",
+      "expect": {
+        "type": "int",
+        "value": "2"
+      }
+    },
+    {
+      "name": "abs",
+      "expr": "abs(-3.5)",
+      "expect": {
+        "type": "decimal",
+        "value": "3.5"
+      }
+    },
+    {
+      "name": "floor 负数",
+      "expr": "floor(-1.5)",
+      "expect": {
+        "type": "int",
+        "value": "-2"
+      }
+    },
+    {
+      "name": "ceil",
+      "expr": "ceil(1.2)",
+      "expect": {
+        "type": "int",
+        "value": "2"
+      }
+    },
+    {
+      "name": "round 远离零",
+      "expr": "round(2.5)",
+      "expect": {
+        "type": "decimal",
+        "value": "3"
+      }
+    },
+    {
+      "name": "round 负半数远离零",
+      "expr": "round(-2.5)",
+      "expect": {
+        "type": "decimal",
+        "value": "-3"
+      }
+    },
+    {
+      "name": "round 小数位",
+      "expr": "round(1.2345, 2)",
+      "expect": {
+        "type": "decimal",
+        "value": "1.23"
+      }
+    },
+    {
+      "name": "round 精确半数",
+      "expr": "round(1.005, 2)",
+      "expect": {
+        "type": "decimal",
+        "value": "1.01"
+      }
+    },
+    {
+      "name": "round 非法位数",
+      "expr": "round(1.2, 11)",
+      "errorContains": "round digits must be an integer between 0 and 10"
+    },
+    {
+      "name": "round 空值传播",
+      "expr": "round(null)",
+      "expect": {
+        "type": "null",
+        "value": null
+      }
+    },
+    {
+      "name": "now 固定时钟",
+      "expr": "now()",
+      "expect": {
+        "type": "datetime",
+        "value": "2026-12-13T08:00:00Z"
+      }
+    },
+    {
+      "name": "now 与带偏移字符串相等",
+      "expr": "now() == \"2026-12-13T16:00:00+08:00\"",
+      "expect": {
+        "type": "bool",
+        "value": "true"
+      }
+    },
+    {
+      "name": "concat 日期时间",
+      "expr": "concat(now())",
+      "expect": {
+        "type": "string",
+        "value": "2026-12-13T08:00:00Z"
+      }
+    },
+    {
+      "name": "date_add 月末夹取",
+      "expr": "date_add(\"2026-01-31T10:00:00+08:00\", 1, \"month\")",
+      "expect": {
+        "type": "datetime",
+        "value": "2026-02-28T02:00:00Z"
+      }
+    },
+    {
+      "name": "date_add 闰年",
+      "expr": "date_add(\"2024-02-29\", 1, \"year\")",
+      "expect": {
+        "type": "datetime",
+        "value": "2025-02-28T00:00:00Z"
+      }
+    },
+    {
+      "name": "date_add 分钟",
+      "expr": "date_add(\"2026-01-01T00:00:00Z\", 90, \"minute\")",
+      "expect": {
+        "type": "datetime",
+        "value": "2026-01-01T01:30:00Z"
+      }
+    },
+    {
+      "name": "date_add 负月",
+      "expr": "date_add(\"2026-03-31\", -1, \"month\")",
+      "expect": {
+        "type": "datetime",
+        "value": "2026-02-28T00:00:00Z"
+      }
+    },
+    {
+      "name": "date_add 环境日期",
+      "expr": "date_add(start, 30, \"day\")",
+      "env": {
+        "price": {
+          "type": "decimal",
+          "value": "25"
+        },
+        "quantity": {
+          "type": "int",
+          "value": "4"
+        },
+        "amount": {
+          "type": "decimal",
+          "value": "0.333333333333333333"
+        },
+        "flag": {
+          "type": "bool",
+          "value": "true"
+        },
+        "name": {
+          "type": "string",
+          "value": "Amy"
+        },
+        "start": {
+          "type": "datetime",
+          "value": "2026-01-01T00:00:00Z"
+        }
+      },
+      "expect": {
+        "type": "datetime",
+        "value": "2026-01-31T00:00:00Z"
+      }
+    },
+    {
+      "name": "date_diff 天数",
+      "expr": "date_diff(\"day\", \"2026-01-01\", \"2026-01-03\")",
+      "expect": {
+        "type": "int",
+        "value": "2"
+      }
+    },
+    {
+      "name": "date_diff 负数",
+      "expr": "date_diff(\"hour\", \"2026-01-01T02:00:00Z\", \"2026-01-01T00:00:00Z\")",
+      "expect": {
+        "type": "int",
+        "value": "-2"
+      }
+    },
+    {
+      "name": "date_diff 截断",
+      "expr": "date_diff(\"day\", \"2026-01-01T00:00:00Z\", \"2026-01-01T23:59:59Z\")",
+      "expect": {
+        "type": "int",
+        "value": "0"
+      }
+    },
+    {
+      "name": "date_add 非法单位",
+      "expr": "date_add(\"2026-01-01\", 1, \"fortnight\")",
+      "errorContains": "date_add: unsupported unit \"fortnight\""
+    },
+    {
+      "name": "date_add 金额非整数",
+      "expr": "date_add(\"2026-01-01\", 1.5, \"day\")",
+      "errorContains": "date_add: second argument must be an integer"
+    },
+    {
+      "name": "date_diff 非法单位",
+      "expr": "date_diff(\"year\", \"2026-01-01\", \"2026-01-02\")",
+      "errorContains": "date_diff: unsupported unit \"year\""
+    },
+    {
+      "name": "count 统计全部行",
+      "expr": "count(items)",
+      "collections": {
+        "items": [
+          {
+            "amount": {
+              "type": "int",
+              "value": "1"
+            }
+          },
+          {
+            "amount": {
+              "type": "decimal",
+              "value": "2.5"
+            }
+          },
+          {
+            "note": {
+              "type": "string",
+              "value": "not a number"
+            }
+          },
+          {}
+        ]
+      },
+      "expect": {
+        "type": "int",
+        "value": "4"
+      }
+    },
+    {
+      "name": "sum 聚合",
+      "expr": "sum(items, \"amount\")",
+      "collections": {
+        "items": [
+          {
+            "amount": {
+              "type": "int",
+              "value": "1"
+            }
+          },
+          {
+            "amount": {
+              "type": "decimal",
+              "value": "2.5"
+            }
+          },
+          {
+            "note": {
+              "type": "string",
+              "value": "not a number"
+            }
+          },
+          {}
+        ]
+      },
+      "expect": {
+        "type": "decimal",
+        "value": "3.5"
+      }
+    },
+    {
+      "name": "avg 聚合",
+      "expr": "avg(items, \"amount\")",
+      "collections": {
+        "items": [
+          {
+            "amount": {
+              "type": "int",
+              "value": "1"
+            }
+          },
+          {
+            "amount": {
+              "type": "decimal",
+              "value": "2.5"
+            }
+          },
+          {
+            "note": {
+              "type": "string",
+              "value": "not a number"
+            }
+          },
+          {}
+        ]
+      },
+      "expect": {
+        "type": "decimal",
+        "value": "1.75"
+      }
+    },
+    {
+      "name": "min 聚合（裸标识符字段）",
+      "expr": "min(items, amount)",
+      "collections": {
+        "items": [
+          {
+            "amount": {
+              "type": "int",
+              "value": "1"
+            }
+          },
+          {
+            "amount": {
+              "type": "decimal",
+              "value": "2.5"
+            }
+          },
+          {
+            "note": {
+              "type": "string",
+              "value": "not a number"
+            }
+          },
+          {}
+        ]
+      },
+      "expect": {
+        "type": "decimal",
+        "value": "1"
+      }
+    },
+    {
+      "name": "max 聚合",
+      "expr": "max(items, \"amount\")",
+      "collections": {
+        "items": [
+          {
+            "amount": {
+              "type": "int",
+              "value": "1"
+            }
+          },
+          {
+            "amount": {
+              "type": "decimal",
+              "value": "2.5"
+            }
+          },
+          {
+            "note": {
+              "type": "string",
+              "value": "not a number"
+            }
+          },
+          {}
+        ]
+      },
+      "expect": {
+        "type": "decimal",
+        "value": "2.5"
+      }
+    },
+    {
+      "name": "avg 空集合为 null",
+      "expr": "avg(items, \"amount\")",
+      "collections": {
+        "items": []
+      },
+      "expect": {
+        "type": "null",
+        "value": null
+      }
+    },
+    {
+      "name": "sum 空集合为零",
+      "expr": "sum(items, \"amount\")",
+      "collections": {
+        "items": []
+      },
+      "expect": {
+        "type": "decimal",
+        "value": "0"
+      }
+    },
+    {
+      "name": "min 空集合为 null",
+      "expr": "min(items, \"amount\")",
+      "collections": {
+        "items": []
+      },
+      "expect": {
+        "type": "null",
+        "value": null
+      }
+    },
+    {
+      "name": "未知集合报错",
+      "expr": "count(missing)",
+      "collections": {},
+      "errorContains": "count: unknown collection \"missing\""
+    },
+    {
+      "name": "聚合非数值字段报错",
+      "expr": "sum(items, \"note\")",
+      "collections": {
+        "items": [
+          {
+            "amount": {
+              "type": "int",
+              "value": "1"
+            }
+          },
+          {
+            "amount": {
+              "type": "decimal",
+              "value": "2.5"
+            }
+          },
+          {
+            "note": {
+              "type": "string",
+              "value": "not a number"
+            }
+          },
+          {}
+        ]
+      },
+      "errorContains": "sum: field \"note\" is not numeric"
+    },
+    {
+      "name": "除以零",
+      "expr": "1 / 0",
+      "errorContains": "value out of range"
+    },
+    {
+      "name": "未知函数",
+      "expr": "foo(1)",
+      "errorContains": "unknown function \"foo\""
+    },
+    {
+      "name": "布尔字段条件",
+      "expr": "flag ? \"on\" : \"off\"",
+      "env": {
+        "price": {
+          "type": "decimal",
+          "value": "25"
+        },
+        "quantity": {
+          "type": "int",
+          "value": "4"
+        },
+        "amount": {
+          "type": "decimal",
+          "value": "0.333333333333333333"
+        },
+        "flag": {
+          "type": "bool",
+          "value": "true"
+        },
+        "name": {
+          "type": "string",
+          "value": "Amy"
+        },
+        "start": {
+          "type": "datetime",
+          "value": "2026-01-01T00:00:00Z"
+        }
+      },
+      "expect": {
+        "type": "string",
+        "value": "on"
+      }
+    },
+    {
+      "name": "字符串字段拼接",
+      "expr": "name + \"!\"",
+      "env": {
+        "price": {
+          "type": "decimal",
+          "value": "25"
+        },
+        "quantity": {
+          "type": "int",
+          "value": "4"
+        },
+        "amount": {
+          "type": "decimal",
+          "value": "0.333333333333333333"
+        },
+        "flag": {
+          "type": "bool",
+          "value": "true"
+        },
+        "name": {
+          "type": "string",
+          "value": "Amy"
+        },
+        "start": {
+          "type": "datetime",
+          "value": "2026-01-01T00:00:00Z"
+        }
+      },
+      "expect": {
+        "type": "string",
+        "value": "Amy!"
+      }
+    },
+    {
+      "name": "高精度十进制乘法",
+      "expr": "amount * 3",
+      "env": {
+        "price": {
+          "type": "decimal",
+          "value": "25"
+        },
+        "quantity": {
+          "type": "int",
+          "value": "4"
+        },
+        "amount": {
+          "type": "decimal",
+          "value": "0.333333333333333333"
+        },
+        "flag": {
+          "type": "bool",
+          "value": "true"
+        },
+        "name": {
+          "type": "string",
+          "value": "Amy"
+        },
+        "start": {
+          "type": "datetime",
+          "value": "2026-01-01T00:00:00Z"
+        }
+      },
+      "expect": {
+        "type": "decimal",
+        "value": "0.999999999999999999"
+      }
+    },
+    {
+      "name": "超出 int64 的字面量转十进制",
+      "expr": "9223372036854775808",
+      "expect": {
+        "type": "decimal",
+        "value": "9223372036854775808"
+      }
+    },
+    {
+      "name": "int64 最大值加一变十进制",
+      "expr": "9223372036854775807 + 1",
+      "expect": {
+        "type": "decimal",
+        "value": "9223372036854775808"
+      }
+    },
+    {
+      "name": "混合优先级",
+      "expr": "1 + 2 > 2 && 3 * 2 == 6",
+      "expect": {
+        "type": "bool",
+        "value": "true"
+      }
+    },
+    {
+      "name": "语法错误：缺右操作数",
+      "expr": "1 +",
+      "errorContains": "unexpected token"
+    },
+    {
+      "name": "语法错误：未闭合字符串",
+      "expr": "\"abc",
+      "errorContains": "unterminated string"
+    },
+    {
+      "name": "布尔不可比较",
+      "expr": "true < 1",
+      "errorContains": "cannot compare"
+    },
+    {
+      "name": "abs 非数值",
+      "expr": "abs(\"x\")",
+      "errorContains": "abs requires a numeric argument"
+    },
+    {
+      "name": "length 参数数量错误",
+      "expr": "length()",
+      "errorContains": "length requires 1 argument, got 0"
+    },
+    {
+      "name": "转义换行",
+      "expr": "\"line\\nnext\"",
+      "expect": {
+        "type": "string",
+        "value": "line\nnext"
+      }
+    },
+    {
+      "name": "点号字段引用",
+      "expr": "doc.price * 2",
+      "env": {
+        "price": {
+          "type": "decimal",
+          "value": "25"
+        }
+      },
+      "expect": {
+        "type": "decimal",
+        "value": "50"
+      }
+    }
+  ]
+}
