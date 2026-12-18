@@ -66,6 +66,8 @@ type Services struct {
 	Workflows  WorkflowService
 	Retention  RetentionService
 	DMS        DMSService
+	// Accounts 是本地账号口令登录服务（DEF-053）；为空时不存在 /auth 端点。
+	Accounts AccountService
 	// OpsAudit 记录运维接口（保留期清理、死信重放）的审计。
 	OpsAudit OpsAudit
 }
@@ -87,6 +89,7 @@ type Handler struct {
 	workflows  WorkflowService
 	retention  RetentionService
 	dms        DMSService
+	accounts   AccountService
 	// authenticator 非空时强制 Bearer 令牌，忽略 X-Actor-ID。
 	authenticator auth.Authenticator
 	// operationsToken 保护运维接口；为空时运维接口一律拒绝。
@@ -122,6 +125,7 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 		workflows:  services.Workflows,
 		retention:  services.Retention,
 		dms:        services.DMS,
+		accounts:   services.Accounts,
 		opsAudit:   services.OpsAudit,
 	}
 	for _, opt := range opts {
@@ -174,6 +178,12 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 	// 文档多版本管理端点
 	h.registerDMSRoutes()
 
+	// 本地账号登录端点（DEF-053）：/auth/login 必须匿名可达，登出要求已认证。
+	if h.accounts != nil {
+		h.router.HandleFunc("POST /auth/login", h.login)
+		h.router.HandleFunc("POST /auth/logout", h.logout)
+	}
+
 	if h.authenticator != nil {
 		return h.authenticated(h.router)
 	}
@@ -185,6 +195,11 @@ type principalContextKey struct{}
 // authenticated 校验 Bearer 令牌并把主体放入上下文；失败直接 401。
 func (h *Handler) authenticated(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 口令登录本身不能要求 Bearer 令牌。
+		if h.accounts != nil && r.Method == http.MethodPost && r.URL.Path == "/auth/login" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		principal, err := h.authenticator.Authenticate(r)
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid credentials")

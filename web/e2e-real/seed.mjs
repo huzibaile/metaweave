@@ -2,6 +2,7 @@
 // 在一个全新的数据库上创建验收数据。脚本可重复执行之前应先重建数据库。
 //
 // 用法：METAWEAVE_AUTH_JWT_SECRET=... node web/e2e-real/seed.mjs
+import { execFileSync } from 'node:child_process'
 import { createHmac, randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -150,6 +151,32 @@ const instance = (await api('POST', `/workflows/${workflow.id}/instances`, {
 const tasks = (await api('GET', '/workflow-tasks', { token: operator })).body.items
 if (!tasks.some((t) => t.instanceId === instance.id)) throw new Error('workflow task was not created for the e2e principal')
 
+// 6. 本地账号（DEF-053）：通过运维 CLI 创建账号（口令只经 stdin 传递），
+// 再把它加入同一个角色，使账号登录后的权限与令牌登录一致。
+let accountState
+let lockAccountState
+if (process.env.METAWEAVE_E2E_BIN) {
+  const accountUsername = process.env.METAWEAVE_E2E_ACCOUNT_USERNAME ?? 'e2e_operator'
+  const accountPassword = process.env.METAWEAVE_E2E_ACCOUNT_PASSWORD ?? 'E2E-account-pass-2026'
+  const lockUsername = `${accountUsername}_lock`
+  const lockPassword = process.env.METAWEAVE_E2E_LOCK_PASSWORD ?? 'E2E-lock-pass-2026'
+  const createAccount = (username, displayName, email, password) => {
+    const output = execFileSync(process.env.METAWEAVE_E2E_BIN, [
+      'account', 'create', '--username', username, '--display-name', displayName, '--email', email,
+    ], { input: `${password}\n`, env: process.env, encoding: 'utf8' })
+    const match = /principal id: ([0-9a-f-]+)/.exec(output)
+    if (!match) throw new Error(`account create output unexpected: ${output}`)
+    return match[1]
+  }
+  const accountPrincipalId = createAccount(accountUsername, 'E2E 账号用户', 'e2e-account@metaweave.local', accountPassword)
+  const lockPrincipalId = createAccount(lockUsername, 'E2E 锁定演练', 'e2e-lock@metaweave.local', lockPassword)
+  for (const principalId of [accountPrincipalId, lockPrincipalId]) {
+    await api('POST', '/role-assignments', { token: operator, body: { principalId, roleId: role.id } })
+  }
+  accountState = { username: accountUsername, password: accountPassword, principalId: accountPrincipalId }
+  lockAccountState = { username: lockUsername, password: lockPassword, principalId: lockPrincipalId }
+}
+
 const state = {
   baseUrl: BASE,
   principal,
@@ -160,6 +187,8 @@ const state = {
   recordIds: [record1.id, record2.id],
   dms: { spaceId: space.id, projectId: project.id, documentId: dmsDoc.id, versionIds: [version1.id, version2.id] },
   workflow: { id: workflow.id, instanceId: instance.id, taskId: tasks.find((t) => t.instanceId === instance.id)?.id },
+  account: accountState,
+  lockAccount: lockAccountState,
 }
 mkdirSync(dirname(STATE_FILE), { recursive: true })
 writeFileSync(STATE_FILE, JSON.stringify(state, null, 2))

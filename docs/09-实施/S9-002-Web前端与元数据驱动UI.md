@@ -1,6 +1,6 @@
 # S9-002 Web 前端与元数据驱动 UI 实施记录
 
-> 文档编号：S9-002　版本：v1.1.0　状态：已完成　完成日期：2026-12-18
+> 文档编号：S9-002　版本：v1.3.0　状态：已完成　完成日期：2026-12-18
 > 关联需求：[REQ-WEB-001](../01-产品/Web前端与元数据驱动UI.md)（WEB-001～WEB-006）　关联 ADR：[ADR-053](../02-架构/决策记录/ADR-053-前端技术栈.md)、[ADR-054](../02-架构/决策记录/ADR-054-UI-Schema契约扩展与列表布局.md)、[ADR-052](../02-架构/决策记录/ADR-052-项目文档多版本管理.md)
 
 ## 1. 目标与范围
@@ -14,7 +14,7 @@
 - WEB-005 任务箱界面：待处理任务、升级标记、关联文档跳转；
 - WEB-006 前端公式求值器：TS 端口 + 共享 golden（Go 与 TS 双方执行）。
 
-不在本期：正式账号/口令/OIDC 登录页（DEF-053）、可视化设计器与流程设计器（DEF-034）、全文检索/在线预览（DEF-050）、真实用户验收与信创浏览器矩阵取证。
+不在本期：正式账号/口令/OIDC 登录页（DEF-053）、可视化设计器与流程设计器（DEF-034）、全文检索/在线预览（DEF-050）、真实用户验收与信创浏览器矩阵取证。2026-12-18 追加：DEF-053 本地账号口令登录已由 [S9-003](S9-003-本地账号与登录会话.md) 交付（登录页增加用户名/口令表单，预签发令牌入口保留）。
 
 ## 2. 目录与构建
 
@@ -98,8 +98,9 @@ tests/golden/formula-golden.json  Go 与 TS 共用的 84 条 golden cases
 | `web/e2e-real/generic.real.spec.ts` | 已发布 schema → 列表/筛选 → 新建记录落库（Idempotency-Key）→ 编辑（version=2）→ 列表可见 |
 | `web/e2e-real/dms.real.spec.ts` | 空间树 → 文档详情 → 检出（真实锁）→ 上传 v3 → 上传者不可定稿（四眼复核）→ 换复核人登录定稿 → API 校验 `currentVersion=3`、`state=finalized`、`finalizedBy=复核人` |
 | `web/e2e-real/tasks.real.spec.ts` | 真实待办 → 关联文档 → 处理台 → `approve` 流转 → 待办消失、实例 `approved` |
+| `web/e2e-real/account.real.spec.ts` | 本地账号口令登录（S9-003）→ 登出后旧令牌 401；错口令 4 次提示、第 5 次锁定 → `account unlock` 恢复；预签发令牌入口仍可用；匿名 `/me` 401 |
 
-结果（2026-12-18）：**6 passed**。真实联调发现并修复两处此前 mock 未覆盖的问题：
+结果（2026-12-18）：**6 passed**；追加 S9-003 账号用例后 **10 passed**。真实联调发现并修复两处此前 mock 未覆盖的问题：
 
 - **DMS 授权资源键缺陷**：`mw_grant.resource_id` 为 UUID 外键，而 DMS 权限判定使用子系统键 `dms`；`/decisions?resourceId=dms` 500，`METAWEAVE_DMS_ENFORCE_PERMISSIONS=true` 下所有 DMS 判定失败。迁移 `migrations/000030_grant_resource_key_text.sql` 把 `resource_id` 改为 `TEXT`（metadata 资源仍为 UUID 文本），`seed.mjs` 给角色授予 `dms.read/write/finalize/admin`；修复后四个判定均 `allowed:true`。
 - **DMS 定稿四眼复核**：真实服务要求定稿人 ≠ 当前版本上传者（原 mock 用例直接定稿掩盖了它）。真实用例改为两个真实主体（验收用户 + 复核人）：上传者看到禁用「定稿」与提示后退出，复核人登录完成定稿。
@@ -114,7 +115,7 @@ tests/golden/formula-golden.json  Go 与 TS 共用的 84 条 golden cases
 ## 6. 已知边界与遗留
 
 - **真实用户验收与信创浏览器矩阵取证待补**：真实后端 E2E 已覆盖（见 §5.1），Chromium/Firefox/WebKit 三内核已通过（见 §5.2），但验收记录仍是开发侧自动化证据，信创环境尚未实机取证。
-- **OIDC 登录跳转**未实现独立登录页（v1 范围为预签发令牌）；正式账号体系仍挂 DEF-053。
+- **OIDC 登录跳转**未实现独立登录页；正式本地账号体系已由 [S9-003](S9-003-本地账号与登录会话.md) 交付（DEF-053 关闭，2026-12-18），预签发令牌保留。
 - **动作 UI**：API 客户端具备 `listActions/executeAction`，但本期未提供通用动作面板；受控动作仍可经 API 使用。
 - **DMS 界面权限点**按 `dms.*` 四级判定，文档级/组织范围等更细粒度由服务端独立拦截；界面按钮禁用态以 `dms.*` + 锁状态为准。
 - **可视化设计器、流程设计器、草稿自动保存、协作编辑**仍为 DEF-034 暂缓。
@@ -127,3 +128,4 @@ tests/golden/formula-golden.json  Go 与 TS 共用的 84 条 golden cases
 | 2026-12-17 | 初版：交付 WEB-001～WEB-006；新增 ADR-054；更新需求追踪矩阵与暂缓工作登记册（DEF-021 关闭前端部分）。 |
 | 2026-12-18 | v1.1.0：新增真实后端 E2E（`make web-e2e-real`，6 passed）；修复 DMS 授权资源键缺陷（迁移 000030）并覆盖四眼复核真实流程。 |
 | 2026-12-18 | v1.2.0：新增跨浏览器矩阵（chromium/firefox/webkit，mock 4/4 与真实 6/6），`PLAYWRIGHT_BROWSER`/`PLAYWRIGHT_EXECUTABLE_PATH` 支持信创浏览器补证。 |
+| 2026-12-18 | v1.3.0：S9-003 交付 DEF-053 本地账号口令登录；真实后端 E2E 追加 `account.real.spec.ts` 4 条，共 10 passed。 |

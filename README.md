@@ -208,6 +208,8 @@ npm --prefix web ci
 make web-dev                  # Vite 开发服务器（/api 代理到 :8080；打开 /app/）
 make web-build                # 生产构建并同步进 internal/adapter/httpapi/webui/dist
 ./bin/metaweave token issue --subject <主体UUID> --ttl 12h   # 需 METAWEAVE_AUTH_MODE=jwt 与 ≥32 字符 JWT 密钥；输出令牌并写审计
+./bin/metaweave account create --username zhangsan       # 本地账号（口令从 stdin 读入，不回显）；set-password / disable / enable / unlock / revoke-sessions 同 --username
+# 浏览器工作台登录页支持「用户名 + 口令」或预签发访问令牌两种入口（/auth/login、/auth/logout，见 docs/09-实施/S9-003）
 # 浏览器打开 http://127.0.0.1:8080/app/，粘贴令牌登录；令牌只保存在页面内存
 make web-e2e                  # Playwright（vite preview + 浏览器内 mock API，不依赖后端/数据库）
 make web-e2e-real             # 真实 Go 服务 + PostgreSQL + JWT + DMS 强制权限（会重建专用测试库 schema，见 web/e2e-real/README.md）

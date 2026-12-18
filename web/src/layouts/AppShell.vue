@@ -17,13 +17,14 @@ const active = computed(() => {
   return '/'
 })
 const principalId = computed(() => auth.principal?.principalId ?? '')
+const displayName = computed(() => auth.username || principalId.value)
 
 onMounted(() => {
   void dmsPermissions.load()
 })
 
-function logout(): void {
-  auth.clear()
+async function logout(): Promise<void> {
+  await auth.logout()
   schemaStore.reset()
   dmsPermissions.reset()
   void router.replace({ name: 'login' })
@@ -43,7 +44,7 @@ function logout(): void {
         <router-link to="/tasks" :class="{ active: active === '/tasks' }">任务箱</router-link>
       </nav>
       <div class="shell-user">
-        <span class="principal" :title="principalId">{{ principalId }}</span>
+        <span class="principal" :title="principalId">{{ displayName }}</span>
         <el-button size="small" @click="logout">退出</el-button>
       </div>
     </header>

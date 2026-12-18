@@ -12,6 +12,8 @@ export interface SeedState {
   recordIds: string[]
   dms: { spaceId: string; projectId: string; documentId: string; versionIds: string[] }
   workflow: { id: string; instanceId: string; taskId: string }
+  account?: { username: string; password: string; principalId: string }
+  lockAccount?: { username: string; password: string; principalId: string }
 }
 
 // 由 web/e2e-real/seed.mjs 针对真实数据库写入；每次运行真实 E2E 前重新生成。

@@ -45,6 +45,14 @@ export interface Principal {
   kind: string
 }
 
+/** POST /auth/login 的响应（DEF-053 本地账号登录）。 */
+export interface LoginResponse {
+  token: string
+  expiresAt: string
+  principalId: string
+  username: string
+}
+
 export interface DocumentRecord {
   id: string
   resourceId: string

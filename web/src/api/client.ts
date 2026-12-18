@@ -1,6 +1,8 @@
 // 唯一的 HTTP 访问层：统一注入 Bearer Token、解析后端错误、处理 401。
 // 令牌仅存在于内存（Pinia auth store），不写 localStorage/sessionStorage。
 
+import type { LoginResponse } from './types'
+
 const API_BASE = '/api/v1'
 
 export class ApiError extends Error {
@@ -119,6 +121,45 @@ export function isForbidden(error: unknown): boolean {
 
 export function isUnauthorized(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401
+}
+
+/** 登录页使用：用户名/口令登录（DEF-053），成功后返回绑定会话的令牌。 */
+export async function passwordLogin(username: string, password: string): Promise<LoginResponse> {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}/auth/login`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    })
+  } catch {
+    throw new ApiError(0, 'network_error', '无法连接服务，请稍后重试。')
+  }
+  if (!response.ok) {
+    let code = 'error'
+    let message = ''
+    try {
+      const parsed = (await response.json()) as { code?: string; message?: string }
+      code = parsed.code ?? code
+      message = parsed.message ?? ''
+    } catch {
+      // 非 JSON 错误体：使用状态码兜底
+    }
+    throw new ApiError(response.status, code, message || `登录失败（HTTP ${response.status}）`)
+  }
+  return (await response.json()) as LoginResponse
+}
+
+/** 退出登录：吊销当前服务端会话（jti）。失败不阻塞本地退出。 */
+export async function logoutSession(): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', Authorization: `Bearer ${authProvider.getToken()}` },
+    })
+  } catch {
+    // 本地会话仍然清空；服务端会话由 TTL 兜底过期
+  }
 }
 
 /** 登录页使用：直接验证一枚候选令牌，不改动当前会话，也不触发 401 跳转。 */

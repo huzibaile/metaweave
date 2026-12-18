@@ -24,6 +24,7 @@ import (
 	"github.com/huzibaile/metaweave/internal/adapter/httpapi/v1"
 	outboxwebhook "github.com/huzibaile/metaweave/internal/adapter/outbox/webhook"
 	"github.com/huzibaile/metaweave/internal/adapter/postgres"
+	postgresaccount "github.com/huzibaile/metaweave/internal/adapter/postgres/account"
 	postgresaction "github.com/huzibaile/metaweave/internal/adapter/postgres/action"
 	postgresai "github.com/huzibaile/metaweave/internal/adapter/postgres/ai"
 	postgresaudit "github.com/huzibaile/metaweave/internal/adapter/postgres/audit"
@@ -35,6 +36,7 @@ import (
 	postgresretention "github.com/huzibaile/metaweave/internal/adapter/postgres/retention"
 	postgresworkflow "github.com/huzibaile/metaweave/internal/adapter/postgres/workflow"
 	"github.com/huzibaile/metaweave/internal/adapter/seeding"
+	appaccount "github.com/huzibaile/metaweave/internal/app/account"
 	actionsvc "github.com/huzibaile/metaweave/internal/app/action"
 	aisvc "github.com/huzibaile/metaweave/internal/app/ai"
 	auditsvc "github.com/huzibaile/metaweave/internal/app/audit"
@@ -96,10 +98,10 @@ func main() {
 
 func run(arguments []string) error {
 	if len(arguments) == 0 {
-		return errors.New("usage: metaweave <serve|migrate|token>")
+		return errors.New("usage: metaweave <serve|migrate|token|account>")
 	}
-	if arguments[0] != "token" && len(arguments) != 1 {
-		return errors.New("usage: metaweave <serve|migrate|token>")
+	if arguments[0] != "token" && arguments[0] != "account" && len(arguments) != 1 {
+		return errors.New("usage: metaweave <serve|migrate|token|account>")
 	}
 
 	cfg, err := config.Load()
@@ -125,8 +127,10 @@ func run(arguments []string) error {
 		return serve(signalContext, cfg)
 	case "token":
 		return runToken(arguments[1:], cfg, os.Stdout)
+	case "account":
+		return runAccount(arguments[1:], cfg, os.Stdin, os.Stdout)
 	default:
-		return errors.New("usage: metaweave <serve|migrate|token>")
+		return errors.New("usage: metaweave <serve|migrate|token|account>")
 	}
 }
 
@@ -305,7 +309,17 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if authErr != nil {
 			return fmt.Errorf("configure authenticator: %w", authErr)
 		}
-		apiOptions = append(apiOptions, httpapi.WithAuthenticator(authenticator))
+		// 本地账号口令登录（DEF-053）：登录令牌带 jti，登出/改密/禁用后会话立即失效。
+		accountService := appaccount.NewService(
+			postgresaccount.NewRepository(database),
+			permService,
+			func(principalID, sessionID string, expiresAt time.Time) (string, error) {
+				return auth.NewSessionToken([]byte(cfg.AuthJWTSecret), cfg.AuthJWTIssuer, principalID, auth.KindUser, authAudience(cfg.AuthAudience), sessionID, expiresAt)
+			},
+			appaccount.WithAudit(auditService),
+		)
+		services.Accounts = accountService
+		apiOptions = append(apiOptions, httpapi.WithAuthenticator(auth.NewSessionCheckingAuthenticator(authenticator, accountService)))
 	case "oidc":
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		authenticator, authErr := auth.NewJWKSAuthenticator(ctx, auth.JWKSConfig{
