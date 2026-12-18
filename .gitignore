@@ -30,5 +30,6 @@ logs*.zip
 /web/dist/
 /web/playwright-report/
 /web/test-results/
+/web/e2e-real/.seed-state.json
 /.tmp/
 /.npm-cache/

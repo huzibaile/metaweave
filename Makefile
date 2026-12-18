@@ -1,10 +1,10 @@
 GO := go
 BINARY := bin/metaweave
 
-.PHONY: help fmt-check vet comment-check link-check vuln test test-integration race build cross-build check serve migrate release sbom ai-eval secondary-dev-check web-install web-type-check web-lint web-test web-build web-check web-dev web-e2e
+.PHONY: help fmt-check vet comment-check link-check vuln test test-integration race build cross-build check serve migrate release sbom ai-eval secondary-dev-check web-install web-type-check web-lint web-test web-build web-check web-dev web-e2e web-e2e-real
 
 help:
-	@printf '%s\n' 'Available targets:' '  make fmt-check' '  make vet' '  make comment-check' '  make link-check' '  make vuln' '  make test' '  make test-integration  # requires METAWEAVE_TEST_DATABASE_URL' '  make race' '  make build' '  make cross-build' '  make check' '  make web-install' '  make web-check' '  make web-dev' '  make web-e2e' '  make migrate' '  make serve' '  make release VERSION=0.1.0' '  make sbom'
+	@printf '%s\n' 'Available targets:' '  make fmt-check' '  make vet' '  make comment-check' '  make link-check' '  make vuln' '  make test' '  make test-integration  # requires METAWEAVE_TEST_DATABASE_URL' '  make race' '  make build' '  make cross-build' '  make check' '  make web-install' '  make web-check' '  make web-dev' '  make web-e2e' '  make web-e2e-real  # 真实 Go 服务 + PostgreSQL + JWT 权限强制' '  make migrate' '  make serve' '  make release VERSION=0.1.0' '  make sbom'
 
 secondary-dev-check:
 	@scripts/devkit/secondary-dev-check.sh
@@ -77,6 +77,11 @@ web-dev:
 # 默认用 vite preview + 浏览器内 mock API（先 npm --prefix web run build）；设置 METAWEAVE_WEB_URL 可对真实服务运行
 web-e2e:
 	npm --prefix web run e2e
+
+# 真实后端 E2E：重建专用测试库 schema → migrate → 起真实 Go 服务（JWT + DMS 权限强制）→ seed → Playwright → 停服务。
+# 会 DROP SCHEMA，只能指向专用测试库；连接串见 web/e2e-real/run.sh 顶部注释。
+web-e2e-real:
+	bash web/e2e-real/run.sh
 
 migrate: build
 	$(BINARY) migrate

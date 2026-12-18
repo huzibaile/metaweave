@@ -1,6 +1,6 @@
 # S9-002 Web 前端与元数据驱动 UI 实施记录
 
-> 文档编号：S9-002　版本：v1.0.0　状态：已完成　完成日期：2026-12-17
+> 文档编号：S9-002　版本：v1.1.0　状态：已完成　完成日期：2026-12-18
 > 关联需求：[REQ-WEB-001](../01-产品/Web前端与元数据驱动UI.md)（WEB-001～WEB-006）　关联 ADR：[ADR-053](../02-架构/决策记录/ADR-053-前端技术栈.md)、[ADR-054](../02-架构/决策记录/ADR-054-UI-Schema契约扩展与列表布局.md)、[ADR-052](../02-架构/决策记录/ADR-052-项目文档多版本管理.md)
 
 ## 1. 目标与范围
@@ -88,10 +88,25 @@ tests/golden/formula-golden.json  Go 与 TS 共用的 84 条 golden cases
 
 本地运行需要 Go 1.27.x 与 Node 24（`npm --prefix web ci`）。E2E 默认不依赖后端/数据库（页面内 mock `/api/v1`），也可用 `METAWEAVE_WEB_URL` 指向真实服务运行（需要已发布资源与种子数据）。
 
+### 5.1 真实后端 E2E（2026-12-18 追加）
+
+`make web-e2e-real`（`web/e2e-real/run.sh`）一键重建专用测试库 schema → `migrate` → 启动真实 Go 服务（JWT + `METAWEAVE_DMS_ENFORCE_PERMISSIONS=true`）→ `seed.mjs` 造真实数据 → Playwright（`web/playwright.real.config.ts`，不拦截任何 API）→ 停服。
+
+| 文件 | 覆盖 |
+|---|---|
+| `web/e2e-real/auth.real.spec.ts` | 未登录跳转、坏令牌被后端 401、正确令牌进入工作台并退出、令牌不落 Web Storage；`/me` 为服务端主体；无令牌 401 |
+| `web/e2e-real/generic.real.spec.ts` | 已发布 schema → 列表/筛选 → 新建记录落库（Idempotency-Key）→ 编辑（version=2）→ 列表可见 |
+| `web/e2e-real/dms.real.spec.ts` | 空间树 → 文档详情 → 检出（真实锁）→ 上传 v3 → 上传者不可定稿（四眼复核）→ 换复核人登录定稿 → API 校验 `currentVersion=3`、`state=finalized`、`finalizedBy=复核人` |
+| `web/e2e-real/tasks.real.spec.ts` | 真实待办 → 关联文档 → 处理台 → `approve` 流转 → 待办消失、实例 `approved` |
+
+结果（2026-12-18）：**6 passed**。真实联调发现并修复两处此前 mock 未覆盖的问题：
+
+- **DMS 授权资源键缺陷**：`mw_grant.resource_id` 为 UUID 外键，而 DMS 权限判定使用子系统键 `dms`；`/decisions?resourceId=dms` 500，`METAWEAVE_DMS_ENFORCE_PERMISSIONS=true` 下所有 DMS 判定失败。迁移 `migrations/000030_grant_resource_key_text.sql` 把 `resource_id` 改为 `TEXT`（metadata 资源仍为 UUID 文本），`seed.mjs` 给角色授予 `dms.read/write/finalize/admin`；修复后四个判定均 `allowed:true`。
+- **DMS 定稿四眼复核**：真实服务要求定稿人 ≠ 当前版本上传者（原 mock 用例直接定稿掩盖了它）。真实用例改为两个真实主体（验收用户 + 复核人）：上传者看到禁用「定稿」与提示后退出，复核人登录完成定稿。
+
 ## 6. 已知边界与遗留
 
-- **未做真实后端/数据库的端到端与真实用户验收**：E2E 使用 page.route mock；Go 侧权限、并发、审计仍由单测/集成测试覆盖。DMS 真实用户验收记录待补（WEB-004 发布证据列）。
-- **浏览器矩阵证据（信创 Chromium 等）未验证**；当前只在系统 Chrome 上跑 Playwright。
+- **真实用户验收与信创浏览器矩阵取证待补**：真实后端 E2E 已覆盖（见 §5.1），但验收记录仍是开发侧自动化证据；浏览器只在系统 Chrome 上跑过。
 - **OIDC 登录跳转**未实现独立登录页（v1 范围为预签发令牌）；正式账号体系仍挂 DEF-053。
 - **动作 UI**：API 客户端具备 `listActions/executeAction`，但本期未提供通用动作面板；受控动作仍可经 API 使用。
 - **DMS 界面权限点**按 `dms.*` 四级判定，文档级/组织范围等更细粒度由服务端独立拦截；界面按钮禁用态以 `dms.*` + 锁状态为准。
@@ -103,3 +118,4 @@ tests/golden/formula-golden.json  Go 与 TS 共用的 84 条 golden cases
 | 日期 | 变更 |
 |---|---|
 | 2026-12-17 | 初版：交付 WEB-001～WEB-006；新增 ADR-054；更新需求追踪矩阵与暂缓工作登记册（DEF-021 关闭前端部分）。 |
+| 2026-12-18 | v1.1.0：新增真实后端 E2E（`make web-e2e-real`，6 passed）；修复 DMS 授权资源键缺陷（迁移 000030）并覆盖四眼复核真实流程。 |

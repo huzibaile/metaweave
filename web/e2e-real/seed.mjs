@@ -1,0 +1,166 @@
+// 真实后端 E2E 种子：只通过公开 HTTP API（+ 与后端共享的 JWT 密钥签发测试令牌）
+// 在一个全新的数据库上创建验收数据。脚本可重复执行之前应先重建数据库。
+//
+// 用法：METAWEAVE_AUTH_JWT_SECRET=... node web/e2e-real/seed.mjs
+import { createHmac, randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const BASE = process.env.METAWEAVE_E2E_BASE_URL ?? 'http://127.0.0.1:18080'
+const SECRET = process.env.METAWEAVE_AUTH_JWT_SECRET ?? ''
+const ISSUER = process.env.METAWEAVE_AUTH_JWT_ISSUER || 'metaweave'
+const STATE_FILE = process.env.METAWEAVE_E2E_STATE_FILE ?? join(dirname(fileURLToPath(import.meta.url)), '.seed-state.json')
+if (SECRET.length < 32) throw new Error('METAWEAVE_AUTH_JWT_SECRET (>=32 bytes) is required')
+
+function b64url(value) {
+  return Buffer.from(value).toString('base64url')
+}
+
+function sign(subject, kind = 'user', ttlSeconds = 7200) {
+  const now = Math.floor(Date.now() / 1000)
+  const header = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+  const payload = b64url(JSON.stringify({ sub: subject, iss: ISSUER, kind, exp: now + ttlSeconds }))
+  const signature = createHmac('sha256', SECRET).update(`${header}.${payload}`).digest('base64url')
+  return `${header}.${payload}.${signature}`
+}
+
+async function api(method, path, { token, body, headers = {}, expect = [200, 201, 204] } = {}) {
+  const init = { method, headers: { authorization: `Bearer ${token}`, ...headers } }
+  if (body instanceof FormData) init.body = body
+  else if (body !== undefined) {
+    init.body = JSON.stringify(body)
+    init.headers['content-type'] = 'application/json'
+  }
+  const response = await fetch(`${BASE}/api/v1${path}`, init)
+  const text = await response.text()
+  let parsed = null
+  try { parsed = text ? JSON.parse(text) : null } catch { parsed = text }
+  if (!expect.includes(response.status)) {
+    throw new Error(`${method} ${path} -> ${response.status}: ${text}`)
+  }
+  return { status: response.status, body: parsed }
+}
+
+const bootstrapSubject = randomUUID()
+const bootstrap = sign(bootstrapSubject)
+
+// 1. 主体（验收用户）。后续令牌的 sub 使用服务端生成的 principal.id。
+const principal = (await api('POST', '/principals', {
+  token: bootstrap,
+  body: { kind: 'user', name: 'E2E 验收用户', email: 'e2e@metaweave.local' },
+})).body
+const token = sign(principal.id)
+const operator = token
+
+// 角色、DMS 授权要早于任何 DMS 操作（METAWEAVE_DMS_ENFORCE_PERMISSIONS=true 时服务端会判定）。
+const role = (await api('POST', '/roles', { token: operator, body: { name: 'e2e_reviewer', description: '真实 E2E 评审角色' } })).body
+for (const action of ['dms.read', 'dms.write', 'dms.finalize', 'dms.admin']) {
+  await api('POST', '/grants', { token: operator, body: { roleId: role.id, resourceId: 'dms', action, effect: 'allow' } })
+}
+await api('POST', '/role-assignments', { token: operator, body: { principalId: principal.id, roleId: role.id } })
+
+// 第二个真实用户：定稿遵循四眼复核（定稿人必须是当前版本上传者以外的成员），
+// 所以真实流程里必须由另一个已认证主体完成「定稿」。给复核人同样的角色。
+const reviewer = (await api('POST', '/principals', {
+  token: operator,
+  body: { kind: 'user', name: 'E2E 复核人', email: 'e2e-reviewer@metaweave.local' },
+})).body
+const reviewerToken = sign(reviewer.id)
+await api('POST', '/role-assignments', { token: operator, body: { principalId: reviewer.id, roleId: role.id } })
+
+// 2. 虚构但真实发布的元数据包 e2e_inspection / inspection_order。
+const pkg = (await api('POST', '/packages', {
+  token: operator,
+  body: { namespace: 'e2e_inspection', name: 'E2E 检验单', kind: 'industry' },
+})).body
+const resource = (await api('POST', '/resources', {
+  token: operator,
+  body: { packageId: pkg.ID, logicalId: 'inspection_order', name: 'inspection_order', kind: 'document', label: '检验单', pluralLabel: '检验单' },
+})).body
+const fieldDefs = [
+  { logicalId: 'code', name: 'code', label: '编号', type: 'string', required: true, sortOrder: 1 },
+  { logicalId: 'title', name: 'title', label: '标题', type: 'string', sortOrder: 2 },
+  { logicalId: 'status', name: 'status', label: '状态', type: 'string', sortOrder: 3 },
+  { logicalId: 'amount', name: 'amount', label: '金额', type: 'decimal', sortOrder: 4 },
+]
+for (const f of fieldDefs) {
+  await api('POST', '/fields', { token: operator, body: { resourceId: resource.ID, ...f } })
+}
+await api('POST', `/packages/${pkg.ID}/publish`, { token: operator, body: { version: '1.0.0' } })
+const schemas = (await api('GET', '/schemas', { token: operator })).body.schemas
+if (!schemas.some((s) => s.namespace === 'e2e_inspection' && s.resource === 'inspection_order')) {
+  throw new Error('published schema e2e_inspection/inspection_order not listed by /schemas')
+}
+
+// 3. 两条真实记录（第一条来自表单，第二条由种子创建，供列表/详情/编辑使用）。
+const record1 = (await api('POST', '/data/e2e_inspection/inspection_order', {
+  token: operator,
+  headers: { 'idempotency-key': randomUUID() },
+  body: { data: { code: 'INS-001', title: '首件检验', status: 'open', amount: '12.50' } },
+})).body
+const record2 = (await api('POST', '/data/e2e_inspection/inspection_order', {
+  token: operator,
+  headers: { 'idempotency-key': randomUUID() },
+  body: { data: { code: 'INS-002', title: '出厂检验', status: 'draft', amount: '99.90' } },
+})).body
+
+// 4. DMS：空间 → 项目 → 文档 → 两个版本。
+const space = (await api('POST', '/dms/nodes', {
+  token: operator, body: { parentId: '', type: 'space', name: '交付一区', sequence: 1 },
+})).body
+const project = (await api('POST', '/dms/nodes', {
+  token: operator, body: { parentId: space.id, type: 'project', name: '项目A', sequence: 1 },
+})).body
+const dmsDoc = (await api('POST', '/dms/documents', {
+  token: operator, body: { nodeId: project.id, docType: '设计说明', title: '架构设计说明' },
+})).body
+async function upload(documentId, filename, content, label, comment, baseVersion) {
+  const form = new FormData()
+  form.append('file', new Blob([content], { type: 'text/plain' }), filename)
+  form.append('label', label)
+  form.append('comment', comment)
+  form.append('baseVersion', String(baseVersion))
+  return (await api('POST', `/dms/documents/${documentId}/versions`, { token: operator, body: form })).body
+}
+const version1 = await upload(dmsDoc.id, '架构设计说明-v1.txt', '初稿内容', '初稿', '初稿', 0)
+const version2 = await upload(dmsDoc.id, '架构设计说明-v2.txt', '评审稿内容', '评审稿', '按评审意见修改', 1)
+
+// 5. 工作流：待评审状态给 e2e.review 权限，授权给验收用户，启动实例生成真实待办。
+const workflow = (await api('POST', '/workflows', {
+  token: operator,
+  body: {
+    resourceId: resource.ID,
+    logicalId: 'inspection_review',
+    name: '检验单评审',
+    initialState: 'pending_review',
+    states: [
+      { code: 'pending_review', name: '待评审', assigneePermission: 'e2e.review', escalatePermission: 'e2e.review', timeoutMinutes: 60 },
+      { code: 'approved', name: '已通过', final: true },
+    ],
+    transitions: [{ action: 'approve', from: 'pending_review', to: 'approved', permission: 'e2e.review' }],
+  },
+})).body
+for (const action of ['e2e.review', 'document.update', 'document.read', 'document.create']) {
+  await api('POST', '/grants', { token: operator, body: { roleId: role.id, resourceId: resource.ID, action, effect: 'allow' } })
+}
+const instance = (await api('POST', `/workflows/${workflow.id}/instances`, {
+  token: operator, body: { documentId: record1.id },
+})).body
+const tasks = (await api('GET', '/workflow-tasks', { token: operator })).body.items
+if (!tasks.some((t) => t.instanceId === instance.id)) throw new Error('workflow task was not created for the e2e principal')
+
+const state = {
+  baseUrl: BASE,
+  principal,
+  token,
+  reviewer: { id: reviewer.id, name: reviewer.name, email: reviewer.email },
+  reviewerToken,
+  resource: { namespace: 'e2e_inspection', resource: 'inspection_order', resourceId: resource.ID },
+  recordIds: [record1.id, record2.id],
+  dms: { spaceId: space.id, projectId: project.id, documentId: dmsDoc.id, versionIds: [version1.id, version2.id] },
+  workflow: { id: workflow.id, instanceId: instance.id, taskId: tasks.find((t) => t.instanceId === instance.id)?.id },
+}
+mkdirSync(dirname(STATE_FILE), { recursive: true })
+writeFileSync(STATE_FILE, JSON.stringify(state, null, 2))
+process.stdout.write(`${JSON.stringify(state)}\n`)

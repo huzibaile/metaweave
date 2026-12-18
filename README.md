@@ -210,6 +210,7 @@ make web-build                # 生产构建并同步进 internal/adapter/httpap
 ./bin/metaweave token issue --subject <主体UUID> --ttl 12h   # 需 METAWEAVE_AUTH_MODE=jwt 与 ≥32 字符 JWT 密钥；输出令牌并写审计
 # 浏览器打开 http://127.0.0.1:8080/app/，粘贴令牌登录；令牌只保存在页面内存
 make web-e2e                  # Playwright（vite preview + 浏览器内 mock API，不依赖后端/数据库）
+make web-e2e-real             # 真实 Go 服务 + PostgreSQL + JWT + DMS 强制权限（会重建专用测试库 schema，见 web/e2e-real/README.md）
 ```
 
 Web 使用说明、职责边界与已知限制见 [S9-002](docs/09-实施/S9-002-Web前端与元数据驱动UI.md) 与 [web/e2e/README.md](web/e2e/README.md)。

@@ -13,6 +13,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e": "playwright test",
+    "e2e:real": "playwright test -c playwright.real.config.ts",
     "build:embed": "npm run build && node scripts/sync-embed.mjs"
   },
   "dependencies": {
