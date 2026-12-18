@@ -21,6 +21,24 @@ npx playwright test                 # 自动拉起 vite preview --port 4173
 
 默认使用系统 Chrome（`PLAYWRIGHT_CHANNEL=chrome`），不额外下载浏览器；如需其它通道可覆盖该变量。
 
+## 浏览器矩阵
+
+`playwright.matrix.config.ts` 用 Playwright 自带内核跑同一套 mock E2E：
+
+```bash
+PLAYWRIGHT_BROWSERS_PATH=../.tools/ms-playwright npx playwright install chromium firefox webkit
+PLAYWRIGHT_BROWSERS_PATH=../.tools/ms-playwright npx playwright test -c playwright.matrix.config.ts
+```
+
+也可用环境变量逐个切换（mock 与 `playwright.real.config.ts` 都支持）：
+
+- `PLAYWRIGHT_BROWSER=chromium|firefox|webkit`：Playwright 自带内核（不再用系统 Chrome）；
+- `PLAYWRIGHT_EXECUTABLE_PATH=/path/to/browser`：国产 Chromium 内核浏览器（信创）可执行文件，配合 `PLAYWRIGHT_BROWSER=chromium` 使用。
+
+2026-12-18 本机结果：chromium/firefox/webkit 各 4/4（mock），真实后端 E2E 也分别 6/6。
+Firefox 在 workspace-write 沙箱下会报 "Could not find profile folder"（profile 目录被沙箱拦截），本机用更宽文件访问重跑通过。
+信创 OS + 信创 Chromium 浏览器需在测试环境按同一命令补取证。
+
 ## 对真实服务运行
 
 ```bash

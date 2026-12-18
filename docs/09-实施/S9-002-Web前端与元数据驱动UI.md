@@ -104,9 +104,16 @@ tests/golden/formula-golden.json  Go 与 TS 共用的 84 条 golden cases
 - **DMS 授权资源键缺陷**：`mw_grant.resource_id` 为 UUID 外键，而 DMS 权限判定使用子系统键 `dms`；`/decisions?resourceId=dms` 500，`METAWEAVE_DMS_ENFORCE_PERMISSIONS=true` 下所有 DMS 判定失败。迁移 `migrations/000030_grant_resource_key_text.sql` 把 `resource_id` 改为 `TEXT`（metadata 资源仍为 UUID 文本），`seed.mjs` 给角色授予 `dms.read/write/finalize/admin`；修复后四个判定均 `allowed:true`。
 - **DMS 定稿四眼复核**：真实服务要求定稿人 ≠ 当前版本上传者（原 mock 用例直接定稿掩盖了它）。真实用例改为两个真实主体（验收用户 + 复核人）：上传者看到禁用「定稿」与提示后退出，复核人登录完成定稿。
 
+### 5.2 浏览器矩阵（2026-12-18 追加）
+
+- 配置：`web/playwright.matrix.config.ts`（chromium/firefox/webkit 三个 project，同一套 mock E2E）；mock 与真实 E2E 的 `playwright*.config.ts` 均支持 `PLAYWRIGHT_BROWSER=chromium|firefox|webkit`（改走 Playwright 自带内核，不再用系统 Chrome）与 `PLAYWRIGHT_EXECUTABLE_PATH`（指向国产 Chromium 内核浏览器可执行文件，信创环境用）。
+- 本机结果：mock E2E 三内核各 4/4；真实后端 E2E 三内核各 6/6（`PLAYWRIGHT_BROWSER=chromium|firefox|webkit make web-e2e-real`）。加上此前系统 Chrome 的 mock 4/4 与真实 6/6。
+- 说明：Firefox 在 workspace-write 沙箱下报 `Could not find profile folder`（profile 目录访问被沙箱拦截），宽文件访问下重跑通过；普通开发机无此限制。
+- **仍未取证**：信创操作系统（统信 UOS/麒麟等）+ 信创 Chromium 内核浏览器（奇安信/360 等）在 macOS 开发机上无法安装。测试环境执行步骤：`npm ci && npm run build` → `PLAYWRIGHT_BROWSER=chromium PLAYWRIGHT_EXECUTABLE_PATH=<浏览器可执行文件> npx playwright test`（mock）与同环境变量的 `bash web/e2e-real/run.sh`（真实后端）；记录浏览器版本、OS 版本与通过截图，回填本节。
+
 ## 6. 已知边界与遗留
 
-- **真实用户验收与信创浏览器矩阵取证待补**：真实后端 E2E 已覆盖（见 §5.1），但验收记录仍是开发侧自动化证据；浏览器只在系统 Chrome 上跑过。
+- **真实用户验收与信创浏览器矩阵取证待补**：真实后端 E2E 已覆盖（见 §5.1），Chromium/Firefox/WebKit 三内核已通过（见 §5.2），但验收记录仍是开发侧自动化证据，信创环境尚未实机取证。
 - **OIDC 登录跳转**未实现独立登录页（v1 范围为预签发令牌）；正式账号体系仍挂 DEF-053。
 - **动作 UI**：API 客户端具备 `listActions/executeAction`，但本期未提供通用动作面板；受控动作仍可经 API 使用。
 - **DMS 界面权限点**按 `dms.*` 四级判定，文档级/组织范围等更细粒度由服务端独立拦截；界面按钮禁用态以 `dms.*` + 锁状态为准。
@@ -119,3 +126,4 @@ tests/golden/formula-golden.json  Go 与 TS 共用的 84 条 golden cases
 |---|---|
 | 2026-12-17 | 初版：交付 WEB-001～WEB-006；新增 ADR-054；更新需求追踪矩阵与暂缓工作登记册（DEF-021 关闭前端部分）。 |
 | 2026-12-18 | v1.1.0：新增真实后端 E2E（`make web-e2e-real`，6 passed）；修复 DMS 授权资源键缺陷（迁移 000030）并覆盖四眼复核真实流程。 |
+| 2026-12-18 | v1.2.0：新增跨浏览器矩阵（chromium/firefox/webkit，mock 4/4 与真实 6/6），`PLAYWRIGHT_BROWSER`/`PLAYWRIGHT_EXECUTABLE_PATH` 支持信创浏览器补证。 |
