@@ -147,7 +147,8 @@ test.describe('真实后端 · DEF-034 设计工作台', () => {
     await expect(page.getByTestId('design-json-error')).toBeHidden()
     await expect(page.getByTestId('design-validation-ok')).toBeVisible()
 
-    await page.getByTestId('design-save').click()
+    // 自动保存：停止编辑约 2 秒后自动落库，无需点击保存按钮
+    await expect(page.getByTestId('design-autosaved')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('[data-testid="design-saved"]:visible')).toBeVisible()
     await page.getByTestId('design-publish').click()
     await expect(page.getByTestId('design-notice')).toContainText(`已注册流程「${flowName}」`)

@@ -56,6 +56,10 @@ const leaseState = ref<'none' | 'mine' | 'other'>('none')
 const leaseOwner = ref('')
 const leaseExpiresAt = ref('')
 let heartbeat: ReturnType<typeof setInterval> | undefined
+const AUTO_SAVE_IDLE_MS = 2_000
+let autoSaveTimer: ReturnType<typeof setTimeout> | undefined
+let lastAutoSaveKey = ''
+const lastAutoSaveAt = ref('')
 
 const kindLabelText = computed(
   () => DESIGN_KINDS.find((k) => k.value === kind.value)?.label ?? kind.value,
@@ -75,6 +79,16 @@ const dirty = computed(() => {
 })
 const validationErrors = computed(() => validateDefinition(kind.value, currentDefinition.value))
 const canEdit = computed(() => leaseState.value === 'mine' && !loading.value)
+const autoSaveEligible = computed(() => {
+  if (leaseState.value !== 'mine' || !dirty.value || saving.value || publishing.value || deleting.value) return false
+  if (mode.value === 'json') {
+    const parsed = parseDefinitionJson(kind.value, jsonText.value)
+    if (!parsed.ok || !parsed.definition) return false
+    return validateDefinition(kind.value, parsed.definition).length === 0
+  }
+  return validationErrors.value.length === 0
+})
+const autoSaveKey = computed(() => (autoSaveEligible.value ? currentSnapshot.value : ''))
 
 function snapshotOf(value: string, definition: DesignDefinition): string {
   return JSON.stringify({ name: value.trim(), definition: serializeDefinition(definition) })
@@ -277,7 +291,31 @@ const modeProxy = computed<'visual' | 'json'>({
   },
 })
 
-async function save(): Promise<boolean> {
+function cancelAutoSave(): void {
+  if (autoSaveTimer !== undefined) {
+    clearTimeout(autoSaveTimer)
+    autoSaveTimer = undefined
+  }
+}
+
+watch(autoSaveKey, (key) => {
+  cancelAutoSave()
+  if (!key || key === lastAutoSaveKey) return
+  autoSaveTimer = setTimeout(() => {
+    autoSaveTimer = undefined
+    void autoSave()
+  }, AUTO_SAVE_IDLE_MS)
+})
+
+async function autoSave(): Promise<void> {
+  if (!autoSaveEligible.value) return
+  const key = autoSaveKey.value
+  if (!key) return
+  lastAutoSaveKey = key
+  await save({ silent: true })
+}
+
+async function save(options?: { silent?: boolean }): Promise<boolean> {
   actionError.value = ''
   notice.value = ''
   if (leaseState.value !== 'mine') {
@@ -300,7 +338,9 @@ async function save(): Promise<boolean> {
     actionError.value = '保存失败：设计名称不能为空。'
     return false
   }
-  const definition = serializeDefinition(currentDefinition.value)
+  const sentDefinition = currentDefinition.value
+  const sentSnapshot = snapshotOf(trimmed, sentDefinition)
+  const definition = serializeDefinition(sentDefinition)
   const baseRevision = draft.value?.revision ?? 0
   saving.value = true
   try {
@@ -310,9 +350,10 @@ async function save(): Promise<boolean> {
       baseRevision,
     })
     if (draft.value) draft.value = { ...draft.value, ...updated }
-    name.value = updated.name
-    savedSnapshot.value = snapshotOf(updated.name, currentDefinition.value)
-    ElMessage.success('草稿已保存。')
+    if (name.value.trim() === trimmed) name.value = updated.name
+    savedSnapshot.value = sentSnapshot
+    if (options?.silent) lastAutoSaveAt.value = formatClock(new Date().toISOString())
+    else ElMessage.success('草稿已保存。')
     return true
   } catch (caught) {
     if (caught instanceof ApiError && caught.code === 'lease_held') {
@@ -340,8 +381,11 @@ async function saveAndPublish(): Promise<void> {
     actionError.value = `发布前需先修正 JSON：${jsonError.value}`
     return
   }
+  cancelAutoSave()
   publishing.value = true
   try {
+    // 若自动保存正在进行，等待它完成后再决定是否还需要保存，避免互相取消。
+    while (saving.value) await new Promise((resolve) => setTimeout(resolve, 20))
     if (dirty.value) {
       const saved = await save()
       if (!saved) return
@@ -441,6 +485,7 @@ onBeforeRouteLeave(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('pagehide', releaseOnPageHide)
+  cancelAutoSave()
   void releaseLease()
 })
 </script>
@@ -469,7 +514,7 @@ onBeforeUnmount(() => {
           :loading="saving"
           :disabled="!canEdit"
           data-testid="design-save"
-          @click="save"
+          @click="save()"
         >
           保存草稿
         </el-button>
@@ -606,6 +651,9 @@ onBeforeUnmount(() => {
             <span class="design-label">保存状态</span>
             <el-tag v-if="dirty" type="warning" effect="plain" data-testid="design-dirty">未保存修改</el-tag>
             <el-tag v-else type="success" effect="plain" data-testid="design-saved">已保存</el-tag>
+            <span v-if="lastAutoSaveAt" class="design-hint" data-testid="design-autosaved">
+              自动保存于 {{ lastAutoSaveAt }}
+            </span>
           </div>
         </div>
 
