@@ -55,3 +55,18 @@ export function isLockActive(doc: { lockedBy?: string; lockExpiresAt?: string | 
   if (Number.isNaN(expires)) return true
   return expires > Date.now()
 }
+
+/** 比例（0..1）格式化为百分比；非有限值显示占位。 */
+export function formatPercent(rate: number, digits = 1): string {
+  if (!Number.isFinite(rate)) return '—'
+  return `${(rate * 100).toFixed(digits)}%`
+}
+
+/** 微美元（USD × 1_000_000）格式化为美元文本；成本可小到 0.000001 美元。 */
+export function formatCost(microUsd: number): string {
+  if (!Number.isFinite(microUsd)) return '—'
+  const usd = microUsd / 1_000_000
+  if (usd >= 1) return `$${usd.toFixed(2)}`
+  if (usd >= 0.01) return `$${usd.toFixed(4)}`
+  return `$${usd.toFixed(6)}`
+}

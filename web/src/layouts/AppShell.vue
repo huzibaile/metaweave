@@ -16,6 +16,7 @@ const active = computed(() => {
   if (route.path.startsWith('/dms')) return '/dms'
   if (route.path.startsWith('/tasks')) return '/tasks'
   if (route.path.startsWith('/design')) return '/design'
+  if (route.path.startsWith('/ai-ops')) return '/ai-ops'
   return '/'
 })
 const principalId = computed(() => auth.principal?.principalId ?? '')
@@ -47,6 +48,7 @@ async function logout(): Promise<void> {
         <router-link to="/dms" :class="{ active: active === '/dms' }">DMS 文档</router-link>
         <router-link to="/tasks" :class="{ active: active === '/tasks' }">任务箱</router-link>
         <router-link to="/design" :class="{ active: active === '/design' }">设计工作台</router-link>
+        <router-link to="/ai-ops" :class="{ active: active === '/ai-ops' }">AI 运维</router-link>
       </nav>
       <div class="shell-user">
         <span class="principal" :title="principalId">{{ displayName }}</span>

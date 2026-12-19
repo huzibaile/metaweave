@@ -25,9 +25,9 @@ func (h *Handler) registerActionRoutes() {
 	h.router.HandleFunc("POST /actions", h.registerAction)
 	h.router.HandleFunc("GET /actions", h.listActions)
 	h.router.HandleFunc("POST /actions/{name}/execute", h.executeAction)
-	h.router.HandleFunc("GET /outbox", h.requireOperations(h.listOutbox))
-	h.router.HandleFunc("GET /outbox/dead-letter", h.requireOperations(h.listDeadLettered))
-	h.router.HandleFunc("POST /outbox/dead-letter/{id}/replay", h.requireOperations(h.replayDeadLetter))
+	h.handleOperations("GET /outbox", h.listOutbox)
+	h.handleOperations("GET /outbox/dead-letter", h.listDeadLettered)
+	h.handleOperations("POST /outbox/dead-letter/{id}/replay", h.replayDeadLetter)
 }
 
 func (h *Handler) registerAction(w http.ResponseWriter, r *http.Request) {

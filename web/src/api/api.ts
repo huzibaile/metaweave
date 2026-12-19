@@ -9,6 +9,9 @@ import {
 } from './normalize'
 import type {
   ActionDef,
+  AsyncJob,
+  AsyncJobCounts,
+  AsyncJobStatus,
   ActionExecution,
   AggregateResult,
   Decision,
@@ -21,6 +24,8 @@ import type {
   DmsVersion,
   DesignDraft,
   DocumentRecord,
+  EvalDashboard,
+  EvalRun,
   ListResult,
   Principal,
   PublishRecord,
@@ -405,6 +410,25 @@ export const api = {
       method: 'POST',
       body: { version },
     }).then(normalizePublishRecord)
+  },
+
+  // ---- 运维只读：AI 异步任务与离线评测留存（DEF-049） ----
+  listAiJobs(params: { status?: AsyncJobStatus | ''; action?: string; limit?: number }, opsToken: string): Promise<{ jobs: AsyncJob[]; counts: AsyncJobCounts }> {
+    return apiRequest<{ jobs: AsyncJob[]; counts: AsyncJobCounts }>('/ai/jobs', {
+      query: { status: params.status, action: params.action, limit: params.limit },
+      opsToken,
+    })
+  },
+
+  getAiEvalDashboard(params: { suite?: string; days?: number }, opsToken: string): Promise<EvalDashboard> {
+    return apiRequest<EvalDashboard>('/ai/eval-dashboard', { query: { suite: params.suite, days: params.days }, opsToken })
+  },
+
+  listAiEvalRuns(
+    params: { suite?: string; version?: string; capability?: string; days?: number; limit?: number },
+    opsToken: string,
+  ): Promise<{ runs: EvalRun[] }> {
+    return apiRequest<{ runs: EvalRun[] }>('/ai/eval-runs', { query: params, opsToken })
   },
 
   registerWorkflow(input: {

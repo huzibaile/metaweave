@@ -251,6 +251,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 	}
 	aiOptions := []aisvc.Option{
 		aisvc.WithMetrics(registry),
+		aisvc.WithOperations(aiRepo),
 		aisvc.WithTool(aitools.NewDocumentLookup(metaService, docSchemaRepo, docService)),
 	}
 	if knowledgeRetriever != nil {
@@ -278,6 +279,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 		defer background.Done()
 		if err := relay.Run(relayContext); err != nil {
 			slog.Error("outbox relay stopped", "error", err)
+		}
+	}()
+	background.Add(1)
+	go func() {
+		defer background.Done()
+		if err := aiService.RunWorker(relayContext, aisvc.WorkerOptions{}); err != nil {
+			slog.Error("ai async worker stopped", "error", err)
 		}
 	}()
 
@@ -308,6 +316,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		Documents:    v1.DocumentServices{Schema: docSchemaRepo, Service: docService},
 		Actions:      actionService,
 		AI:           aiService,
+		AIOps:        aiService,
 		AIDesign:     aiDesignService,
 		Workflows:    workflowService,
 		Retention:    retentionService,

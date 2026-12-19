@@ -54,6 +54,11 @@ const router = createRouter({
           component: () => import('@/views/TaskInboxView.vue'),
         },
         {
+          path: 'ai-ops',
+          name: 'ai-ops',
+          component: () => import('@/views/AiOpsView.vue'),
+        },
+        {
           path: 'design',
           name: 'design',
           component: () => import('@/views/DesignListView.vue'),

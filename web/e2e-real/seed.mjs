@@ -243,6 +243,124 @@ if (process.env.METAWEAVE_E2E_BIN) {
   lockAccountState = { username: lockUsername, password: lockPassword, principalId: lockPrincipalId }
 }
 
+// 7. AI 异步任务与评测留存（DEF-049）：真实网关 HTTP 调用本机桩提供方。
+// 验收角色获 ai.invoke 授权；动作绑定真实资源，权限检查走真实授权决策。
+await api('POST', '/grants', { token: operator, body: { roleId: role.id, resourceId: resource.ID, action: 'ai.invoke', effect: 'allow' } })
+const aiAction = (await api('POST', '/ai/actions', {
+  token: operator,
+  body: {
+    name: 'e2e.summarize',
+    description: 'E2E 异步摘要动作',
+    promptVersion: 'v1',
+    promptTemplate: '请用一句话总结输入内容',
+    capability: 'summarization',
+    inputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } },
+    outputSchema: { type: 'object', required: ['summary'], properties: { summary: { type: 'string' } } },
+    permission: 'ai.invoke',
+    resourceId: resource.ID,
+    dataClassification: 'internal',
+    requiresConfirmation: false,
+    maxContextTokens: 1024,
+    timeoutMillis: 5000,
+    maxRetries: 1,
+    quotaPerMinute: 0,
+    fallback: 'manual',
+    enabled: true,
+  },
+})).body
+
+async function enqueueJob(key, text) {
+  const response = await api('POST', '/ai/actions/e2e.summarize/enqueue', {
+    token: operator,
+    headers: { 'idempotency-key': key },
+    body: { input: { text }, confirmed: false },
+    expect: [202],
+  })
+  return response.body
+}
+const successJob = await enqueueJob('e2e-ai-success-1', '需要成功摘要的验收文本')
+const retryOnceJob = await enqueueJob('e2e-ai-retry-once-1', 'retry-once 需要一次重试后成功')
+const retryAlwaysJob = await enqueueJob('e2e-ai-retry-always-1', 'retry-always 每次暂时失败')
+
+async function waitJob(id, label, predicate) {
+  const deadline = Date.now() + 25000
+  let last = null
+  while (Date.now() < deadline) {
+    last = (await api('GET', `/ai/jobs/${id}`, { token: operator })).body
+    if (predicate(last)) return last
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
+  throw new Error(`AI async job ${label} (${id}) did not reach expected state: ${JSON.stringify(last)}`)
+}
+const successFinal = await waitJob(successJob.id, 'success', (j) => j.status === 'succeeded')
+if (successFinal.attempts !== 1 || successFinal.inputTokens !== 12 || successFinal.outputTokens !== 4 || successFinal.invocationId === undefined) {
+  throw new Error(`unexpected success job final state: ${JSON.stringify(successFinal)}`)
+}
+if ('input' in successFinal) throw new Error('async job response must not expose input payload')
+const retryOnceFinal = await waitJob(retryOnceJob.id, 'retry-once', (j) => j.status === 'succeeded')
+if (retryOnceFinal.attempts !== 2) throw new Error(`retry-once should need 2 attempts: ${JSON.stringify(retryOnceFinal)}`)
+const retryAlwaysFinal = await waitJob(retryAlwaysJob.id, 'retry-always', (j) => j.status === 'failed')
+if (retryAlwaysFinal.attempts !== 2 || !retryAlwaysFinal.error) {
+  throw new Error(`retry-always should exhaust 2 attempts with error: ${JSON.stringify(retryAlwaysFinal)}`)
+}
+// 幂等重放：相同幂等键返回同一任务，不新建任务。
+const replayed = await api('POST', '/ai/actions/e2e.summarize/enqueue', {
+  token: operator,
+  headers: { 'idempotency-key': 'e2e-ai-success-1' },
+  body: { input: { text: '重复提交不应新建任务' }, confirmed: false },
+  expect: [202],
+})
+if (replayed.body.id !== successJob.id) throw new Error('async enqueue idempotency replay returned a different job')
+
+// 评测留存只经受控运维端点写入（X-Operations-Token），只读看板由此聚合趋势和版本对比。
+const OPS_TOKEN = process.env.METAWEAVE_E2E_OPERATIONS_TOKEN ?? ''
+if (OPS_TOKEN.length < 16) throw new Error('METAWEAVE_E2E_OPERATIONS_TOKEN (>=16 bytes) is required')
+async function opsApi(method, path, body) {
+  const response = await fetch(`${BASE}/api/v1${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', 'x-operations-token': OPS_TOKEN },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await response.text()
+  let parsed = null
+  try { parsed = text ? JSON.parse(text) : null } catch { parsed = text }
+  if (response.status < 200 || response.status >= 300) throw new Error(`ops ${method} ${path} -> ${response.status}: ${text}`)
+  return parsed
+}
+const nowMs = Date.now()
+const evalSuite = 'e2e-summarization'
+const evalRuns = [
+  { version: 'v1', startedAt: new Date(nowMs - 24 * 3600 * 1000).toISOString(), total: 4, passed: 2, failed: 2, avgLatencyMs: 1100, inputTokens: 1250, outputTokens: 310, costMicroUsd: 280, report: { cases: [{ id: 'v1-old', ok: false }] } },
+  { version: 'v1', startedAt: new Date(nowMs - 30 * 60 * 1000).toISOString(), total: 4, passed: 3, failed: 1, avgLatencyMs: 900, inputTokens: 1200, outputTokens: 300, costMicroUsd: 270, report: { cases: [{ id: 'v1-new', ok: true }] } },
+  { version: 'v2', startedAt: new Date(nowMs - 10 * 60 * 1000).toISOString(), total: 4, passed: 4, failed: 0, avgLatencyMs: 720, inputTokens: 1000, outputTokens: 250, costMicroUsd: 210, report: { cases: [{ id: 'v2-a', ok: true }] } },
+]
+const recordedEval = []
+for (const item of evalRuns) {
+  recordedEval.push(await opsApi('POST', '/ai/eval-runs', {
+    suite: evalSuite,
+    capability: 'summarization',
+    version: item.version,
+    provider: 'e2e-fake',
+    model: 'e2e-fake-model',
+    startedAt: item.startedAt,
+    total: item.total,
+    passed: item.passed,
+    failed: item.failed,
+    avgLatencyMs: item.avgLatencyMs,
+    inputTokens: item.inputTokens,
+    outputTokens: item.outputTokens,
+    costMicroUsd: item.costMicroUsd,
+    report: item.report,
+  }))
+}
+const ai = {
+  actionId: aiAction.ID ?? aiAction.id,
+  actionName: 'e2e.summarize',
+  jobs: { success: successJob.id, retryOnce: retryOnceJob.id, retryAlways: retryAlwaysJob.id },
+  evalSuite,
+  evalRunIds: recordedEval.map((r) => r.id),
+}
+
 const state = {
   baseUrl: BASE,
   principal,
@@ -268,6 +386,7 @@ const state = {
   workflow: { id: workflow.id, instanceId: instance.id, taskId: tasks.find((t) => t.instanceId === instance.id)?.id },
   account: accountState,
   lockAccount: lockAccountState,
+  ai,
 }
 mkdirSync(dirname(STATE_FILE), { recursive: true })
 writeFileSync(STATE_FILE, JSON.stringify(state, null, 2))

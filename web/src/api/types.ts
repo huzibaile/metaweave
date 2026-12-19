@@ -334,3 +334,86 @@ export interface PublishRecord {
   publishedAt: string
   publishedBy: string
 }
+
+/** AI 异步任务状态（DEF-049）。 */
+export type AsyncJobStatus = 'queued' | 'running' | 'succeeded' | 'failed'
+
+/** 持久化异步 AI 任务；input 负载永不出现在对外 JSON 中。 */
+export interface AsyncJob {
+  id: string
+  actionId: string
+  actionName: string
+  principalId: string
+  idempotencyKey?: string
+  status: AsyncJobStatus
+  attempts: number
+  maxAttempts: number
+  confirmed: boolean
+  inputHash: string
+  invocationId?: string
+  leaseExpiresAt?: string
+  availableAt: string
+  error?: string
+  inputTokens: number
+  outputTokens: number
+  createdAt: string
+  updatedAt: string
+  startedAt?: string
+  finishedAt?: string
+}
+
+export type AsyncJobCounts = Record<AsyncJobStatus, number>
+
+/** 一次离线评测留存（不含可能很大的 report，弹窗/详情请查源报告）。 */
+export interface EvalRun {
+  id: string
+  suite: string
+  capability: string
+  version: string
+  provider?: string
+  model?: string
+  startedAt: string
+  total: number
+  passed: number
+  failed: number
+  passRate: number
+  avgLatencyMs: number
+  inputTokens: number
+  outputTokens: number
+  costMicroUsd: number
+  createdAt: string
+}
+
+export interface EvalTrendPoint {
+  day: string
+  runs: number
+  passed: number
+  total: number
+  passRate: number
+  avgLatencyMs: number
+  inputTokens: number
+  outputTokens: number
+  costMicroUsd: number
+}
+
+export interface EvalVersionSummary {
+  version: string
+  capability: string
+  provider?: string
+  model?: string
+  runs: number
+  passed: number
+  total: number
+  passRate: number
+  avgLatencyMs: number
+  inputTokens: number
+  outputTokens: number
+  costMicroUsd: number
+  latestAt: string
+}
+
+export interface EvalDashboard {
+  suite?: string
+  points: EvalTrendPoint[]
+  versions: EvalVersionSummary[]
+}

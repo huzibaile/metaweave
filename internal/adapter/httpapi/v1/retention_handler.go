@@ -17,7 +17,7 @@ type RetentionService interface {
 }
 
 func (h *Handler) registerRetentionRoutes() {
-	h.router.HandleFunc("POST /retention/run", h.requireOperations(h.runRetention))
+	h.handleOperations("POST /retention/run", h.runRetention)
 }
 
 // runRetention 执行一轮有界清理；策略未启用时拒绝而不是静默成功。

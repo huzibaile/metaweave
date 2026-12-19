@@ -62,6 +62,7 @@ type Services struct {
 	Documents  DocumentServices
 	Actions    ActionService
 	AI         AIService
+	AIOps      AIOpsService
 	AIDesign   AIDesignService
 	Workflows  WorkflowService
 	Retention  RetentionService
@@ -81,12 +82,15 @@ type OpsAudit interface {
 
 // Handler 是 v1 API 处理器。
 type Handler struct {
-	router       *http.ServeMux
+	router *http.ServeMux
+	// opsRouter 承载仅接受运维令牌的系统接口，先于用户认证中间件分发。
+	opsRouter    *http.ServeMux
 	metadata     MetadataService
 	permission   PermissionService
 	documents    DocumentServices
 	actions      ActionService
 	ai           AIService
+	aiOps        AIOpsService
 	aiDesign     AIDesignService
 	workflows    WorkflowService
 	retention    RetentionService
@@ -119,11 +123,13 @@ func WithAuthenticator(a auth.Authenticator) Option {
 func NewHandler(services Services, opts ...Option) http.Handler {
 	h := &Handler{
 		router:       http.NewServeMux(),
+		opsRouter:    http.NewServeMux(),
 		metadata:     services.Metadata,
 		permission:   services.Permission,
 		documents:    services.Documents,
 		actions:      services.Actions,
 		ai:           services.AI,
+		aiOps:        services.AIOps,
 		aiDesign:     services.AIDesign,
 		workflows:    services.Workflows,
 		retention:    services.Retention,
@@ -174,6 +180,7 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 
 	// 受控 AI 端点
 	h.registerAIRoutes()
+	h.registerAIOpsRoutes()
 	h.registerAIDesignRoutes()
 
 	// 工作流端点
@@ -191,10 +198,23 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 		h.router.HandleFunc("POST /auth/logout", h.logout)
 	}
 
+	var business http.Handler = h.router
 	if h.authenticator != nil {
-		return h.authenticated(h.router)
+		business = h.authenticated(h.router)
 	}
-	return h.router
+	if h.opsRouter == nil {
+		return business
+	}
+	// 运维接口以独立令牌鉴权（requireOperations），不能被全局用户 JWT
+	// 中间件抢先返回 401；命中运维路由模式时只交给 opsRouter，
+	// 未携带/携带错误令牌由 requireOperations 统一返回 403。
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := h.opsRouter.Handler(r); pattern != "" {
+			h.opsRouter.ServeHTTP(w, r)
+			return
+		}
+		business.ServeHTTP(w, r)
+	})
 }
 
 type principalContextKey struct{}

@@ -50,14 +50,17 @@ interface RequestOptions {
   body?: unknown
   formData?: FormData
   idempotencyKey?: string
+  /** 运维只读接口（AI 任务/评测）使用的令牌；与登录 Bearer 令牌分开、不持久化。 */
+  opsToken?: string
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', query, body, formData, idempotencyKey } = options
+  const { method = 'GET', query, body, formData, idempotencyKey, opsToken } = options
   const headers: Record<string, string> = { Accept: 'application/json' }
   const token = authProvider.getToken()
   if (token) headers.Authorization = `Bearer ${token}`
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
+  if (opsToken) headers['X-Operations-Token'] = opsToken
   let payload: BodyInit | undefined
   if (formData) {
     payload = formData

@@ -8,6 +8,8 @@
 #   METAWEAVE_E2E_BASE_URL    服务地址，默认 http://127.0.0.1:18080
 #   METAWEAVE_AUTH_JWT_SECRET JWT 密钥（>=32 字节），默认一个仅供本地测试的固定值
 #   PLAYWRIGHT_CHANNEL        浏览器通道，默认 chrome（可设为 chromium/firefox/webkit 配合矩阵配置）
+#   METAWEAVE_OPERATIONS_TOKEN 运维只读接口令牌（默认仅供本地 E2E 的固定值，>=16 字节）
+#   METAWEAVE_E2E_FAKE_AI_PORT 本机 AI 桩提供方端口，默认 18091（真实网关 HTTP 调用）
 #
 # 注意：会执行 DROP SCHEMA public CASCADE，只应指向专用测试库，绝不能指向真实业务库。
 set -euo pipefail
@@ -20,6 +22,9 @@ DB_URL="${METAWEAVE_E2E_DB_URL:-postgresql://metaweave:metaweave@127.0.0.1:55432
 BASE_URL="${METAWEAVE_E2E_BASE_URL:-http://127.0.0.1:18080}"
 JWT_SECRET="${METAWEAVE_AUTH_JWT_SECRET:-metaweave-web-e2e-secret-0123456789abcdef}"
 JWT_ISSUER="${METAWEAVE_AUTH_JWT_ISSUER:-metaweave}"
+export METAWEAVE_OPERATIONS_TOKEN="${METAWEAVE_OPERATIONS_TOKEN:-metaweave-e2e-ops-token-0123456789}"
+export METAWEAVE_E2E_OPERATIONS_TOKEN="$METAWEAVE_OPERATIONS_TOKEN"
+FAKE_AI_PORT="${METAWEAVE_E2E_FAKE_AI_PORT:-18091}"
 
 # psql：优先 PATH，其次本仓库 .tools 下的 PostgreSQL 发行包。
 PSQL="${PSQL:-$(command -v psql || true)}"
@@ -63,13 +68,23 @@ if curl -fsS "$BASE_URL/readyz" >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> 3/5 启动真实服务（${BASE_URL}）并 seed"
+echo "==> 3/5 启动本机 AI 桩与真实服务（${BASE_URL}）并 seed"
+if curl -fsS "http://127.0.0.1:${FAKE_AI_PORT}/healthz" >/dev/null 2>&1; then
+  echo "AI 桩端口已被占用：${FAKE_AI_PORT}；请设置 METAWEAVE_E2E_FAKE_AI_PORT 或先停掉占用进程。" >&2
+  exit 1
+fi
+FAKE_AI_LOG="$ROOT/.tmp/web-e2e-fake-ai.log"
+METAWEAVE_E2E_FAKE_AI_PORT="$FAKE_AI_PORT" node web/e2e-real/fake-ai-provider.mjs >"$FAKE_AI_LOG" 2>&1 &
+FAKE_PID=$!
+export METAWEAVE_AI_PROVIDERS="$(printf '[{"name":"e2e-fake","baseUrl":"http://127.0.0.1:%s/v1","apiKey":"e2e-fake-key","models":{"summarization":"e2e-fake-model"},"allowedDataClasses":["public","internal","sensitive"],"timeout":"5s","maxRetries":0}]' "$FAKE_AI_PORT")"
 SERVER_LOG="$ROOT/.tmp/web-e2e-server.log"
 "$BIN" serve >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 cleanup() {
   kill "$SERVER_PID" >/dev/null 2>&1 || true
+  kill "$FAKE_PID" >/dev/null 2>&1 || true
   wait "$SERVER_PID" >/dev/null 2>&1 || true
+  wait "$FAKE_PID" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 

@@ -34,7 +34,7 @@ func (h *Handler) registerWorkflowRoutes() {
 	h.router.HandleFunc("GET /workflows/instances/{id}/history", h.listWorkflowHistory)
 	h.router.HandleFunc("POST /workflows/instances/{id}/transitions", h.transitionWorkflow)
 	h.router.HandleFunc("GET /workflow-tasks", h.listWorkflowTasks)
-	h.router.HandleFunc("POST /workflow-tasks/escalate", h.requireOperations(h.escalateWorkflowTasks))
+	h.handleOperations("POST /workflow-tasks/escalate", h.escalateWorkflowTasks)
 }
 
 func (h *Handler) listWorkflowTasks(w http.ResponseWriter, r *http.Request) {

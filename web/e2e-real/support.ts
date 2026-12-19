@@ -20,6 +20,13 @@ export interface SeedState {
     documentIds: { report: string; history: string; binary: string; template: string }
   }
   workflow: { id: string; instanceId: string; taskId: string }
+  ai?: {
+    actionId: string
+    actionName: string
+    jobs: { success: string; retryOnce: string; retryAlways: string }
+    evalSuite: string
+    evalRunIds: string[]
+  }
   account?: { username: string; password: string; principalId: string }
   lockAccount?: { username: string; password: string; principalId: string }
 }
