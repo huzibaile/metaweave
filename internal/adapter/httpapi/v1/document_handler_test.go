@@ -301,7 +301,7 @@ func TestAggregateDocumentsEndpoint(t *testing.T) {
 	svc := &mockDocumentService{aggResult: &domaindoc.AggregateResult{
 		Agg:   "sum",
 		Field: "amount",
-		Rows:  []domaindoc.AggregateRow{{Group: "a", Value: 30}},
+		Rows:  []domaindoc.AggregateRow{{Group: "a", Value: "30"}},
 	}}
 	handler := newDocumentTestHandler(svc)
 

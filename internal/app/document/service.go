@@ -2,6 +2,7 @@ package document
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -387,6 +388,12 @@ func toFormulaValue(v any) any {
 		return formula.DecimalValue(d)
 	case float64:
 		d, _ := decimal.FromString(strconv.FormatFloat(x, 'f', -1, 64))
+		return formula.DecimalValue(d)
+	case json.Number:
+		d, err := decimal.FromString(x.String())
+		if err != nil {
+			return formula.Null
+		}
 		return formula.DecimalValue(d)
 	case string:
 		return formula.StringValue(x)

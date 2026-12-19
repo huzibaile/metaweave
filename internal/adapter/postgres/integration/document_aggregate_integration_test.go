@@ -85,7 +85,7 @@ func TestDocumentAggregate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sum: %v", err)
 	}
-	if len(sum.Rows) != 1 || sum.Rows[0].Value != 80 {
+	if len(sum.Rows) != 1 || sum.Rows[0].Value != "80" {
 		t.Fatalf("sum = %+v, want 80", sum.Rows)
 	}
 
@@ -93,7 +93,7 @@ func TestDocumentAggregate(t *testing.T) {
 	if count == nil {
 		t.Fatalf("count result is nil, err=%v", err)
 	}
-	if err != nil || len(count.Rows) != 1 || count.Rows[0].Value != 4 {
+	if err != nil || len(count.Rows) != 1 || count.Rows[0].Value != "4" {
 		t.Fatalf("count = %+v err=%v, want 4", count.Rows, err)
 	}
 
@@ -101,24 +101,44 @@ func TestDocumentAggregate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("grouped sum: %v", err)
 	}
-	got := map[string]float64{}
+	got := map[string]domaindoc.NumericValue{}
 	for _, row := range grouped.Rows {
 		got[row.Group] = row.Value
 	}
-	if got["a"] != 30 || got["b"] != 50 || len(got) != 2 {
+	if got["a"] != "30" || got["b"] != "50" || len(got) != 2 {
 		t.Fatalf("grouped sum = %v, want a:30 b:50", got)
 	}
 
 	filtered, err := docService.Aggregate(ctx, table, domaindoc.AggregateQuery{
 		Agg: "sum", Field: "amount", Filters: map[string]string{"category": "a"},
 	})
-	if err != nil || len(filtered.Rows) != 1 || filtered.Rows[0].Value != 30 {
+	if err != nil || len(filtered.Rows) != 1 || filtered.Rows[0].Value != "30" {
 		t.Fatalf("filtered sum = %+v err=%v, want 30", filtered.Rows, err)
 	}
 
 	avg, err := docService.Aggregate(ctx, table, domaindoc.AggregateQuery{Agg: "avg", Field: "amount"})
-	if err != nil || len(avg.Rows) != 1 || avg.Rows[0].Value != 20 {
+	if err != nil || len(avg.Rows) != 1 || avg.Rows[0].Value != "20" {
 		t.Fatalf("avg = %+v err=%v, want 20", avg.Rows, err)
+	}
+
+	// 聚合结果不得经过 float64：高精度小数求和与均值保持完整尾数。
+	const precise = "0.139506171583950617157"
+	if _, err := docService.Create(ctx, table, domaindoc.CreateInput{
+		Data: map[string]any{"amount": precise, "category": "precise"}, Actor: "admin",
+	}); err != nil {
+		t.Fatalf("create precise amount: %v", err)
+	}
+	preciseSum, err := docService.Aggregate(ctx, table, domaindoc.AggregateQuery{
+		Agg: "sum", Field: "amount", Filters: map[string]string{"category": "precise"},
+	})
+	if err != nil || len(preciseSum.Rows) != 1 || preciseSum.Rows[0].Value != precise {
+		t.Fatalf("precise sum = %+v err=%v, want %s", preciseSum, err, precise)
+	}
+	preciseAvg, err := docService.Aggregate(ctx, table, domaindoc.AggregateQuery{
+		Agg: "avg", Field: "amount", Filters: map[string]string{"category": "precise"},
+	})
+	if err != nil || len(preciseAvg.Rows) != 1 || preciseAvg.Rows[0].Value != precise {
+		t.Fatalf("precise avg = %+v err=%v, want %s", preciseAvg, err, precise)
 	}
 
 	invalid := []domaindoc.AggregateQuery{

@@ -555,11 +555,34 @@ func decodeOrFail(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeJSONWithOptions(w, r, dst, false)
+}
+
+// decodeJSONExactNumbers 与 decodeJSON 相同，但把未类型化的
+// JSON 数字保留为 json.Number，避免请求载荷中的高精度小数
+// 在进入文档服务前被 float64 截断。
+func decodeJSONExactNumbers(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeJSONWithOptions(w, r, dst, true)
+}
+
+func decodeJSONWithOptions(w http.ResponseWriter, r *http.Request, dst any, exactNumbers bool) error {
 	if !strings.Contains(r.Header.Get("Content-Type"), "application/json") {
 		return errors.New("content type must be application/json")
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	return json.NewDecoder(r.Body).Decode(dst)
+	dec := json.NewDecoder(r.Body)
+	if exactNumbers {
+		dec.UseNumber()
+	}
+	return dec.Decode(dst)
+}
+
+func decodeDocumentOrFail(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := decodeJSONExactNumbers(w, r, dst); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+		return false
+	}
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, status int, response any) {

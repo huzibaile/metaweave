@@ -1,6 +1,7 @@
 package formula
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -31,6 +32,14 @@ func TestEvalDecimal(t *testing.T) {
 	v := evalExpr(t, "10.5 / 2.0", MapContext{})
 	if d, ok := v.(decimal.Decimal); !ok || d.FloatString(2) != "5.25" {
 		t.Fatalf("expected 5.25, got %v", v)
+	}
+}
+
+func TestEvalJSONNumberUsesExactDecimal(t *testing.T) {
+	v := evalExpr(t, "amount * 1", MapContext{"amount": json.Number("0.139506171583950617157")})
+	d, ok := v.(decimal.Decimal)
+	if !ok || d.Rat().RatString() != "139506171583950617157/1000000000000000000000" {
+		t.Fatalf("expected exact decimal, got %T %v", v, v)
 	}
 }
 

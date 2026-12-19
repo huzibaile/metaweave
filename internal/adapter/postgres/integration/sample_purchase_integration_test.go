@@ -81,6 +81,11 @@ func assertMoney(t *testing.T, value any, want string) {
 		if err != nil {
 			t.Fatalf("invalid number %q: %v", v.String(), err)
 		}
+	case domaindoc.NumericValue:
+		got, err = decimal.FromString(string(v))
+		if err != nil {
+			t.Fatalf("invalid decimal %q: %v", string(v), err)
+		}
 	default:
 		t.Fatalf("expected numeric value, got %T (%v)", value, value)
 	}
@@ -193,6 +198,51 @@ func TestPurchaseRequestSamplePackage(t *testing.T) {
 			t.Fatalf("line owner field = %v, want %s", line["parent_id"], rec.ID)
 		}
 	}
+
+	// 高精度小数必须经过 JSONB 回读与公式重算保持不变（DEF-039）。
+	// 0.1234567890123456789 * 13% = 0.016049382571604938257，
+	// 合计 0.139506171583950617157；float64 往返会截断尾数。
+	precise, err := docService.Create(ctx, table, domaindoc.CreateInput{
+		Data: map[string]any{
+			"title":      "High precision",
+			"department": "Finance",
+			"requester":  "alice",
+			"lines": []map[string]any{
+				{"item_name": "wire", "qty": 1, "unit_price": "0.1234567890123456789"},
+			},
+		},
+		Actor: requester.ID,
+	})
+	if err != nil {
+		t.Fatalf("create high-precision purchase request: %v", err)
+	}
+	assertMoney(t, precise.Data["total_amount"], "0.1234567890123456789")
+	assertMoney(t, precise.Data["total_tax"], "0.016049382571604938257")
+	assertMoney(t, precise.Data["grand_total"], "0.139506171583950617157")
+	storedPrecise, err := docService.Get(ctx, table, precise.ID)
+	if err != nil {
+		t.Fatalf("reload high-precision purchase request: %v", err)
+	}
+	assertMoney(t, storedPrecise.Data["total_amount"], "0.1234567890123456789")
+	assertMoney(t, storedPrecise.Data["total_tax"], "0.016049382571604938257")
+	assertMoney(t, storedPrecise.Data["grand_total"], "0.139506171583950617157")
+	recomputedPrecise, err := docService.Update(ctx, table, domaindoc.UpdateInput{
+		ID: precise.ID, Version: precise.Version, Actor: requester.ID,
+		Data: map[string]any{"title": "High precision reloaded"},
+	})
+	if err != nil {
+		t.Fatalf("update high-precision purchase request: %v", err)
+	}
+	assertMoney(t, recomputedPrecise.Data["total_amount"], "0.1234567890123456789")
+	assertMoney(t, recomputedPrecise.Data["total_tax"], "0.016049382571604938257")
+	assertMoney(t, recomputedPrecise.Data["grand_total"], "0.139506171583950617157")
+	reloadedPrecise, err := docService.Get(ctx, table, precise.ID)
+	if err != nil {
+		t.Fatalf("reload recomputed purchase request: %v", err)
+	}
+	assertMoney(t, reloadedPrecise.Data["total_amount"], "0.1234567890123456789")
+	assertMoney(t, reloadedPrecise.Data["total_tax"], "0.016049382571604938257")
+	assertMoney(t, reloadedPrecise.Data["grand_total"], "0.139506171583950617157")
 
 	// 乐观锁：一次更新成功，过期的更新发生冲突。
 	if _, err := docService.Update(ctx, table, domaindoc.UpdateInput{
