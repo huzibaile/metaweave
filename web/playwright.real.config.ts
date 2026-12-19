@@ -12,6 +12,8 @@ const baseUrl = process.env.METAWEAVE_E2E_BASE_URL ?? 'http://127.0.0.1:18080'
 
 export default defineConfig({
   testDir: './e2e-real',
+  // 验收走查用例（带截图、会新建一个演示草稿）仅在显式开启时纳入，不影响默认真实 E2E 计数。
+  testIgnore: process.env.METAWEAVE_E2E_ACCEPTANCE === '1' ? undefined : /acceptance\.real\.spec\.ts$/,
   timeout: 90_000,
   retries: 0,
   // 同一份种子数据被多个 spec 共享：单 worker 顺序执行，避免互相影响。
