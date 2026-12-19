@@ -16,8 +16,8 @@ type DesignDraftService interface {
 	Create(ctx context.Context, actor string, input appdesign.CreateInput) (domaindesign.Draft, error)
 	Save(ctx context.Context, actor, id string, input appdesign.SaveInput) (domaindesign.Draft, error)
 	Delete(ctx context.Context, actor, id string) error
-	AcquireLease(ctx context.Context, actor, id string) (domaindesign.Draft, error)
-	ReleaseLease(ctx context.Context, actor, id string) error
+	TouchPresence(ctx context.Context, actor, id string) (domaindesign.Draft, error)
+	ReleasePresence(ctx context.Context, actor, id string) error
 }
 
 // registerDesignDraftRoutes 注册设计草稿端点；未配置服务时不注册。
@@ -30,8 +30,8 @@ func (h *Handler) registerDesignDraftRoutes() {
 	h.router.HandleFunc("GET /design/drafts/{id}", h.getDesignDraft)
 	h.router.HandleFunc("PUT /design/drafts/{id}", h.saveDesignDraft)
 	h.router.HandleFunc("DELETE /design/drafts/{id}", h.deleteDesignDraft)
-	h.router.HandleFunc("POST /design/drafts/{id}/lease", h.acquireDesignLease)
-	h.router.HandleFunc("DELETE /design/drafts/{id}/lease", h.releaseDesignLease)
+	h.router.HandleFunc("POST /design/drafts/{id}/presence", h.touchDesignPresence)
+	h.router.HandleFunc("DELETE /design/drafts/{id}/presence", h.releaseDesignPresence)
 }
 
 func mapDesignDraftError(w http.ResponseWriter, err error) {
@@ -44,8 +44,6 @@ func mapDesignDraftError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "design_draft_not_found", "设计草稿不存在")
 	case errors.Is(err, domaindesign.ErrRevisionConflict):
 		writeError(w, http.StatusConflict, "revision_conflict", "草稿已被更新，请重新加载后再保存")
-	case errors.Is(err, domaindesign.ErrLeaseHeld):
-		writeError(w, http.StatusConflict, "lease_held", "草稿正在被其他用户编辑，请稍后再试")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")
 	}
@@ -120,8 +118,9 @@ func (h *Handler) deleteDesignDraft(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Handler) acquireDesignLease(w http.ResponseWriter, r *http.Request) {
-	draft, err := h.designDrafts.AcquireLease(r.Context(), actor(r), r.PathValue("id"))
+// touchDesignPresence 记录「正在编辑」心跳并返回含在线协作者列表的草稿；同时用于轮询他人保存。
+func (h *Handler) touchDesignPresence(w http.ResponseWriter, r *http.Request) {
+	draft, err := h.designDrafts.TouchPresence(r.Context(), actor(r), r.PathValue("id"))
 	if err != nil {
 		mapDesignDraftError(w, err)
 		return
@@ -129,8 +128,9 @@ func (h *Handler) acquireDesignLease(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, draft)
 }
 
-func (h *Handler) releaseDesignLease(w http.ResponseWriter, r *http.Request) {
-	if err := h.designDrafts.ReleaseLease(r.Context(), actor(r), r.PathValue("id")); err != nil {
+// releaseDesignPresence 移除本人在线状态（离开页面/退出登录时尽力调用）。
+func (h *Handler) releaseDesignPresence(w http.ResponseWriter, r *http.Request) {
+	if err := h.designDrafts.ReleasePresence(r.Context(), actor(r), r.PathValue("id")); err != nil {
 		mapDesignDraftError(w, err)
 		return
 	}

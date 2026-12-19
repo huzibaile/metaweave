@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	// DefaultLeaseTTL 是编辑租约默认有效期；页面需在到期前续约。
-	DefaultLeaseTTL = 120 * time.Second
+	// DefaultPresenceTTL 是「正在编辑」在线状态默认有效期；页面需在到期前心跳续期。
+	// 不设排他编辑锁：design.manage 持有者都可编辑同一草稿，保存由 revision 乐观锁保护。
+	DefaultPresenceTTL = 60 * time.Second
 	// MaxNameLength 是草稿名称的最大字符数。
 	MaxNameLength = 120
 	// MaxDefinitionBytes 是草稿定义 JSON 的大小上限。
@@ -36,16 +37,17 @@ type AuditWriter interface {
 	Write(ctx context.Context, record audit.Record) error
 }
 
-// Repository 持久化设计草稿。Save/AcquireLease 必须是原子的条件更新，并在失败时
-// 返回 domain.ErrNotFound / domain.ErrRevisionConflict / domain.ErrLeaseHeld。
+// Repository 持久化设计草稿。Save 必须是原子的修订号条件更新，并在失败时
+// 返回 domain.ErrNotFound / domain.ErrRevisionConflict；在线状态是每人的心跳记录。
 type Repository interface {
 	Create(ctx context.Context, draft domain.Draft) error
 	Get(ctx context.Context, id string) (*domain.Draft, error)
 	List(ctx context.Context, kind domain.Kind) ([]domain.Draft, error)
 	Save(ctx context.Context, id, name string, definition []byte, baseRevision int, actor string, now time.Time) (domain.Draft, error)
 	Delete(ctx context.Context, id, actor string, now time.Time) error
-	AcquireLease(ctx context.Context, id, actor string, now, expiresAt time.Time) (domain.Draft, error)
-	ReleaseLease(ctx context.Context, id, actor string) error
+	TouchPresence(ctx context.Context, id, actor string, now, expiresAt time.Time) (domain.Draft, error)
+	ReleasePresence(ctx context.Context, id, actor string) error
+	ListPresence(ctx context.Context, id string, now time.Time) ([]domain.Editor, error)
 }
 
 // CreateInput 是新建草稿的输入。
@@ -62,13 +64,13 @@ type SaveInput struct {
 	BaseRevision int
 }
 
-// Service 提供设计草稿用例：草稿保存、修订号乐观锁、编辑租约与权限判定。
+// Service 提供设计草稿用例：草稿保存、修订号乐观锁、在线协作者与权限判定。
 type Service struct {
-	repo       Repository
-	authorizer Authorizer
-	audit      AuditWriter
-	now        func() time.Time
-	leaseTTL   time.Duration
+	repo        Repository
+	authorizer  Authorizer
+	audit       AuditWriter
+	now         func() time.Time
+	presenceTTL time.Duration
 }
 
 // Option 配置服务。
@@ -83,12 +85,12 @@ func WithAuditWriter(w AuditWriter) Option { return func(s *Service) { s.audit =
 // WithNow 注入时钟（测试用）。
 func WithNow(now func() time.Time) Option { return func(s *Service) { s.now = now } }
 
-// WithLeaseTTL 覆盖租约有效期（测试用）。
-func WithLeaseTTL(ttl time.Duration) Option { return func(s *Service) { s.leaseTTL = ttl } }
+// WithPresenceTTL 覆盖在线状态有效期（测试用）。
+func WithPresenceTTL(ttl time.Duration) Option { return func(s *Service) { s.presenceTTL = ttl } }
 
 // NewService 创建设计草稿服务。
 func NewService(repo Repository, opts ...Option) *Service {
-	s := &Service{repo: repo, now: time.Now, leaseTTL: DefaultLeaseTTL}
+	s := &Service{repo: repo, now: time.Now, presenceTTL: DefaultPresenceTTL}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(s)
@@ -97,8 +99,8 @@ func NewService(repo Repository, opts ...Option) *Service {
 	if s.now == nil {
 		s.now = time.Now
 	}
-	if s.leaseTTL <= 0 {
-		s.leaseTTL = DefaultLeaseTTL
+	if s.presenceTTL <= 0 {
+		s.presenceTTL = DefaultPresenceTTL
 	}
 	return s
 }
@@ -152,15 +154,16 @@ func validateDefinition(definition map[string]any) error {
 	return nil
 }
 
-// normalizeLease 清理已经过期的租约信息，让调用方看到空闲状态。
-func (s *Service) normalizeLease(d *domain.Draft) {
-	if d == nil || d.LeaseExpiresAt == nil {
+// attachEditors 填充当前在线的协作者（心跳未过期者）。
+func (s *Service) attachEditors(ctx context.Context, d *domain.Draft) {
+	if d == nil {
 		return
 	}
-	if !d.LeaseExpiresAt.After(s.now()) {
-		d.LeaseOwner = ""
-		d.LeaseExpiresAt = nil
+	editors, err := s.repo.ListPresence(ctx, d.ID, s.now().UTC())
+	if err != nil {
+		return
 	}
+	d.Editors = editors
 }
 
 // List 列出草稿；kind 为空表示全部类型。
@@ -176,7 +179,7 @@ func (s *Service) List(ctx context.Context, actor string, kind domain.Kind) ([]d
 		return nil, err
 	}
 	for i := range drafts {
-		s.normalizeLease(&drafts[i])
+		s.attachEditors(ctx, &drafts[i])
 	}
 	return drafts, nil
 }
@@ -193,7 +196,7 @@ func (s *Service) Get(ctx context.Context, actor, id string) (domain.Draft, erro
 	if d == nil {
 		return domain.Draft{}, domain.ErrNotFound
 	}
-	s.normalizeLease(d)
+	s.attachEditors(ctx, d)
 	return *d, nil
 }
 
@@ -233,7 +236,8 @@ func (s *Service) Create(ctx context.Context, actor string, input CreateInput) (
 	return draft, nil
 }
 
-// Save 以乐观锁保存草稿：仅当 baseRevision 等于当前修订号且租约空闲/由本人持有/已过期时成功。
+// Save 以乐观锁保存草稿：仅当 baseRevision 等于当前修订号时成功；多人可同时编辑，
+// 后保存者若基于旧修订号会得到 ErrRevisionConflict，由前端选择重新加载或覆盖。
 func (s *Service) Save(ctx context.Context, actor, id string, input SaveInput) (domain.Draft, error) {
 	if err := s.authorize(ctx, actor); err != nil {
 		return domain.Draft{}, err
@@ -257,14 +261,14 @@ func (s *Service) Save(ctx context.Context, actor, id string, input SaveInput) (
 	if err != nil {
 		return domain.Draft{}, err
 	}
-	s.normalizeLease(&saved)
+	s.attachEditors(ctx, &saved)
 	s.auditWrite(ctx, actor, "design.draft.save", saved.ID, map[string]any{
 		"name": saved.Name, "revision": saved.Revision, "baseRevision": input.BaseRevision,
 	})
 	return saved, nil
 }
 
-// Delete 删除草稿；他人持有有效租约时拒绝。
+// Delete 删除草稿（仅要求 design.manage；在线状态随外键级联删除）。
 func (s *Service) Delete(ctx context.Context, actor, id string) error {
 	if err := s.authorize(ctx, actor); err != nil {
 		return err
@@ -276,24 +280,25 @@ func (s *Service) Delete(ctx context.Context, actor, id string) error {
 	return nil
 }
 
-// AcquireLease 获取或续租编辑租约；他人持有时返回 ErrLeaseHeld。
-func (s *Service) AcquireLease(ctx context.Context, actor, id string) (domain.Draft, error) {
+// TouchPresence 记录主体正在编辑该草稿（加入或心跳），返回含在线协作者列表的草稿。
+// 不做排他判定：同一草稿可以有多位协作者同时编辑。
+func (s *Service) TouchPresence(ctx context.Context, actor, id string) (domain.Draft, error) {
 	if err := s.authorize(ctx, actor); err != nil {
 		return domain.Draft{}, err
 	}
 	now := s.now().UTC()
-	d, err := s.repo.AcquireLease(ctx, id, actor, now, now.Add(s.leaseTTL))
+	d, err := s.repo.TouchPresence(ctx, id, actor, now, now.Add(s.presenceTTL))
 	if err != nil {
 		return domain.Draft{}, err
 	}
-	s.normalizeLease(&d)
+	s.attachEditors(ctx, &d)
 	return d, nil
 }
 
-// ReleaseLease 释放本人持有的租约；未持有时为空操作。
-func (s *Service) ReleaseLease(ctx context.Context, actor, id string) error {
+// ReleasePresence 移除本人的在线状态；未在线时为空操作。
+func (s *Service) ReleasePresence(ctx context.Context, actor, id string) error {
 	if err := s.authorize(ctx, actor); err != nil {
 		return err
 	}
-	return s.repo.ReleaseLease(ctx, id, actor)
+	return s.repo.ReleasePresence(ctx, id, actor)
 }

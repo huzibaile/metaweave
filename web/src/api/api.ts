@@ -339,13 +339,14 @@ export const api = {
     return apiRequest<void>(`/design/drafts/${enc(id)}`, { method: 'DELETE' })
   },
 
-  /** 获取/续租编辑租约；被他人占用时返回 409 lease_held。 */
-  acquireDesignLease(id: string): Promise<DesignDraft> {
-    return apiRequest<DesignDraft>(`/design/drafts/${enc(id)}/lease`, { method: 'POST' })
+  /** 加入编辑/心跳续期：记录本人在线状态，并返回带在线协作者列表的最新草稿。 */
+  touchDesignPresence(id: string): Promise<DesignDraft> {
+    return apiRequest<DesignDraft>(`/design/drafts/${enc(id)}/presence`, { method: 'POST' })
   },
 
-  releaseDesignLease(id: string): Promise<void> {
-    return apiRequest<void>(`/design/drafts/${enc(id)}/lease`, { method: 'DELETE' })
+  /** 离开编辑：移除本人在线状态（幂等）。 */
+  releaseDesignPresence(id: string): Promise<void> {
+    return apiRequest<void>(`/design/drafts/${enc(id)}/presence`, { method: 'DELETE' })
   },
 
   // ---- 元数据注册（设计草稿发布） ----

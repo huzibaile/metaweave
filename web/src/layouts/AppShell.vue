@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useSchemaStore } from '@/stores/schema'
 import { useDmsPermissionStore } from '@/stores/dmsPermissions'
-import { releaseActiveLease } from '@/design/activeLease'
+import { releaseActivePresence } from '@/design/activePresence'
 
 const auth = useAuthStore()
 const schemaStore = useSchemaStore()
@@ -26,8 +26,8 @@ onMounted(() => {
 })
 
 async function logout(): Promise<void> {
-  // 先归还未发布的设计草稿编辑租约，再清理令牌（释放请求需要当前令牌）。
-  await releaseActiveLease()
+  // 先移除设计草稿的「正在编辑」在线状态，再清理令牌（释放请求需要当前令牌）。
+  await releaseActivePresence()
   await auth.logout()
   schemaStore.reset()
   dmsPermissions.reset()

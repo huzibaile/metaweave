@@ -23,7 +23,7 @@ test.describe('真实后端 · DEF-034 设计工作台', () => {
     await dialog.getByRole('button', { name: '创建并进入编辑' }).click()
     await expect(page).toHaveURL(/\/app\/design\/[0-9a-f-]+$/)
     const draftId = page.url().split('/').pop() ?? ''
-    await expect(page.getByTestId('design-lease-mine')).toBeVisible()
+    await expect(page.getByTestId('design-presence')).toBeVisible()
     await expect(page.getByTestId('design-validation')).toBeVisible()
 
     // 元数据包（可视化表单）
@@ -65,7 +65,7 @@ test.describe('真实后端 · DEF-034 设计工作台', () => {
     // 可视化表单满足发布校验
     await expect(page.getByTestId('design-validation-ok')).toBeVisible()
 
-    // 另一个已认证用户（复核人）打开同一草稿：真实租约生效 → 只见只读提示与禁用表单
+    // 多人协作：另一位已认证用户（复核人）打开同一草稿——不再只读，可同时编辑。
     const reviewerContext = await browser.newContext({ baseURL: `${state.baseUrl}/app/` })
     const reviewerPage = await reviewerContext.newPage()
     await login(reviewerPage, state.reviewerToken, state.reviewer.id)
@@ -74,15 +74,28 @@ test.describe('真实后端 · DEF-034 设计工作台', () => {
     await expect(row).toBeVisible()
     await row.getByRole('button', { name: '打开编辑器' }).click()
     await expect(reviewerPage).toHaveURL(new RegExp(`/app/design/${draftId}$`))
-    await expect(reviewerPage.getByTestId('design-lease-other')).toBeVisible()
-    await expect(reviewerPage.getByTestId('design-save')).toBeDisabled()
-    await expect(reviewerPage.getByLabel('包命名空间')).toBeDisabled()
-    await expect(reviewerPage.getByTestId('design-title-input')).toBeDisabled()
+    // 看到两人在线，且编辑表单可用（没有排他租约）。
+    await expect(reviewerPage.getByTestId('design-presence')).toContainText('当前在线 2 人')
+    await expect(reviewerPage.getByTestId('design-editor-tag')).toHaveCount(2)
+    await expect(reviewerPage.getByLabel('包命名空间')).toBeEnabled()
+    await expect(reviewerPage.getByTestId('design-save')).toBeEnabled()
+
+    // 复核人先保存自己的修改（r1 → r2）。
+    await reviewerPage.getByLabel('资源显示名').fill('订单-复核修改')
+    await reviewerPage.getByTestId('design-save').click()
+    await expect(reviewerPage.locator('[data-testid="design-saved"]:visible')).toBeVisible()
+
+    // 创建者基于旧修订 r1 保存 → 409 修订冲突对话框 → 选择覆盖保存（r2 → r3）。
+    await page.getByTestId('design-save').click()
+    await expect(page.getByTestId('design-conflict-dialog')).toBeVisible()
+    await page.getByTestId('design-conflict-overwrite').click()
+    await expect(page.locator('[data-testid="design-saved"]:visible')).toBeVisible()
+
+    // 复核人本地无未保存修改时，下一次心跳（≤15 秒）会自动同步创建者刚保存的新版本。
+    await expect(reviewerPage.getByLabel('包命名空间')).toHaveValue(namespace, { timeout: 20_000 })
     await reviewerContext.close()
 
-    // 创建者保存并发布到真实运行态
-    await page.getByTestId('design-save').click()
-    await expect(page.locator('[data-testid="design-saved"]:visible')).toBeVisible()
+    // 创建者发布到真实运行态（原流程不变）
     await page.getByTestId('design-publish').click()
     await expect(page.getByTestId('design-notice')).toContainText(
       '已发布元数据包「设计工作台验收包」版本 1.0.0（1 个资源、3 个字段）',
@@ -112,7 +125,7 @@ test.describe('真实后端 · DEF-034 设计工作台', () => {
     await dialog.getByPlaceholder('例如：检验单设计 / 检验复核流程').fill(designName)
     await dialog.getByRole('button', { name: '创建并进入编辑' }).click()
     await expect(page).toHaveURL(/\/app\/design\/[0-9a-f-]+$/)
-    await expect(page.getByTestId('design-lease-mine')).toBeVisible()
+    await expect(page.getByTestId('design-presence')).toBeVisible()
 
     await page.getByTestId('design-mode').getByText('JSON 源码').click()
     const jsonInput = page.getByLabel('定义 JSON')

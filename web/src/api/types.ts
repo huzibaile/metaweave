@@ -257,14 +257,20 @@ export interface TransitionResult {
 /** 设计工作台草稿（DEF-034）。metadata=元数据设计，workflow=流程设计。 */
 export type DesignKind = 'metadata' | 'workflow'
 
+/** 正在编辑某份设计草稿的在线协作者（由页面心跳维持，超过 TTL 自动消失）。 */
+export interface DesignEditor {
+  principalId: string
+  lastSeenAt: string
+}
+
 export interface DesignDraft {
   id: string
   kind: DesignKind
   name: string
   definition: Record<string, unknown>
   revision: number
-  leaseOwner?: string
-  leaseExpiresAt?: string
+  /** 当前在线的协作者（含本人）；不排他，多人可同时编辑。 */
+  editors?: DesignEditor[]
   createdBy: string
   updatedBy: string
   createdAt: string

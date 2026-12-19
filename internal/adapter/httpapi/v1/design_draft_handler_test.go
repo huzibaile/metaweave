@@ -71,15 +71,15 @@ func (f *fakeDesignDraftService) Delete(_ context.Context, actor, id string) err
 	return f.record("delete", actor)
 }
 
-func (f *fakeDesignDraftService) AcquireLease(_ context.Context, actor, id string) (domaindesign.Draft, error) {
+func (f *fakeDesignDraftService) TouchPresence(_ context.Context, actor, id string) (domaindesign.Draft, error) {
 	f.lastID = id
-	if err := f.record("acquire", actor); err != nil {
+	if err := f.record("presence", actor); err != nil {
 		return domaindesign.Draft{}, err
 	}
 	return f.draft, nil
 }
 
-func (f *fakeDesignDraftService) ReleaseLease(_ context.Context, actor, id string) error {
+func (f *fakeDesignDraftService) ReleasePresence(_ context.Context, actor, id string) error {
 	f.lastID = id
 	return f.record("release", actor)
 }
@@ -171,17 +171,17 @@ func TestDesignDraftHandlersPassActorAndPayload(t *testing.T) {
 		t.Fatalf("save definition: %+v", svc.lastSave.Definition)
 	}
 
-	// 租约获取返回草稿。
+	// 在线心跳（加入编辑）返回带在线协作者的草稿。
 	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, designRequest(http.MethodPost, "/design/drafts/d1/lease", ""))
+	handler.ServeHTTP(rec, designRequest(http.MethodPost, "/design/drafts/d1/presence", ""))
 	if rec.Code != http.StatusOK || svc.lastID != "d1" {
-		t.Fatalf("acquire lease: code=%d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("touch presence: code=%d body=%s", rec.Code, rec.Body.String())
 	}
-	// 释放租约 204 无响应体。
+	// 离开（移除在线状态）204 无响应体。
 	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, designRequest(http.MethodDelete, "/design/drafts/d1/lease", ""))
+	handler.ServeHTTP(rec, designRequest(http.MethodDelete, "/design/drafts/d1/presence", ""))
 	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
-		t.Fatalf("release lease: code=%d body=%q", rec.Code, rec.Body.String())
+		t.Fatalf("release presence: code=%d body=%q", rec.Code, rec.Body.String())
 	}
 	// 删除 204。
 	rec = httptest.NewRecorder()
@@ -189,7 +189,7 @@ func TestDesignDraftHandlersPassActorAndPayload(t *testing.T) {
 	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 		t.Fatalf("delete: code=%d body=%q", rec.Code, rec.Body.String())
 	}
-	wantCalls := []string{"create", "list", "get", "save", "acquire", "release", "delete"}
+	wantCalls := []string{"create", "list", "get", "save", "presence", "release", "delete"}
 	if strings.Join(svc.calls, ",") != strings.Join(wantCalls, ",") {
 		t.Fatalf("calls = %v, want %v", svc.calls, wantCalls)
 	}
@@ -236,7 +236,6 @@ func TestDesignDraftHandlerErrorMapping(t *testing.T) {
 		{"forbidden", errors.Join(domaindesign.ErrForbidden, errors.New("denied")), http.StatusForbidden, "forbidden"},
 		{"not found", domaindesign.ErrNotFound, http.StatusNotFound, "design_draft_not_found"},
 		{"revision conflict", domaindesign.ErrRevisionConflict, http.StatusConflict, "revision_conflict"},
-		{"lease held", domaindesign.ErrLeaseHeld, http.StatusConflict, "lease_held"},
 		{"internal", errors.New("database down"), http.StatusInternalServerError, "internal_error"},
 	}
 	for _, tc := range cases {
@@ -248,8 +247,8 @@ func TestDesignDraftHandlerErrorMapping(t *testing.T) {
 				designRequest(http.MethodPost, "/design/drafts", `{"kind":"metadata","name":"x","definition":{}}`),
 				designRequest(http.MethodPut, "/design/drafts/d1", `{"name":"x","definition":{},"baseRevision":1}`),
 				designRequest(http.MethodDelete, "/design/drafts/d1", ""),
-				designRequest(http.MethodPost, "/design/drafts/d1/lease", ""),
-				designRequest(http.MethodDelete, "/design/drafts/d1/lease", ""),
+				designRequest(http.MethodPost, "/design/drafts/d1/presence", ""),
+				designRequest(http.MethodDelete, "/design/drafts/d1/presence", ""),
 				designRequest(http.MethodGet, "/design/drafts", ""),
 			}
 			for _, req := range requests {

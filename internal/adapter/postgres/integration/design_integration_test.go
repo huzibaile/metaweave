@@ -74,7 +74,7 @@ func TestDesignDraftRepositoryAndPermission(t *testing.T) {
 		postgresdesign.NewRepository(pool),
 		appdesign.WithAuthorizer(designPermChecker{permissions: permService}),
 		appdesign.WithNow(clock),
-		appdesign.WithLeaseTTL(60*time.Second),
+		appdesign.WithPresenceTTL(60*time.Second),
 	)
 
 	// 未获 design.manage 授权的主体一律拒绝。
@@ -97,8 +97,8 @@ func TestDesignDraftRepositoryAndPermission(t *testing.T) {
 	if created.CreatedBy != principalA.ID || created.UpdatedBy != principalA.ID || !created.CreatedAt.Equal(now) || !created.UpdatedAt.Equal(now) {
 		t.Fatalf("unexpected create metadata: %+v", created)
 	}
-	if created.LeaseOwner != "" || created.LeaseExpiresAt != nil {
-		t.Fatalf("new draft should have no lease: %+v", created)
+	if len(created.Editors) != 0 {
+		t.Fatalf("new draft should have no editors: %+v", created)
 	}
 	if created.Definition["namespace"] != "design_demo" {
 		t.Fatalf("definition roundtrip lost data: %+v", created.Definition)
@@ -152,66 +152,59 @@ func TestDesignDraftRepositoryAndPermission(t *testing.T) {
 		t.Fatalf("save missing: want ErrNotFound, got %v", err)
 	}
 
-	// 租约：A 获取后 B 被阻塞；持有者本人保存保留租约；释放后 B 可获取。
-	leased, err := svc.AcquireLease(ctx, principalA.ID, created.ID)
-	if err != nil {
-		t.Fatalf("acquire A: %v", err)
-	}
-	if leased.LeaseOwner != principalA.ID || leased.LeaseExpiresAt == nil || !leased.LeaseExpiresAt.Equal(now.Add(60*time.Second)) {
-		t.Fatalf("unexpected lease: %+v", leased)
-	}
-	if _, err := svc.AcquireLease(ctx, principalB.ID, created.ID); !errors.Is(err, domaindesign.ErrLeaseHeld) {
-		t.Fatalf("B acquire while A holds: want ErrLeaseHeld, got %v", err)
-	}
-	if _, err := svc.Save(ctx, principalB.ID, created.ID, appdesign.SaveInput{Name: "B 写入", Definition: updated, BaseRevision: 2}); !errors.Is(err, domaindesign.ErrLeaseHeld) {
-		t.Fatalf("B save while A holds: want ErrLeaseHeld, got %v", err)
-	}
-	if err := svc.Delete(ctx, principalB.ID, created.ID); !errors.Is(err, domaindesign.ErrLeaseHeld) {
-		t.Fatalf("B delete while A holds: want ErrLeaseHeld, got %v", err)
+	// 多人协作：在线状态按人记录、互不排他；保存由 revision 乐观锁保护。
+	joined, err := svc.TouchPresence(ctx, principalA.ID, created.ID)
+	if err != nil || len(joined.Editors) != 1 || joined.Editors[0].PrincipalID != principalA.ID {
+		t.Fatalf("presence A: %+v %v", joined.Editors, err)
 	}
 	now = now.Add(20 * time.Second)
-	renewed, err := svc.AcquireLease(ctx, principalA.ID, created.ID)
-	if err != nil || renewed.LeaseOwner != principalA.ID || !renewed.LeaseExpiresAt.Equal(now.Add(60*time.Second)) {
-		t.Fatalf("renew lease: %+v %v", renewed, err)
+	both, err := svc.TouchPresence(ctx, principalB.ID, created.ID)
+	if err != nil || len(both.Editors) != 2 {
+		t.Fatalf("presence B (A still online): %+v %v", both.Editors, err)
 	}
+	// 心跳续期 A：lastSeenAt 刷新。
+	renewed, err := svc.TouchPresence(ctx, principalA.ID, created.ID)
+	if err != nil || len(renewed.Editors) != 2 {
+		t.Fatalf("renew A: %+v %v", renewed.Editors, err)
+	}
+	// B 无需任何锁即可基于当前修订号保存。
 	third := map[string]any{"namespace": "design_demo", "name": "v3", "resources": []any{}}
-	saved, err = svc.Save(ctx, principalA.ID, created.ID, appdesign.SaveInput{Name: "v3", Definition: third, BaseRevision: 2})
-	if err != nil || saved.Revision != 3 || saved.LeaseOwner != principalA.ID {
-		t.Fatalf("owner save while leased: %+v %v", saved, err)
+	saved, err = svc.Save(ctx, principalB.ID, created.ID, appdesign.SaveInput{Name: "v3", Definition: third, BaseRevision: 2})
+	if err != nil || saved.Revision != 3 || saved.UpdatedBy != principalB.ID {
+		t.Fatalf("B save while A online: %+v %v", saved, err)
 	}
-	if err := svc.ReleaseLease(ctx, principalA.ID, created.ID); err != nil {
+	// A 拿着过期修订号保存 → ErrRevisionConflict，不覆盖 B 的内容。
+	if _, err := svc.Save(ctx, principalA.ID, created.ID, appdesign.SaveInput{Name: "stale", Definition: updated, BaseRevision: 2}); !errors.Is(err, domaindesign.ErrRevisionConflict) {
+		t.Fatalf("A stale save: want ErrRevisionConflict, got %v", err)
+	}
+	got, err = svc.Get(ctx, principalA.ID, created.ID)
+	if err != nil || got.Revision != 3 || got.Name != "v3" || len(got.Editors) != 2 {
+		t.Fatalf("draft should keep B's save and both editors: %+v %v", got, err)
+	}
+	// 释放只移除本人，幂等。
+	if err := svc.ReleasePresence(ctx, principalA.ID, created.ID); err != nil {
 		t.Fatalf("release A: %v", err)
 	}
-	// 非持有者释放为空操作，不报错。
-	if err := svc.ReleaseLease(ctx, principalB.ID, created.ID); err != nil {
-		t.Fatalf("release by non-owner: %v", err)
+	if err := svc.ReleasePresence(ctx, principalA.ID, created.ID); err != nil {
+		t.Fatalf("release A again: %v", err)
 	}
-	taken, err := svc.AcquireLease(ctx, principalB.ID, created.ID)
-	if err != nil || taken.LeaseOwner != principalB.ID {
-		t.Fatalf("B acquire after release: %+v %v", taken, err)
+	got, err = svc.Get(ctx, principalA.ID, created.ID)
+	if err != nil || len(got.Editors) != 1 || got.Editors[0].PrincipalID != principalB.ID {
+		t.Fatalf("only B should be online: %+v %v", got.Editors, err)
 	}
-
-	// 到期后租约自动失效：Get 不再展示，A 可直接保存并接管。
+	// 到期后状态自动消失。
 	now = now.Add(61 * time.Second)
 	got, err = svc.Get(ctx, principalA.ID, created.ID)
-	if err != nil || got.LeaseOwner != "" || got.LeaseExpiresAt != nil {
-		t.Fatalf("expired lease should be hidden: %+v %v", got, err)
+	if err != nil || len(got.Editors) != 0 {
+		t.Fatalf("expired presence should be hidden: %+v %v", got.Editors, err)
 	}
-	saved, err = svc.Save(ctx, principalA.ID, created.ID, appdesign.SaveInput{Name: "v4", Definition: updated, BaseRevision: 3})
-	if err != nil || saved.Revision != 4 || saved.LeaseOwner != "" {
-		t.Fatalf("save after expiry: %+v %v", saved, err)
+	rejoined, err := svc.TouchPresence(ctx, principalA.ID, created.ID)
+	if err != nil || len(rejoined.Editors) != 1 || rejoined.Editors[0].PrincipalID != principalA.ID {
+		t.Fatalf("A rejoins after expiry: %+v %v", rejoined.Editors, err)
 	}
-	taken, err = svc.AcquireLease(ctx, principalA.ID, created.ID)
-	if err != nil || taken.LeaseOwner != principalA.ID || !taken.LeaseExpiresAt.Equal(now.Add(60*time.Second)) {
-		t.Fatalf("takeover after expiry: %+v %v", taken, err)
-	}
-	if err := svc.ReleaseLease(ctx, principalA.ID, created.ID); err != nil {
-		t.Fatalf("release before delete: %v", err)
-	}
-
-	// 删除：存在时成功，再次删除返回 ErrNotFound。
-	if err := svc.Delete(ctx, principalA.ID, created.ID); err != nil {
-		t.Fatalf("delete: %v", err)
+	// 别人在线时也可以删除（无排他锁）；再次删除返回 ErrNotFound。
+	if err := svc.Delete(ctx, principalB.ID, created.ID); err != nil {
+		t.Fatalf("delete while A online: %v", err)
 	}
 	if _, err := svc.Get(ctx, principalA.ID, created.ID); !errors.Is(err, domaindesign.ErrNotFound) {
 		t.Fatalf("get after delete: want ErrNotFound, got %v", err)
@@ -219,8 +212,8 @@ func TestDesignDraftRepositoryAndPermission(t *testing.T) {
 	if err := svc.Delete(ctx, principalA.ID, created.ID); !errors.Is(err, domaindesign.ErrNotFound) {
 		t.Fatalf("delete missing: want ErrNotFound, got %v", err)
 	}
-	if _, err := svc.AcquireLease(ctx, principalA.ID, created.ID); !errors.Is(err, domaindesign.ErrNotFound) {
-		t.Fatalf("acquire missing: want ErrNotFound, got %v", err)
+	if _, err := svc.TouchPresence(ctx, principalA.ID, created.ID); !errors.Is(err, domaindesign.ErrNotFound) {
+		t.Fatalf("presence missing: want ErrNotFound, got %v", err)
 	}
 	remaining, err := svc.List(ctx, principalA.ID, domaindesign.KindWorkflow)
 	if err != nil || len(remaining) != 1 || remaining[0].ID != workflow.ID {

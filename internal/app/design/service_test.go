@@ -15,20 +15,18 @@ import (
 
 // fakeRepo 是带条件更新语义的内存仓储，行为对齐 PostgreSQL 实现。
 type fakeRepo struct {
-	mu     sync.Mutex
-	drafts map[string]domain.Draft
+	mu       sync.Mutex
+	drafts   map[string]domain.Draft
+	presence map[string]map[string]domain.Editor // draftID -> principalID -> editor (LastSeenAt)
+	expires  map[string]time.Time                // "draftID\x00principalID" -> expiry
 }
 
-func newFakeRepo() *fakeRepo { return &fakeRepo{drafts: map[string]domain.Draft{}} }
-
-func leaseActive(d domain.Draft, actor string, now time.Time) bool {
-	if d.LeaseOwner == "" {
-		return false
+func newFakeRepo() *fakeRepo {
+	return &fakeRepo{
+		drafts:   map[string]domain.Draft{},
+		presence: map[string]map[string]domain.Editor{},
+		expires:  map[string]time.Time{},
 	}
-	if d.LeaseOwner == actor {
-		return true
-	}
-	return d.LeaseExpiresAt != nil && d.LeaseExpiresAt.After(now)
 }
 
 func (f *fakeRepo) Create(_ context.Context, d domain.Draft) error {
@@ -70,9 +68,6 @@ func (f *fakeRepo) Save(_ context.Context, id, name string, definition []byte, b
 	if d.Revision != baseRevision {
 		return domain.Draft{}, domain.ErrRevisionConflict
 	}
-	if leaseActive(d, actor, now) && d.LeaseOwner != actor {
-		return domain.Draft{}, domain.ErrLeaseHeld
-	}
 	var def map[string]any
 	if err := json.Unmarshal(definition, &def); err != nil {
 		return domain.Draft{}, err
@@ -89,47 +84,49 @@ func (f *fakeRepo) Save(_ context.Context, id, name string, definition []byte, b
 func (f *fakeRepo) Delete(_ context.Context, id, actor string, now time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	d, ok := f.drafts[id]
-	if !ok {
+	if _, ok := f.drafts[id]; !ok {
 		return domain.ErrNotFound
-	}
-	if leaseActive(d, actor, now) && d.LeaseOwner != actor {
-		return domain.ErrLeaseHeld
 	}
 	delete(f.drafts, id)
 	return nil
 }
 
-func (f *fakeRepo) AcquireLease(_ context.Context, id, actor string, now, expiresAt time.Time) (domain.Draft, error) {
+func (f *fakeRepo) TouchPresence(_ context.Context, id, actor string, now, expiresAt time.Time) (domain.Draft, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	d, ok := f.drafts[id]
 	if !ok {
 		return domain.Draft{}, domain.ErrNotFound
 	}
-	if leaseActive(d, actor, now) && d.LeaseOwner != actor {
-		return domain.Draft{}, domain.ErrLeaseHeld
+	if f.presence[id] == nil {
+		f.presence[id] = map[string]domain.Editor{}
 	}
-	d.LeaseOwner = actor
-	exp := expiresAt
-	d.LeaseExpiresAt = &exp
-	f.drafts[id] = d
+	f.presence[id][actor] = domain.Editor{PrincipalID: actor, LastSeenAt: now}
+	f.expires[id+"\x00"+actor] = expiresAt
 	return d, nil
 }
 
-func (f *fakeRepo) ReleaseLease(_ context.Context, id, actor string) error {
+func (f *fakeRepo) ReleasePresence(_ context.Context, id, actor string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	d, ok := f.drafts[id]
-	if !ok {
+	if _, ok := f.drafts[id]; !ok {
 		return domain.ErrNotFound
 	}
-	if d.LeaseOwner == actor {
-		d.LeaseOwner = ""
-		d.LeaseExpiresAt = nil
-		f.drafts[id] = d
-	}
+	delete(f.presence[id], actor)
+	delete(f.expires, id+"\x00"+actor)
 	return nil
+}
+
+func (f *fakeRepo) ListPresence(_ context.Context, id string, now time.Time) ([]domain.Editor, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]domain.Editor, 0)
+	for principal, e := range f.presence[id] {
+		if f.expires[id+"\x00"+principal].After(now) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }
 
 type fakeAuthorizer struct {
@@ -196,8 +193,8 @@ func TestDraftCreateGetList(t *testing.T) {
 	if meta.ID == "" || meta.Revision != 1 || meta.Kind != domain.KindMetadata || meta.Name != "检验单元数据" {
 		t.Fatalf("unexpected created draft: %+v", meta)
 	}
-	if meta.CreatedBy != actorA || meta.UpdatedBy != actorA || meta.LeaseOwner != "" {
-		t.Fatalf("unexpected ownership/lease: %+v", meta)
+	if meta.CreatedBy != actorA || meta.UpdatedBy != actorA || len(meta.Editors) != 0 {
+		t.Fatalf("unexpected ownership/editors: %+v", meta)
 	}
 	if meta.Definition["namespace"] != "design_demo" {
 		t.Fatalf("definition not preserved: %+v", meta.Definition)
@@ -312,7 +309,9 @@ func TestSaveRevisionAndConflict(t *testing.T) {
 	}
 }
 
-func TestLeaseLifecycleAndExpiry(t *testing.T) {
+// TestPresenceAndSharedEditing 验证多人协作：在线心跳按人记录、互不排他、到期自动消失；
+// 同时编辑时由 revision 乐观锁给出冲突，而不是租约拒绝。
+func TestPresenceAndSharedEditing(t *testing.T) {
 	repo := newFakeRepo()
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	svc := NewService(repo, WithNow(func() time.Time { return now }))
@@ -323,78 +322,86 @@ func TestLeaseLifecycleAndExpiry(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 
-	leased, err := svc.AcquireLease(ctx, actorA, created.ID)
+	joined, err := svc.TouchPresence(ctx, actorA, created.ID)
 	if err != nil {
-		t.Fatalf("acquire lease A: %v", err)
+		t.Fatalf("presence A: %v", err)
 	}
-	wantExpiry := now.Add(DefaultLeaseTTL)
-	if leased.LeaseOwner != actorA || leased.LeaseExpiresAt == nil || !leased.LeaseExpiresAt.Equal(wantExpiry) {
-		t.Fatalf("unexpected lease: %+v", leased)
+	if len(joined.Editors) != 1 || joined.Editors[0].PrincipalID != actorA || !joined.Editors[0].LastSeenAt.Equal(now) {
+		t.Fatalf("unexpected editors after A joins: %+v", joined.Editors)
 	}
-	// 持有者续租会顺延到期时间。
+	// 心跳会刷新最后活跃时间（并顺延在线状态到期时间）。
 	now = now.Add(30 * time.Second)
-	renewed, err := svc.AcquireLease(ctx, actorA, created.ID)
-	if err != nil || renewed.LeaseOwner != actorA || !renewed.LeaseExpiresAt.Equal(now.Add(DefaultLeaseTTL)) {
-		t.Fatalf("renew lease: %+v %v", renewed, err)
+	renewed, err := svc.TouchPresence(ctx, actorA, created.ID)
+	if err != nil || len(renewed.Editors) != 1 || !renewed.Editors[0].LastSeenAt.Equal(now) {
+		t.Fatalf("renew presence: %+v %v", renewed.Editors, err)
 	}
 
-	if _, err := svc.AcquireLease(ctx, actorB, created.ID); !errors.Is(err, domain.ErrLeaseHeld) {
-		t.Fatalf("B acquire while A holds: want ErrLeaseHeld, got %v", err)
+	// B 也可以加入，两人同时在线（不排他）。
+	both, err := svc.TouchPresence(ctx, actorB, created.ID)
+	if err != nil || len(both.Editors) != 2 {
+		t.Fatalf("B join while A is online: %+v %v", both.Editors, err)
 	}
-	if _, err := svc.Save(ctx, actorB, created.ID, SaveInput{Name: "B", Definition: testDefinition(), BaseRevision: 1}); !errors.Is(err, domain.ErrLeaseHeld) {
-		t.Fatalf("B save while A holds: want ErrLeaseHeld, got %v", err)
-	}
-	if err := svc.Delete(ctx, actorB, created.ID); !errors.Is(err, domain.ErrLeaseHeld) {
-		t.Fatalf("B delete while A holds: want ErrLeaseHeld, got %v", err)
-	}
-	// 持有者本人可保存，且保存不会清除租约。
-	if _, err := svc.Save(ctx, actorA, created.ID, SaveInput{Name: "A 保存", Definition: testDefinition(), BaseRevision: 1}); err != nil {
-		t.Fatalf("A save: %v", err)
-	}
+	// A 的在线状态在续期后仍有效（此时距首次心跳 35s > 30s 的测试 TTL 不适用，默认 TTL 60s）。
 	got, _ := svc.Get(ctx, actorA, created.ID)
-	if got.LeaseOwner != actorA || got.Revision != 2 {
-		t.Fatalf("lease should remain after owner save: %+v", got)
+	if len(got.Editors) != 2 {
+		t.Fatalf("both editors should still be visible: %+v", got.Editors)
+	}
+	// B 基于当前修订号保存成功（无需获取任何锁）。
+	saved, err := svc.Save(ctx, actorB, created.ID, SaveInput{Name: "B 保存", Definition: testDefinition(), BaseRevision: 1})
+	if err != nil || saved.Revision != 2 {
+		t.Fatalf("B save while A online: %+v %v", saved, err)
+	}
+	// A 仍停留在旧修订号：保存得到 ErrRevisionConflict，由前端选择重新加载或覆盖。
+	if _, err := svc.Save(ctx, actorA, created.ID, SaveInput{Name: "A 保存", Definition: testDefinition(), BaseRevision: 1}); !errors.Is(err, domain.ErrRevisionConflict) {
+		t.Fatalf("A stale save: want ErrRevisionConflict, got %v", err)
+	}
+	got, _ = svc.Get(ctx, actorA, created.ID)
+	if got.Revision != 2 || got.UpdatedBy != actorB {
+		t.Fatalf("draft should carry B's save: %+v", got)
 	}
 
-	// 释放后他人可获取。
-	if err := svc.ReleaseLease(ctx, actorA, created.ID); err != nil {
+	// 释放只移除本人；幂等。
+	if err := svc.ReleasePresence(ctx, actorA, created.ID); err != nil {
 		t.Fatalf("release A: %v", err)
 	}
-	// 非持有者释放为空操作。
-	if err := svc.ReleaseLease(ctx, actorB, created.ID); err != nil {
-		t.Fatalf("release by non-owner: %v", err)
+	if err := svc.ReleasePresence(ctx, actorA, created.ID); err != nil {
+		t.Fatalf("release A again: %v", err)
 	}
-	if _, err := svc.AcquireLease(ctx, actorB, created.ID); err != nil {
-		t.Fatalf("B acquire after release: %v", err)
+	got, _ = svc.Get(ctx, actorA, created.ID)
+	if len(got.Editors) != 1 || got.Editors[0].PrincipalID != actorB {
+		t.Fatalf("only B should remain online: %+v", got.Editors)
 	}
 
-	// 到期后：Get 不再展示租约，任何人都能接管并保存。
-	now = now.Add(DefaultLeaseTTL + time.Second)
+	// 到期后：Get 不再展示过期的在线状态。
+	now = now.Add(DefaultPresenceTTL + time.Second)
 	got, _ = svc.Get(ctx, actorA, created.ID)
-	if got.LeaseOwner != "" || got.LeaseExpiresAt != nil {
-		t.Fatalf("expired lease should be hidden: %+v", got)
+	if len(got.Editors) != 0 {
+		t.Fatalf("expired editors should be hidden: %+v", got.Editors)
 	}
-	if _, err := svc.Save(ctx, actorA, created.ID, SaveInput{Name: "A 接管保存", Definition: testDefinition(), BaseRevision: 2}); err != nil {
-		t.Fatalf("A save after expiry: %v", err)
-	}
-	taken, err := svc.AcquireLease(ctx, actorA, created.ID)
-	if err != nil || taken.LeaseOwner != actorA || !taken.LeaseExpiresAt.Equal(now.Add(DefaultLeaseTTL)) {
-		t.Fatalf("A takeover after expiry: %+v %v", taken, err)
+	rejoined, err := svc.TouchPresence(ctx, actorA, created.ID)
+	if err != nil || len(rejoined.Editors) != 1 || rejoined.Editors[0].PrincipalID != actorA {
+		t.Fatalf("A rejoins: %+v %v", rejoined.Editors, err)
 	}
 }
 
-func TestSaveAllowsWhenLeaseExpiredWithoutAcquire(t *testing.T) {
+// TestSaveIgnoresOthersPresence 验证他人正在编辑不阻塞保存（与旧租约模型的关键区别），
+// 且在线状态 TTL 可配置。
+func TestSaveIgnoresOthersPresence(t *testing.T) {
 	repo := newFakeRepo()
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
-	svc := NewService(repo, WithNow(func() time.Time { return now }), WithLeaseTTL(10*time.Second))
+	svc := NewService(repo, WithNow(func() time.Time { return now }), WithPresenceTTL(10*time.Second))
 	ctx := context.Background()
 	d, _ := svc.Create(ctx, actorA, CreateInput{Kind: domain.KindMetadata, Name: "x", Definition: testDefinition()})
-	if _, err := svc.AcquireLease(ctx, actorB, d.ID); err != nil {
-		t.Fatalf("acquire: %v", err)
+	if _, err := svc.TouchPresence(ctx, actorB, d.ID); err != nil {
+		t.Fatalf("presence: %v", err)
+	}
+	if _, err := svc.Save(ctx, actorA, d.ID, SaveInput{Name: "y", Definition: testDefinition(), BaseRevision: 1}); err != nil {
+		t.Fatalf("save while B is present: %v", err)
 	}
 	now = now.Add(11 * time.Second)
-	if _, err := svc.Save(ctx, actorA, d.ID, SaveInput{Name: "y", Definition: testDefinition(), BaseRevision: 1}); err != nil {
-		t.Fatalf("save after lease expiry: %v", err)
+	got, _ := svc.Get(ctx, actorA, d.ID)
+	if len(got.Editors) != 0 {
+		t.Fatalf("configured presence TTL should have expired: %+v", got.Editors)
 	}
 }
 
@@ -408,13 +415,13 @@ func TestDeleteAndMissing(t *testing.T) {
 	if _, err := svc.Save(ctx, actorA, "missing", SaveInput{Name: "x", Definition: testDefinition(), BaseRevision: 1}); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("save missing: %v", err)
 	}
-	if _, err := svc.AcquireLease(ctx, actorA, "missing"); !errors.Is(err, domain.ErrNotFound) {
-		t.Errorf("acquire missing: %v", err)
+	if _, err := svc.TouchPresence(ctx, actorA, "missing"); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("presence missing: %v", err)
 	}
 	if err := svc.Delete(ctx, actorA, "missing"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("delete missing: %v", err)
 	}
-	if err := svc.ReleaseLease(ctx, actorA, "missing"); !errors.Is(err, domain.ErrNotFound) {
+	if err := svc.ReleasePresence(ctx, actorA, "missing"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("release missing: %v", err)
 	}
 
@@ -457,10 +464,10 @@ func TestForbiddenWithoutPermission(t *testing.T) {
 	if err := svc.Delete(ctx, actorA, created.ID); !errors.Is(err, domain.ErrForbidden) {
 		t.Errorf("delete: %v", err)
 	}
-	if _, err := svc.AcquireLease(ctx, actorA, "d1"); !errors.Is(err, domain.ErrForbidden) {
-		t.Errorf("acquire: %v", err)
+	if _, err := svc.TouchPresence(ctx, actorA, "d1"); !errors.Is(err, domain.ErrForbidden) {
+		t.Errorf("presence: %v", err)
 	}
-	if err := svc.ReleaseLease(ctx, actorA, "d1"); !errors.Is(err, domain.ErrForbidden) {
+	if err := svc.ReleasePresence(ctx, actorA, "d1"); !errors.Is(err, domain.ErrForbidden) {
 		t.Errorf("release: %v", err)
 	}
 	if len(deny.calls) != 7 {

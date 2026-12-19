@@ -169,14 +169,15 @@ function openRow(row: unknown): void {
         <el-table-column label="最近更新" width="170">
           <template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template>
         </el-table-column>
-        <el-table-column label="编辑状态" min-width="180">
+        <el-table-column label="在线协作" min-width="210">
           <template #default="{ row }">
-            <span v-if="row.leaseOwner" class="design-lease-tag">
-              <el-tag size="small" type="warning" effect="plain">编辑中</el-tag>
-              <span class="muted mono" :title="row.leaseOwner"> {{ shortId(row.leaseOwner) }}</span>
-              <span v-if="row.leaseExpiresAt" class="muted"> · 至 {{ formatDateTime(row.leaseExpiresAt) }}</span>
+            <span v-if="(row.editors?.length ?? 0) > 0" class="design-lease-tag">
+              <el-tag size="small" type="warning" effect="plain">{{ row.editors?.length }} 人在线</el-tag>
+              <span class="muted mono" :title="(row.editors ?? []).map((e: { principalId: string }) => e.principalId).join(', ')">
+                {{ (row.editors ?? []).map((e: { principalId: string }) => shortId(e.principalId)).join('、') }}
+              </span>
             </span>
-            <span v-else class="muted">空闲可编辑</span>
+            <span v-else class="muted">暂无人在线</span>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="120" fixed="right">
