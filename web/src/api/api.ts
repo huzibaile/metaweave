@@ -1,6 +1,12 @@
 // /api/v1 端点封装。所有路径与响应形状均来自既有 Go handler 契约。
 
 import { apiRequest, type QueryValue } from './client'
+import {
+  normalizePublishRecord,
+  normalizeRegisteredField,
+  normalizeRegisteredPackage,
+  normalizeRegisteredResource,
+} from './normalize'
 import type {
   ActionDef,
   ActionExecution,
@@ -11,9 +17,14 @@ import type {
   DmsTemplate,
   DmsTemplateVersion,
   DmsVersion,
+  DesignDraft,
   DocumentRecord,
   ListResult,
   Principal,
+  PublishRecord,
+  RegisteredField,
+  RegisteredPackage,
+  RegisteredResource,
   UISchema,
   WorkflowDefinition,
   WorkflowHistory,
@@ -298,6 +309,107 @@ export const api = {
 
   listWorkflowTasks(): Promise<{ items: WorkflowTask[] }> {
     return apiRequest<{ items: WorkflowTask[] }>('/workflow-tasks')
+  },
+
+  // ---- 设计工作台草稿（DEF-034） ----
+  listDesignDrafts(kind?: string): Promise<{ drafts: DesignDraft[] }> {
+    return apiRequest<{ drafts: DesignDraft[] }>('/design/drafts', { query: { kind } })
+  },
+
+  getDesignDraft(id: string): Promise<DesignDraft> {
+    return apiRequest<DesignDraft>(`/design/drafts/${enc(id)}`)
+  },
+
+  createDesignDraft(input: {
+    kind: string
+    name: string
+    definition: Record<string, unknown>
+  }): Promise<DesignDraft> {
+    return apiRequest<DesignDraft>('/design/drafts', { method: 'POST', body: input })
+  },
+
+  saveDesignDraft(
+    id: string,
+    input: { name: string; definition: Record<string, unknown>; baseRevision: number },
+  ): Promise<DesignDraft> {
+    return apiRequest<DesignDraft>(`/design/drafts/${enc(id)}`, { method: 'PUT', body: input })
+  },
+
+  deleteDesignDraft(id: string): Promise<void> {
+    return apiRequest<void>(`/design/drafts/${enc(id)}`, { method: 'DELETE' })
+  },
+
+  /** 获取/续租编辑租约；被他人占用时返回 409 lease_held。 */
+  acquireDesignLease(id: string): Promise<DesignDraft> {
+    return apiRequest<DesignDraft>(`/design/drafts/${enc(id)}/lease`, { method: 'POST' })
+  },
+
+  releaseDesignLease(id: string): Promise<void> {
+    return apiRequest<void>(`/design/drafts/${enc(id)}/lease`, { method: 'DELETE' })
+  },
+
+  // ---- 元数据注册（设计草稿发布） ----
+  registerPackage(input: {
+    namespace: string
+    name: string
+    kind: string
+  }): Promise<RegisteredPackage> {
+    return apiRequest<unknown>('/packages', { method: 'POST', body: input }).then(normalizeRegisteredPackage)
+  },
+
+  registerResource(input: {
+    packageId: string
+    logicalId: string
+    name: string
+    kind: string
+    label: string
+    pluralLabel?: string
+  }): Promise<RegisteredResource> {
+    return apiRequest<unknown>('/resources', { method: 'POST', body: input }).then(normalizeRegisteredResource)
+  },
+
+  registerField(input: {
+    resourceId: string
+    logicalId: string
+    name: string
+    label: string
+    type: string
+    required: boolean
+    unique: boolean
+    indexed: boolean
+    defaultValue: string
+    formula: string
+    referenceResourceId: string
+    readPermission: string
+    writePermission: string
+    sortOrder: number
+  }): Promise<RegisteredField> {
+    return apiRequest<unknown>('/fields', { method: 'POST', body: input }).then(normalizeRegisteredField)
+  },
+
+  publishPackage(id: string, version: string): Promise<PublishRecord> {
+    return apiRequest<unknown>(`/packages/${enc(id)}/publish`, {
+      method: 'POST',
+      body: { version },
+    }).then(normalizePublishRecord)
+  },
+
+  registerWorkflow(input: {
+    resourceId: string
+    logicalId: string
+    name: string
+    initialState: string
+    states: Array<{
+      code: string
+      name: string
+      final: boolean
+      assigneePermission?: string
+      timeoutMinutes?: number
+      escalatePermission?: string
+    }>
+    transitions: Array<{ action: string; from: string; to: string; permission?: string }>
+  }): Promise<WorkflowDefinition> {
+    return apiRequest<WorkflowDefinition>('/workflows', { method: 'POST', body: input })
   },
 }
 

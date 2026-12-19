@@ -1,0 +1,138 @@
+package v1
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	appdesign "github.com/huzibaile/metaweave/internal/app/design"
+	domaindesign "github.com/huzibaile/metaweave/internal/domain/design"
+)
+
+// DesignDraftService 是可视化设计工作台草稿用例（DEF-034）。
+type DesignDraftService interface {
+	List(ctx context.Context, actor string, kind domaindesign.Kind) ([]domaindesign.Draft, error)
+	Get(ctx context.Context, actor, id string) (domaindesign.Draft, error)
+	Create(ctx context.Context, actor string, input appdesign.CreateInput) (domaindesign.Draft, error)
+	Save(ctx context.Context, actor, id string, input appdesign.SaveInput) (domaindesign.Draft, error)
+	Delete(ctx context.Context, actor, id string) error
+	AcquireLease(ctx context.Context, actor, id string) (domaindesign.Draft, error)
+	ReleaseLease(ctx context.Context, actor, id string) error
+}
+
+// registerDesignDraftRoutes 注册设计草稿端点；未配置服务时不注册。
+func (h *Handler) registerDesignDraftRoutes() {
+	if h.designDrafts == nil {
+		return
+	}
+	h.router.HandleFunc("GET /design/drafts", h.listDesignDrafts)
+	h.router.HandleFunc("POST /design/drafts", h.createDesignDraft)
+	h.router.HandleFunc("GET /design/drafts/{id}", h.getDesignDraft)
+	h.router.HandleFunc("PUT /design/drafts/{id}", h.saveDesignDraft)
+	h.router.HandleFunc("DELETE /design/drafts/{id}", h.deleteDesignDraft)
+	h.router.HandleFunc("POST /design/drafts/{id}/lease", h.acquireDesignLease)
+	h.router.HandleFunc("DELETE /design/drafts/{id}/lease", h.releaseDesignLease)
+}
+
+func mapDesignDraftError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, domaindesign.ErrInvalid):
+		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
+	case errors.Is(err, domaindesign.ErrForbidden):
+		writeError(w, http.StatusForbidden, "forbidden", "需要设计工作台权限（design.manage）")
+	case errors.Is(err, domaindesign.ErrNotFound):
+		writeError(w, http.StatusNotFound, "design_draft_not_found", "设计草稿不存在")
+	case errors.Is(err, domaindesign.ErrRevisionConflict):
+		writeError(w, http.StatusConflict, "revision_conflict", "草稿已被更新，请重新加载后再保存")
+	case errors.Is(err, domaindesign.ErrLeaseHeld):
+		writeError(w, http.StatusConflict, "lease_held", "草稿正在被其他用户编辑，请稍后再试")
+	default:
+		writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")
+	}
+}
+
+func (h *Handler) listDesignDrafts(w http.ResponseWriter, r *http.Request) {
+	kind := domaindesign.Kind(r.URL.Query().Get("kind"))
+	drafts, err := h.designDrafts.List(r.Context(), actor(r), kind)
+	if err != nil {
+		mapDesignDraftError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"drafts": drafts})
+}
+
+func (h *Handler) getDesignDraft(w http.ResponseWriter, r *http.Request) {
+	draft, err := h.designDrafts.Get(r.Context(), actor(r), r.PathValue("id"))
+	if err != nil {
+		mapDesignDraftError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, draft)
+}
+
+type createDesignDraftRequest struct {
+	Kind       domaindesign.Kind `json:"kind"`
+	Name       string            `json:"name"`
+	Definition map[string]any    `json:"definition"`
+}
+
+func (h *Handler) createDesignDraft(w http.ResponseWriter, r *http.Request) {
+	var req createDesignDraftRequest
+	if !decodeOrFail(w, r, &req) {
+		return
+	}
+	draft, err := h.designDrafts.Create(r.Context(), actor(r), appdesign.CreateInput{
+		Kind: req.Kind, Name: req.Name, Definition: req.Definition,
+	})
+	if err != nil {
+		mapDesignDraftError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, draft)
+}
+
+type saveDesignDraftRequest struct {
+	Name         string         `json:"name"`
+	Definition   map[string]any `json:"definition"`
+	BaseRevision int            `json:"baseRevision"`
+}
+
+func (h *Handler) saveDesignDraft(w http.ResponseWriter, r *http.Request) {
+	var req saveDesignDraftRequest
+	if !decodeOrFail(w, r, &req) {
+		return
+	}
+	draft, err := h.designDrafts.Save(r.Context(), actor(r), r.PathValue("id"), appdesign.SaveInput{
+		Name: req.Name, Definition: req.Definition, BaseRevision: req.BaseRevision,
+	})
+	if err != nil {
+		mapDesignDraftError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, draft)
+}
+
+func (h *Handler) deleteDesignDraft(w http.ResponseWriter, r *http.Request) {
+	if err := h.designDrafts.Delete(r.Context(), actor(r), r.PathValue("id")); err != nil {
+		mapDesignDraftError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) acquireDesignLease(w http.ResponseWriter, r *http.Request) {
+	draft, err := h.designDrafts.AcquireLease(r.Context(), actor(r), r.PathValue("id"))
+	if err != nil {
+		mapDesignDraftError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, draft)
+}
+
+func (h *Handler) releaseDesignLease(w http.ResponseWriter, r *http.Request) {
+	if err := h.designDrafts.ReleaseLease(r.Context(), actor(r), r.PathValue("id")); err != nil {
+		mapDesignDraftError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

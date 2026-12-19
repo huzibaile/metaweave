@@ -68,6 +68,8 @@ type Services struct {
 	DMS        DMSService
 	// Accounts 是本地账号口令登录服务（DEF-053）；为空时不存在 /auth 端点。
 	Accounts AccountService
+	// DesignDrafts 是可视化设计工作台草稿服务（DEF-034）；为空时不存在设计草稿端点。
+	DesignDrafts DesignDraftService
 	// OpsAudit 记录运维接口（保留期清理、死信重放）的审计。
 	OpsAudit OpsAudit
 }
@@ -79,17 +81,18 @@ type OpsAudit interface {
 
 // Handler 是 v1 API 处理器。
 type Handler struct {
-	router     *http.ServeMux
-	metadata   MetadataService
-	permission PermissionService
-	documents  DocumentServices
-	actions    ActionService
-	ai         AIService
-	aiDesign   AIDesignService
-	workflows  WorkflowService
-	retention  RetentionService
-	dms        DMSService
-	accounts   AccountService
+	router       *http.ServeMux
+	metadata     MetadataService
+	permission   PermissionService
+	documents    DocumentServices
+	actions      ActionService
+	ai           AIService
+	aiDesign     AIDesignService
+	workflows    WorkflowService
+	retention    RetentionService
+	dms          DMSService
+	accounts     AccountService
+	designDrafts DesignDraftService
 	// authenticator 非空时强制 Bearer 令牌，忽略 X-Actor-ID。
 	authenticator auth.Authenticator
 	// operationsToken 保护运维接口；为空时运维接口一律拒绝。
@@ -115,18 +118,19 @@ func WithAuthenticator(a auth.Authenticator) Option {
 // NewHandler 创建 v1 处理器。
 func NewHandler(services Services, opts ...Option) http.Handler {
 	h := &Handler{
-		router:     http.NewServeMux(),
-		metadata:   services.Metadata,
-		permission: services.Permission,
-		documents:  services.Documents,
-		actions:    services.Actions,
-		ai:         services.AI,
-		aiDesign:   services.AIDesign,
-		workflows:  services.Workflows,
-		retention:  services.Retention,
-		dms:        services.DMS,
-		accounts:   services.Accounts,
-		opsAudit:   services.OpsAudit,
+		router:       http.NewServeMux(),
+		metadata:     services.Metadata,
+		permission:   services.Permission,
+		documents:    services.Documents,
+		actions:      services.Actions,
+		ai:           services.AI,
+		aiDesign:     services.AIDesign,
+		workflows:    services.Workflows,
+		retention:    services.Retention,
+		dms:          services.DMS,
+		accounts:     services.Accounts,
+		designDrafts: services.DesignDrafts,
+		opsAudit:     services.OpsAudit,
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -177,6 +181,9 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 
 	// 文档多版本管理端点
 	h.registerDMSRoutes()
+
+	// 设计工作台草稿端点（DEF-034）
+	h.registerDesignDraftRoutes()
 
 	// 本地账号登录端点（DEF-053）：/auth/login 必须匿名可达，登出要求已认证。
 	if h.accounts != nil {

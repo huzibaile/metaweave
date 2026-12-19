@@ -4,63 +4,230 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
-	postgresai "github.com/huzibaile/metaweave/internal/adapter/postgres/ai"
-	domainai "github.com/huzibaile/metaweave/internal/domain/ai"
+	postgresdesign "github.com/huzibaile/metaweave/internal/adapter/postgres/design"
+	postgresperm "github.com/huzibaile/metaweave/internal/adapter/postgres/permission"
+	appdesign "github.com/huzibaile/metaweave/internal/app/design"
+	permsvc "github.com/huzibaile/metaweave/internal/app/permission"
+	domaindesign "github.com/huzibaile/metaweave/internal/domain/design"
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
 )
 
-func TestDesignDraftRepositoryRoundTrip(t *testing.T) {
+// designPermChecker 复刻 main.go 中 designPermission 的判定接线。
+type designPermChecker struct {
+	permissions *permsvc.Service
+}
+
+func (p designPermChecker) Authorize(ctx context.Context, principalID, action string) error {
+	decision, err := p.permissions.Decide(ctx, principalID, "design", action)
+	if err != nil {
+		return err
+	}
+	if !decision.Allowed {
+		return errors.New("permission denied")
+	}
+	return nil
+}
+
+// TestDesignDraftRepositoryAndPermission 在真实 PostgreSQL 上验证 DEF-034 草稿持久化：
+// 迁移、修订号乐观锁、编辑租约（占用/续租/过期接管）、删除约束，以及 design.manage 权限门控。
+func TestDesignDraftRepositoryAndPermission(t *testing.T) {
 	testURL := setupTestDatabase(t)
 	pool := openPool(t, testURL)
 	migrate(t, testURL)
-	repo := postgresai.NewRepository(pool)
 	ctx := context.Background()
 
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	draft := &domainai.DesignDraft{
-		ID:            "draft-integration-1",
-		Namespace:     "design_int",
-		Kind:          "package",
-		Prompt:        "create an invoice app",
-		Capability:    "design.package",
-		Model:         "stub-model",
-		PromptVersion: "design.package.v1",
-		Proposal:      json.RawMessage(`{"kind":"PackageManifest"}`),
-		ProposalHash:  "hash-1",
-		Diff:          []domainai.DesignDiff{{Resource: "invoice", Change: "resource.added"}},
-		Status:        domainai.DesignDraftPending,
-		CreatedBy:     "11111111-1111-4111-8111-111111111111",
-		CreatedAt:     now,
-	}
-	if err := repo.CreateDesignDraft(ctx, draft); err != nil {
-		t.Fatalf("CreateDesignDraft: %v", err)
-	}
-	got, err := repo.GetDesignDraft(ctx, draft.ID)
+	permService := permsvc.NewService(postgresperm.NewRepository(pool))
+	principalA, err := permService.CreatePrincipal(ctx, domainperm.Principal{Name: "Alice", Kind: domainperm.PrincipalKindUser})
 	if err != nil {
-		t.Fatalf("GetDesignDraft: %v", err)
+		t.Fatalf("create principal A: %v", err)
 	}
-	if got == nil || got.Namespace != draft.Namespace || got.Status != domainai.DesignDraftPending {
-		t.Fatalf("got = %+v", got)
-	}
-	if len(got.Diff) != 1 || got.Diff[0].Change != "resource.added" {
-		t.Fatalf("diff = %+v", got.Diff)
-	}
-	reviewed := now.Add(time.Minute)
-	got.Status = domainai.DesignDraftApproved
-	got.ReviewedBy = "22222222-2222-4222-8222-222222222222"
-	got.ReviewedAt = &reviewed
-	got.ReviewComment = "ok"
-	if err := repo.UpdateDesignDraft(ctx, got); err != nil {
-		t.Fatalf("UpdateDesignDraft: %v", err)
-	}
-	updated, err := repo.GetDesignDraft(ctx, draft.ID)
+	principalB, err := permService.CreatePrincipal(ctx, domainperm.Principal{Name: "Bob", Kind: domainperm.PrincipalKindUser})
 	if err != nil {
-		t.Fatalf("GetDesignDraft: %v", err)
+		t.Fatalf("create principal B: %v", err)
 	}
-	if updated.Status != domainai.DesignDraftApproved || updated.ReviewedBy != got.ReviewedBy {
-		t.Fatalf("updated = %+v", updated)
+	outsider, err := permService.CreatePrincipal(ctx, domainperm.Principal{Name: "Outsider", Kind: domainperm.PrincipalKindUser})
+	if err != nil {
+		t.Fatalf("create outsider: %v", err)
+	}
+	role, err := permService.CreateRole(ctx, domainperm.Role{Name: "designer"})
+	if err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	if _, err := permService.CreateGrant(ctx, domainperm.Grant{
+		RoleID: role.ID, ResourceID: "design", Action: appdesign.PermissionManage, Effect: domainperm.EffectAllow,
+	}, "admin"); err != nil {
+		t.Fatalf("create design grant: %v", err)
+	}
+	for _, id := range []string{principalA.ID, principalB.ID} {
+		if err := permService.AssignRole(ctx, id, role.ID, "admin"); err != nil {
+			t.Fatalf("assign role: %v", err)
+		}
+	}
+
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	svc := appdesign.NewService(
+		postgresdesign.NewRepository(pool),
+		appdesign.WithAuthorizer(designPermChecker{permissions: permService}),
+		appdesign.WithNow(clock),
+		appdesign.WithLeaseTTL(60*time.Second),
+	)
+
+	// 未获 design.manage 授权的主体一律拒绝。
+	definition := map[string]any{"namespace": "design_demo", "name": "检验单设计", "resources": []any{map[string]any{"logicalId": "item"}}}
+	if _, err := svc.Create(ctx, outsider.ID, appdesign.CreateInput{Kind: domaindesign.KindMetadata, Name: "越权", Definition: definition}); !errors.Is(err, domaindesign.ErrForbidden) {
+		t.Fatalf("outsider create: want ErrForbidden, got %v", err)
+	}
+	if _, err := svc.List(ctx, outsider.ID, ""); !errors.Is(err, domaindesign.ErrForbidden) {
+		t.Fatalf("outsider list: want ErrForbidden, got %v", err)
+	}
+
+	// 创建 + JSONB 定义往返。
+	created, err := svc.Create(ctx, principalA.ID, appdesign.CreateInput{Kind: domaindesign.KindMetadata, Name: "检验单设计", Definition: definition})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if created.ID == "" || created.Revision != 1 || created.Kind != domaindesign.KindMetadata || created.Name != "检验单设计" {
+		t.Fatalf("unexpected created draft: %+v", created)
+	}
+	if created.CreatedBy != principalA.ID || created.UpdatedBy != principalA.ID || !created.CreatedAt.Equal(now) || !created.UpdatedAt.Equal(now) {
+		t.Fatalf("unexpected create metadata: %+v", created)
+	}
+	if created.LeaseOwner != "" || created.LeaseExpiresAt != nil {
+		t.Fatalf("new draft should have no lease: %+v", created)
+	}
+	if created.Definition["namespace"] != "design_demo" {
+		t.Fatalf("definition roundtrip lost data: %+v", created.Definition)
+	}
+	workflow, err := svc.Create(ctx, principalA.ID, appdesign.CreateInput{
+		Kind: domaindesign.KindWorkflow, Name: "检验复核流程",
+		Definition: map[string]any{"resourceId": "r1", "states": []any{map[string]any{"code": "pending", "timeoutMinutes": 60}}},
+	})
+	if err != nil {
+		t.Fatalf("create workflow: %v", err)
+	}
+
+	// 读取与列表过滤。
+	got, err := svc.Get(ctx, principalB.ID, created.ID)
+	if err != nil || got.ID != created.ID || got.Name != "检验单设计" {
+		t.Fatalf("get: %+v %v", got, err)
+	}
+	if _, err := svc.Get(ctx, principalA.ID, "00000000-0000-4000-8000-000000000000"); !errors.Is(err, domaindesign.ErrNotFound) {
+		t.Fatalf("get missing: want ErrNotFound, got %v", err)
+	}
+	all, err := svc.List(ctx, principalA.ID, "")
+	if err != nil || len(all) != 2 {
+		t.Fatalf("list all: %d %v", len(all), err)
+	}
+	metas, err := svc.List(ctx, principalA.ID, domaindesign.KindMetadata)
+	if err != nil || len(metas) != 1 || metas[0].ID != created.ID {
+		t.Fatalf("list metadata: %+v %v", metas, err)
+	}
+	flows, err := svc.List(ctx, principalA.ID, domaindesign.KindWorkflow)
+	if err != nil || len(flows) != 1 || flows[0].ID != workflow.ID {
+		t.Fatalf("list workflow: %+v %v", flows, err)
+	}
+	updated := map[string]any{"namespace": "design_demo", "name": "检验单设计 v2", "resources": []any{}}
+	saved, err := svc.Save(ctx, principalA.ID, created.ID, appdesign.SaveInput{Name: "检验单设计 v2", Definition: updated, BaseRevision: 1})
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if saved.Revision != 2 || saved.Name != "检验单设计 v2" || !saved.UpdatedAt.Equal(now) || saved.CreatedBy != principalA.ID {
+		t.Fatalf("unexpected saved draft: %+v", saved)
+	}
+	// 过期修订号冲突，且不覆盖已保存内容。
+	stale := map[string]any{"namespace": "stale", "resources": []any{}}
+	if _, err := svc.Save(ctx, principalB.ID, created.ID, appdesign.SaveInput{Name: "过期写入", Definition: stale, BaseRevision: 1}); !errors.Is(err, domaindesign.ErrRevisionConflict) {
+		t.Fatalf("stale save: want ErrRevisionConflict, got %v", err)
+	}
+	got, _ = svc.Get(ctx, principalA.ID, created.ID)
+	if got.Revision != 2 || got.Name != "检验单设计 v2" {
+		t.Fatalf("stale save overwrote draft: %+v", got)
+	}
+	if _, err := svc.Save(ctx, principalA.ID, "00000000-0000-4000-8000-000000000000", appdesign.SaveInput{Name: "x", Definition: updated, BaseRevision: 1}); !errors.Is(err, domaindesign.ErrNotFound) {
+		t.Fatalf("save missing: want ErrNotFound, got %v", err)
+	}
+
+	// 租约：A 获取后 B 被阻塞；持有者本人保存保留租约；释放后 B 可获取。
+	leased, err := svc.AcquireLease(ctx, principalA.ID, created.ID)
+	if err != nil {
+		t.Fatalf("acquire A: %v", err)
+	}
+	if leased.LeaseOwner != principalA.ID || leased.LeaseExpiresAt == nil || !leased.LeaseExpiresAt.Equal(now.Add(60*time.Second)) {
+		t.Fatalf("unexpected lease: %+v", leased)
+	}
+	if _, err := svc.AcquireLease(ctx, principalB.ID, created.ID); !errors.Is(err, domaindesign.ErrLeaseHeld) {
+		t.Fatalf("B acquire while A holds: want ErrLeaseHeld, got %v", err)
+	}
+	if _, err := svc.Save(ctx, principalB.ID, created.ID, appdesign.SaveInput{Name: "B 写入", Definition: updated, BaseRevision: 2}); !errors.Is(err, domaindesign.ErrLeaseHeld) {
+		t.Fatalf("B save while A holds: want ErrLeaseHeld, got %v", err)
+	}
+	if err := svc.Delete(ctx, principalB.ID, created.ID); !errors.Is(err, domaindesign.ErrLeaseHeld) {
+		t.Fatalf("B delete while A holds: want ErrLeaseHeld, got %v", err)
+	}
+	now = now.Add(20 * time.Second)
+	renewed, err := svc.AcquireLease(ctx, principalA.ID, created.ID)
+	if err != nil || renewed.LeaseOwner != principalA.ID || !renewed.LeaseExpiresAt.Equal(now.Add(60*time.Second)) {
+		t.Fatalf("renew lease: %+v %v", renewed, err)
+	}
+	third := map[string]any{"namespace": "design_demo", "name": "v3", "resources": []any{}}
+	saved, err = svc.Save(ctx, principalA.ID, created.ID, appdesign.SaveInput{Name: "v3", Definition: third, BaseRevision: 2})
+	if err != nil || saved.Revision != 3 || saved.LeaseOwner != principalA.ID {
+		t.Fatalf("owner save while leased: %+v %v", saved, err)
+	}
+	if err := svc.ReleaseLease(ctx, principalA.ID, created.ID); err != nil {
+		t.Fatalf("release A: %v", err)
+	}
+	// 非持有者释放为空操作，不报错。
+	if err := svc.ReleaseLease(ctx, principalB.ID, created.ID); err != nil {
+		t.Fatalf("release by non-owner: %v", err)
+	}
+	taken, err := svc.AcquireLease(ctx, principalB.ID, created.ID)
+	if err != nil || taken.LeaseOwner != principalB.ID {
+		t.Fatalf("B acquire after release: %+v %v", taken, err)
+	}
+
+	// 到期后租约自动失效：Get 不再展示，A 可直接保存并接管。
+	now = now.Add(61 * time.Second)
+	got, err = svc.Get(ctx, principalA.ID, created.ID)
+	if err != nil || got.LeaseOwner != "" || got.LeaseExpiresAt != nil {
+		t.Fatalf("expired lease should be hidden: %+v %v", got, err)
+	}
+	saved, err = svc.Save(ctx, principalA.ID, created.ID, appdesign.SaveInput{Name: "v4", Definition: updated, BaseRevision: 3})
+	if err != nil || saved.Revision != 4 || saved.LeaseOwner != "" {
+		t.Fatalf("save after expiry: %+v %v", saved, err)
+	}
+	taken, err = svc.AcquireLease(ctx, principalA.ID, created.ID)
+	if err != nil || taken.LeaseOwner != principalA.ID || !taken.LeaseExpiresAt.Equal(now.Add(60*time.Second)) {
+		t.Fatalf("takeover after expiry: %+v %v", taken, err)
+	}
+	if err := svc.ReleaseLease(ctx, principalA.ID, created.ID); err != nil {
+		t.Fatalf("release before delete: %v", err)
+	}
+
+	// 删除：存在时成功，再次删除返回 ErrNotFound。
+	if err := svc.Delete(ctx, principalA.ID, created.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := svc.Get(ctx, principalA.ID, created.ID); !errors.Is(err, domaindesign.ErrNotFound) {
+		t.Fatalf("get after delete: want ErrNotFound, got %v", err)
+	}
+	if err := svc.Delete(ctx, principalA.ID, created.ID); !errors.Is(err, domaindesign.ErrNotFound) {
+		t.Fatalf("delete missing: want ErrNotFound, got %v", err)
+	}
+	if _, err := svc.AcquireLease(ctx, principalA.ID, created.ID); !errors.Is(err, domaindesign.ErrNotFound) {
+		t.Fatalf("acquire missing: want ErrNotFound, got %v", err)
+	}
+	remaining, err := svc.List(ctx, principalA.ID, domaindesign.KindWorkflow)
+	if err != nil || len(remaining) != 1 || remaining[0].ID != workflow.ID {
+		t.Fatalf("remaining workflow drafts: %+v %v", remaining, err)
+	}
+	empty, err := svc.List(ctx, principalA.ID, domaindesign.KindMetadata)
+	if err != nil || len(empty) != 0 || empty == nil {
+		t.Fatalf("empty metadata list should be non-nil empty slice: %#v %v", empty, err)
 	}
 }

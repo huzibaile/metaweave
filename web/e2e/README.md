@@ -35,22 +35,19 @@ PLAYWRIGHT_BROWSERS_PATH=../.tools/ms-playwright npx playwright test -c playwrig
 - `PLAYWRIGHT_BROWSER=chromium|firefox|webkit`：Playwright 自带内核（不再用系统 Chrome）；
 - `PLAYWRIGHT_EXECUTABLE_PATH=/path/to/browser`：国产 Chromium 内核浏览器（信创）可执行文件，配合 `PLAYWRIGHT_BROWSER=chromium` 使用。
 
-2026-12-18 本机结果：chromium/firefox/webkit 各 4/4（mock），真实后端 E2E 也分别 6/6。
+2026-12-19 本机结果：chromium/firefox/webkit 各 4/4（mock）；真实后端 E2E（`web/e2e-real/`，12 条）也分别
+chromium 12/12、firefox 12/12、webkit 12/12。
 Firefox 在 workspace-write 沙箱下会报 "Could not find profile folder"（profile 目录被沙箱拦截），本机用更宽文件访问重跑通过。
 信创 OS + 信创 Chromium 浏览器需在测试环境按同一命令补取证。
 
 ## 对真实服务运行
 
-```bash
-METAWEAVE_WEB_URL=http://127.0.0.1:8080/app/ npx playwright test
-```
-
-设置 `METAWEAVE_WEB_URL` 后不再启动 `webServer`，也不再 mock：页面会请求真实 `/api/v1`。
-真实环境需先准备好已发布资源、DMS 节点/文档与一枚可用令牌（`metaweave token issue`），
-并在登录页粘贴后由测试继续操作；仓库当前不包含真实服务的数据播种脚本。
+本目录的 `e2e/*.spec.ts` 始终用 `page.route` 拦截 `/api/v1`（`METAWEAVE_WEB_URL` 只改 baseURL，不能当作真实后端验证）。
+真实后端 E2E 在 [`web/e2e-real/`](../e2e-real/README.md)：`make web-e2e-real` 会重置专用测试库、构建并迁移、
+启动真实 Go 服务 + PostgreSQL、执行 `seed.mjs` 造数，再跑 12 条不 mock 的用例（认证、账号、通用元数据、DMS、任务箱、设计工作台）。
 
 ## 说明
 
 - `dist/` 必须先构建（`make web-check` 或 `npm run build` 都会生成）。
 - 失败时截图输出到 `web/test-results/`（已忽略提交）。
-- 这些用例是浏览器层的界面流程覆盖；权限、并发、审计等仍由 Go 侧的单元/集成测试负责。
+- 这些 mock 用例是浏览器层的界面流程覆盖；权限、并发、审计等仍由 Go 侧的单元/集成测试与 `web/e2e-real/` 真实后端用例负责。

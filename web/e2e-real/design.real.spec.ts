@@ -1,0 +1,156 @@
+import { expect, test, type Page } from '@playwright/test'
+import { login, state, uniqueSuffix } from './support'
+
+async function openDesign(page: Page): Promise<void> {
+  await page.getByRole('link', { name: '设计工作台' }).click()
+  await expect(page.getByRole('heading', { name: '设计工作台' })).toBeVisible()
+}
+
+// 真实后端（设计草稿服务 + 权限判定 + 元数据/流程注册发布）：DEF-034 设计工作台。
+test.describe('真实后端 · DEF-034 设计工作台', () => {
+  test('可视化新建元数据设计 → 校验 → 保存 → 他人只读 → 发布后 schema 生效', async ({ page, browser, request }) => {
+    const suffix = uniqueSuffix()
+    const namespace = `e2e_design_${suffix}`
+    const designName = `E2E 元数据设计 ${suffix}`
+    const packageName = '设计工作台验收包'
+
+    await login(page)
+    await openDesign(page)
+    await page.getByTestId('new-metadata-design').click()
+    const dialog = page.getByRole('dialog', { name: '新建设计草稿' })
+    await expect(dialog).toBeVisible()
+    await dialog.getByPlaceholder('例如：检验单设计 / 检验复核流程').fill(designName)
+    await dialog.getByRole('button', { name: '创建并进入编辑' }).click()
+    await expect(page).toHaveURL(/\/app\/design\/[0-9a-f-]+$/)
+    const draftId = page.url().split('/').pop() ?? ''
+    await expect(page.getByTestId('design-lease-mine')).toBeVisible()
+    await expect(page.getByTestId('design-validation')).toBeVisible()
+
+    // 元数据包（可视化表单）
+    await page.getByLabel('包命名空间').fill(namespace)
+    await page.getByLabel('包名称').fill(packageName)
+    await page.getByLabel('资源标识').fill('order')
+    await page.getByLabel('资源名称').fill('order')
+    await page.getByLabel('资源显示名').fill('订单')
+    await page.getByLabel('资源复数为').fill('订单')
+
+    // 字段 1：code（string、必填、唯一、索引）
+    await page.getByLabel('字段标识 1').fill('code')
+    await page.getByLabel('字段名称 1').fill('code')
+    await page.getByLabel('字段显示名 1').fill('订单编号')
+    const field1 = page.locator('.design-field').nth(0)
+    await field1.locator('.el-checkbox', { hasText: '必填 required' }).click()
+    await field1.locator('.el-checkbox', { hasText: '唯一 unique' }).click()
+    await field1.locator('.el-checkbox', { hasText: '索引 indexed' }).click()
+
+    // 字段 2：qty（integer）
+    await page.getByTestId('add-field-0').click()
+    const field2 = page.locator('.design-field').nth(1)
+    await page.getByLabel('字段标识 2').fill('qty')
+    await page.getByLabel('字段名称 2').fill('qty')
+    await page.getByLabel('字段显示名 2').fill('数量')
+    await field2.locator('.el-select').click()
+    await page.getByRole('listbox', { name: '字段类型 2' }).getByRole('option', { name: '整数（integer）' }).click()
+
+    // 字段 3：amount（formula = qty * 2）
+    await page.getByTestId('add-field-0').click()
+    const field3 = page.locator('.design-field').nth(2)
+    await page.getByLabel('字段标识 3').fill('amount')
+    await page.getByLabel('字段名称 3').fill('amount')
+    await page.getByLabel('字段显示名 3').fill('金额')
+    await field3.locator('.el-select').click()
+    await page.getByRole('listbox', { name: '字段类型 3' }).getByRole('option', { name: '公式（formula）' }).click()
+    await page.getByLabel('公式 3').fill('qty * 2')
+
+    // 可视化表单满足发布校验
+    await expect(page.getByTestId('design-validation-ok')).toBeVisible()
+
+    // 另一个已认证用户（复核人）打开同一草稿：真实租约生效 → 只见只读提示与禁用表单
+    const reviewerContext = await browser.newContext({ baseURL: `${state.baseUrl}/app/` })
+    const reviewerPage = await reviewerContext.newPage()
+    await login(reviewerPage, state.reviewerToken, state.reviewer.id)
+    await openDesign(reviewerPage)
+    const row = reviewerPage.locator('.el-table__row', { hasText: designName })
+    await expect(row).toBeVisible()
+    await row.getByRole('button', { name: '打开编辑器' }).click()
+    await expect(reviewerPage).toHaveURL(new RegExp(`/app/design/${draftId}$`))
+    await expect(reviewerPage.getByTestId('design-lease-other')).toBeVisible()
+    await expect(reviewerPage.getByTestId('design-save')).toBeDisabled()
+    await expect(reviewerPage.getByLabel('包命名空间')).toBeDisabled()
+    await expect(reviewerPage.getByTestId('design-title-input')).toBeDisabled()
+    await reviewerContext.close()
+
+    // 创建者保存并发布到真实运行态
+    await page.getByTestId('design-save').click()
+    await expect(page.locator('[data-testid="design-saved"]:visible')).toBeVisible()
+    await page.getByTestId('design-publish').click()
+    await expect(page.getByTestId('design-notice')).toContainText(
+      '已发布元数据包「设计工作台验收包」版本 1.0.0（1 个资源、3 个字段）',
+    )
+
+    // 已发布 schema 真实可查：字段与公式均已落库并进入 UI Schema
+    const schemaResponse = await request.get(`${state.baseUrl}/api/v1/schema/${namespace}/order`, {
+      headers: { authorization: `Bearer ${state.token}` },
+    })
+    expect(schemaResponse.status()).toBe(200)
+    const schema = (await schemaResponse.json()) as { fields: Array<{ name: string; type: string; formula?: string }> }
+    expect(schema.fields.map((f) => f.name)).toEqual(expect.arrayContaining(['code', 'qty', 'amount']))
+    const amount = schema.fields.find((f) => f.name === 'amount')
+    expect(amount?.type).toBe('formula')
+    expect(amount?.formula).toBe('qty * 2')
+  })
+
+  test('JSON 源码模式：非法 JSON 被拦截，合法流程定义保存并发布', async ({ page }) => {
+    const suffix = uniqueSuffix()
+    const designName = `E2E 流程设计 ${suffix}`
+    const flowName = 'E2E 设计流程'
+
+    await login(page)
+    await openDesign(page)
+    await page.getByTestId('new-workflow-design').click()
+    const dialog = page.getByRole('dialog', { name: '新建设计草稿' })
+    await dialog.getByPlaceholder('例如：检验单设计 / 检验复核流程').fill(designName)
+    await dialog.getByRole('button', { name: '创建并进入编辑' }).click()
+    await expect(page).toHaveURL(/\/app\/design\/[0-9a-f-]+$/)
+    await expect(page.getByTestId('design-lease-mine')).toBeVisible()
+
+    await page.getByTestId('design-mode').getByText('JSON 源码').click()
+    const jsonInput = page.getByLabel('定义 JSON')
+    await expect(jsonInput).toBeVisible()
+
+    await jsonInput.fill('{not valid json')
+    await expect(page.getByTestId('design-json-error')).toBeVisible()
+    await page.getByTestId('design-save').click()
+    await expect(page.getByTestId('design-json-error')).toBeVisible()
+    await expect(page.getByTestId('design-dirty')).toBeVisible()
+
+    const logicalId = `e2e_flow_${suffix}`
+    const definition = {
+      resourceId: state.resource.resourceId,
+      logicalId,
+      name: flowName,
+      initialState: 'draft',
+      states: [
+        {
+          code: 'draft',
+          name: '草稿',
+          final: false,
+          assigneePermission: 'document.update',
+          timeoutMinutes: 60,
+          escalatePermission: 'document.admin',
+        },
+        { code: 'done', name: '已完成', final: true, assigneePermission: '', timeoutMinutes: 0, escalatePermission: '' },
+      ],
+      transitions: [{ action: 'complete', from: 'draft', to: 'done', permission: 'document.update' }],
+    }
+    await jsonInput.fill(JSON.stringify(definition, null, 2))
+    await expect(page.getByTestId('design-json-error')).toBeHidden()
+    await expect(page.getByTestId('design-validation-ok')).toBeVisible()
+
+    await page.getByTestId('design-save').click()
+    await expect(page.locator('[data-testid="design-saved"]:visible')).toBeVisible()
+    await page.getByTestId('design-publish').click()
+    await expect(page.getByTestId('design-notice')).toContainText(`已注册流程「${flowName}」`)
+    await expect(page.getByTestId('design-notice')).toContainText('2 个状态、1 条流转')
+  })
+})

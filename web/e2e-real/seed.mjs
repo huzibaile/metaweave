@@ -59,6 +59,8 @@ const role = (await api('POST', '/roles', { token: operator, body: { name: 'e2e_
 for (const action of ['dms.read', 'dms.write', 'dms.finalize', 'dms.admin']) {
   await api('POST', '/grants', { token: operator, body: { roleId: role.id, resourceId: 'dms', action, effect: 'allow' } })
 }
+// 设计工作台（DEF-034）：设计草稿读写与租约走 design/design.manage 权限。
+await api('POST', '/grants', { token: operator, body: { roleId: role.id, resourceId: 'design', action: 'design.manage', effect: 'allow' } })
 await api('POST', '/role-assignments', { token: operator, body: { principalId: principal.id, roleId: role.id } })
 
 // 第二个真实用户：定稿遵循四眼复核（定稿人必须是当前版本上传者以外的成员），

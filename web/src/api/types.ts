@@ -253,3 +253,55 @@ export interface TransitionResult {
   instance: WorkflowInstance
   history: WorkflowHistory
 }
+
+/** 设计工作台草稿（DEF-034）。metadata=元数据设计，workflow=流程设计。 */
+export type DesignKind = 'metadata' | 'workflow'
+
+export interface DesignDraft {
+  id: string
+  kind: DesignKind
+  name: string
+  definition: Record<string, unknown>
+  revision: number
+  leaseOwner?: string
+  leaseExpiresAt?: string
+  createdBy: string
+  updatedBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 已注册的元数据实体（发布设计草稿时由既有 POST /packages 等端点返回）。 */
+export interface RegisteredPackage {
+  id: string
+  namespace: string
+  name: string
+  kind: string
+}
+
+export interface RegisteredResource {
+  id: string
+  packageId: string
+  logicalId: string
+  name: string
+  kind: string
+  label: string
+  pluralLabel?: string
+}
+
+export interface RegisteredField {
+  id: string
+  resourceId: string
+  logicalId: string
+  name: string
+  type: string
+}
+
+export interface PublishRecord {
+  id: string
+  packageId: string
+  revisionId: string
+  version: string
+  publishedAt: string
+  publishedBy: string
+}

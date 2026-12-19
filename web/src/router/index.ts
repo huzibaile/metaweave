@@ -53,6 +53,16 @@ const router = createRouter({
           name: 'tasks',
           component: () => import('@/views/TaskInboxView.vue'),
         },
+        {
+          path: 'design',
+          name: 'design',
+          component: () => import('@/views/DesignListView.vue'),
+        },
+        {
+          path: 'design/:id',
+          name: 'design-editor',
+          component: () => import('@/views/DesignEditorView.vue'),
+        },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },
