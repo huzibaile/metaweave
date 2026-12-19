@@ -39,7 +39,7 @@ func mapDesignDraftError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domaindesign.ErrInvalid):
 		writeError(w, http.StatusBadRequest, "invalid_input", err.Error())
 	case errors.Is(err, domaindesign.ErrForbidden):
-		writeError(w, http.StatusForbidden, "forbidden", "需要设计工作台权限（design.manage）")
+		writeError(w, http.StatusForbidden, "forbidden", "需要设计工作台权限（查看 design.read、编辑 design.write 或兼容别名 design.manage）")
 	case errors.Is(err, domaindesign.ErrNotFound):
 		writeError(w, http.StatusNotFound, "design_draft_not_found", "设计草稿不存在")
 	case errors.Is(err, domaindesign.ErrRevisionConflict):

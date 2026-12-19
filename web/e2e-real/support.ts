@@ -8,6 +8,8 @@ export interface SeedState {
   token: string
   reviewer: { id: string; name: string; email: string }
   reviewerToken: string
+  reader: { id: string; name: string; email: string }
+  readerToken: string
   resource: { namespace: string; resource: string; resourceId: string }
   recordIds: string[]
   dms: { spaceId: string; projectId: string; documentId: string; versionIds: string[] }

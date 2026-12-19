@@ -59,9 +59,24 @@ const role = (await api('POST', '/roles', { token: operator, body: { name: 'e2e_
 for (const action of ['dms.read', 'dms.write', 'dms.finalize', 'dms.admin']) {
   await api('POST', '/grants', { token: operator, body: { roleId: role.id, resourceId: 'dms', action, effect: 'allow' } })
 }
-// 设计工作台（DEF-034）：设计草稿读写与租约走 design/design.manage 权限。
-await api('POST', '/grants', { token: operator, body: { roleId: role.id, resourceId: 'design', action: 'design.manage', effect: 'allow' } })
+// 设计工作台（DEF-034）：按 ADR-058 细粒度权限授予读写；管理兼容别名 design.manage 不再使用。
+for (const action of ['design.read', 'design.write']) {
+  await api('POST', '/grants', { token: operator, body: { roleId: role.id, resourceId: 'design', action, effect: 'allow' } })
+}
 await api('POST', '/role-assignments', { token: operator, body: { principalId: principal.id, roleId: role.id } })
+// 验收用户（operator）另有发布角色；复核人故意没有 design.publish，验证发布入口门控。
+const publisherRole = (await api('POST', '/roles', { token: operator, body: { name: 'e2e_design_publisher', description: '真实 E2E 设计发布角色' } })).body
+await api('POST', '/grants', { token: operator, body: { roleId: publisherRole.id, resourceId: 'design', action: 'design.publish', effect: 'allow' } })
+await api('POST', '/role-assignments', { token: operator, body: { principalId: principal.id, roleId: publisherRole.id } })
+// 只读验收用户（仅 design.read），验证只读查看者看不到新建/保存/发布入口。
+const reader = (await api('POST', '/principals', {
+  token: operator,
+  body: { kind: 'user', name: 'E2E 只读设计师', email: 'e2e-designer-reader@metaweave.local' },
+})).body
+const readerToken = sign(reader.id)
+const readerRole = (await api('POST', '/roles', { token: operator, body: { name: 'e2e_design_reader', description: '真实 E2E 设计只读角色' } })).body
+await api('POST', '/grants', { token: operator, body: { roleId: readerRole.id, resourceId: 'design', action: 'design.read', effect: 'allow' } })
+await api('POST', '/role-assignments', { token: operator, body: { principalId: reader.id, roleId: readerRole.id } })
 
 // 第二个真实用户：定稿遵循四眼复核（定稿人必须是当前版本上传者以外的成员），
 // 所以真实流程里必须由另一个已认证主体完成「定稿」。给复核人同样的角色。
@@ -185,6 +200,8 @@ const state = {
   token,
   reviewer: { id: reviewer.id, name: reviewer.name, email: reviewer.email },
   reviewerToken,
+  reader: { id: reader.id, name: reader.name, email: reader.email },
+  readerToken,
   resource: { namespace: 'e2e_inspection', resource: 'inspection_order', resourceId: resource.ID },
   recordIds: [record1.id, record2.id],
   dms: { spaceId: space.id, projectId: project.id, documentId: dmsDoc.id, versionIds: [version1.id, version2.id] },

@@ -7,6 +7,7 @@ import { ApiError, friendlyError } from '@/api/client'
 import type { DesignDraft, DesignKind } from '@/api/types'
 import { DESIGN_KINDS, defaultDefinition, serializeDefinition } from '@/design/definition'
 import { formatDateTime } from '@/utils/format'
+import { emptyDesignPermissions, loadDesignPermissions, type DesignPermissions } from '@/design/permissions'
 
 const router = useRouter()
 
@@ -14,6 +15,7 @@ const kindFilter = ref<'all' | DesignKind>('all')
 const drafts = ref<DesignDraft[]>([])
 const loading = ref(false)
 const loadError = ref('')
+const permissions = ref<DesignPermissions>(emptyDesignPermissions())
 
 function kindLabel(kind: DesignKind): string {
   return DESIGN_KINDS.find((k) => k.value === kind)?.label ?? kind
@@ -25,7 +27,7 @@ function shortId(id: string): string {
 
 function describeLoadError(caught: unknown): string {
   if (caught instanceof ApiError && caught.status === 403) {
-    return '需要设计工作台权限（design.manage），请联系管理员授权后再访问。'
+    return '需要设计工作台查看权限（design.read 或 design.manage），请联系管理员授权后再访问。'
   }
   return friendlyError(caught)
 }
@@ -34,7 +36,16 @@ async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
-    const result = await api.listDesignDrafts(kindFilter.value === 'all' ? undefined : kindFilter.value)
+    const [result, granted] = await Promise.all([
+      api.listDesignDrafts(kindFilter.value === 'all' ? undefined : kindFilter.value),
+      loadDesignPermissions(),
+    ])
+    permissions.value = granted
+    if (!granted.read) {
+      drafts.value = []
+      loadError.value = '需要设计工作台查看权限（design.read 或 design.manage），请联系管理员授权后再访问。'
+      return
+    }
     drafts.value = result.drafts ?? []
   } catch (caught) {
     drafts.value = []
@@ -104,10 +115,10 @@ function openRow(row: unknown): void {
       <div>
         <h1 class="page-title">设计工作台</h1>
         <p class="page-subtitle">
-          可视化编辑元数据包（资源、字段、公式字段）与工作流定义（状态、流转与待办权限）草稿；保存后可发布到运行态。同一草稿同时只允许一位用户编辑。
+          可视化编辑元数据包（资源、字段、公式字段）与工作流定义（状态、流转与待办权限）草稿；保存后可发布到运行态。多人可同时编辑同一草稿（在线状态可见），保存按修订号乐观锁防止静默覆盖；是否可新建、编辑、发布由设计工作台权限（design.read / design.write / design.publish）决定。
         </p>
       </div>
-      <div class="page-actions">
+      <div v-if="permissions.write" class="page-actions">
         <el-button type="primary" data-testid="new-metadata-design" @click="openCreate('metadata')">
           新建元数据设计
         </el-button>
@@ -130,6 +141,9 @@ function openRow(row: unknown): void {
           </el-radio-button>
         </el-radio-group>
         <el-button size="small" :loading="loading" @click="load">刷新</el-button>
+        <el-tag v-if="!loading && !loadError && !permissions.write" size="small" type="info" effect="plain" data-testid="design-readonly-tag">
+          只读（design.read）
+        </el-tag>
       </div>
 
       <el-alert

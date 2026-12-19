@@ -84,7 +84,7 @@ type designPermission struct {
 	permissions *permsvc.Service
 }
 
-// Authorize 在权限服务拒绝时返回错误；设计草稿始终要求 design.manage。
+// Authorize 在权限服务拒绝时返回错误；设计草稿按 design.read/design.write（或兼容别名 design.manage）判定。
 func (p designPermission) Authorize(ctx context.Context, principalID, action string) error {
 	decision, err := p.permissions.Decide(ctx, principalID, "design", action)
 	if err != nil {
@@ -217,7 +217,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 	}
 	slog.Info("document management enabled", "blobDir", blobStore.Root(), "enforcePermissions", cfg.DMSEnforcePermissions)
 
-	// 设计工作台草稿（DEF-034）：始终按 design.manage 权限门控。
+	// 设计工作台草稿（DEF-034）：按 design.read/design.write/design.manage 权限门控（ADR-058）。
 	designService := appdesign.NewService(
 		postgresdesign.NewRepository(database),
 		appdesign.WithAuthorizer(designPermission{permissions: permService}),

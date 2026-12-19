@@ -24,6 +24,7 @@ import {
 } from '@/design/definition'
 import { publishMetadataDesign, publishWorkflowDesign, type PublishResult } from '@/design/publish'
 import { registerActivePresenceRelease, unregisterActivePresenceRelease } from '@/design/activePresence'
+import { emptyDesignPermissions, loadDesignPermissions, type DesignPermissions } from '@/design/permissions'
 import MetadataDesignForm from '@/components/design/MetadataDesignForm.vue'
 import WorkflowDesignForm from '@/components/design/WorkflowDesignForm.vue'
 import { formatDateTime } from '@/utils/format'
@@ -48,6 +49,7 @@ const jsonError = ref('')
 const savedSnapshot = ref('')
 const loading = ref(false)
 const loadError = ref('')
+const permissions = ref<DesignPermissions>(emptyDesignPermissions())
 const actionError = ref('')
 const notice = ref('')
 const saving = ref(false)
@@ -84,8 +86,12 @@ const dirty = computed(() => {
   return currentSnapshot.value !== savedSnapshot.value
 })
 const validationErrors = computed(() => validateDefinition(kind.value, currentDefinition.value))
-// 多人协作：design.manage 持有者都可编辑，不再有排他租约。
-const canEdit = computed(() => !loading.value && !!draft.value && !loadError.value)
+// 多人协作：design.write 持有者都可编辑（design.manage 为兼容别名），不设排他租约（ADR-058）。
+const canEdit = computed(
+  () => permissions.value.write && !loading.value && !!draft.value && !loadError.value,
+)
+// 「保存并发布」按钮入口需 design.publish；发布数据面仍按既有元数据/流程注册权限把关。
+const canPublish = computed(() => permissions.value.publish && canEdit.value)
 const otherEditors = computed(() =>
   editors.value.filter((editor) => editor.principalId !== auth.principalId),
 )
@@ -106,7 +112,7 @@ function snapshotOf(value: string, definition: DesignDefinition): string {
 
 function describeError(caught: unknown): string {
   if (caught instanceof ApiError) {
-    if (caught.status === 403) return '需要设计工作台权限（design.manage），请联系管理员授权。'
+    if (caught.status === 403) return '需要设计工作台相应权限（design.read / design.write / design.manage，见 ADR-058），请联系管理员授权。'
     if (caught.status === 404) return '设计草稿不存在或已被删除。'
     if (caught.code === 'revision_conflict') {
       return '草稿已被其他会话更新（修订冲突），请重新加载最新内容，或用你的内容覆盖保存。'
@@ -246,12 +252,21 @@ async function loadAndEnter(): Promise<void> {
   conflictOpen.value = false
   conflictLatest.value = null
   try {
-    const loaded = await api.getDesignDraft(draftId.value)
+    const [loaded, granted] = await Promise.all([
+      api.getDesignDraft(draftId.value),
+      loadDesignPermissions(),
+    ])
+    permissions.value = granted
+    if (!granted.read) {
+      loadError.value = '需要设计工作台查看权限（design.read 或 design.manage），请联系管理员授权后再访问。'
+      return
+    }
     applyDraft(loaded)
     if (kind.value === 'workflow' && schemaStore.schemas.length === 0) {
       void schemaStore.load().catch(() => {})
     }
-    await joinPresence()
+    // 只读成员（仅 design.read）不加入在线状态，避免写入心跳被拒绝。
+    if (granted.write) await joinPresence()
   } catch (caught) {
     loadError.value = describeError(caught)
   } finally {
@@ -379,6 +394,10 @@ async function save(options?: { silent?: boolean; baseRevisionOverride?: number 
     return false
   }
   if (saving.value) return false
+  if (!permissions.value.write) {
+    actionError.value = '保存失败：需要设计工作台编辑权限（design.write 或 design.manage）。'
+    return false
+  }
   if (mode.value === 'json') {
     const parsed = parseDefinitionJson(kind.value, jsonText.value)
     if (!parsed.ok || !parsed.definition) {
@@ -434,6 +453,10 @@ async function saveAndPublish(): Promise<void> {
     actionError.value = '草稿尚未加载完成或不可用，无法发布。'
     return
   }
+  if (!permissions.value.publish) {
+    actionError.value = '需要设计工作台发布权限（design.publish 或 design.manage）。'
+    return
+  }
   if (mode.value === 'json' && jsonError.value) {
     actionError.value = `发布前需先修正 JSON：${jsonError.value}`
     return
@@ -474,6 +497,10 @@ async function saveAndPublish(): Promise<void> {
 }
 
 async function removeDraft(): Promise<void> {
+  if (!permissions.value.write) {
+    actionError.value = '删除失败：需要设计工作台编辑权限（design.write 或 design.manage）。'
+    return
+  }
   try {
     await ElMessageBox.confirm(
       `确定删除草稿「${name.value.trim() || '未命名'}」吗？已发布到运行态的版本不受影响；其他在线协作者将看到草稿已被删除。`,
@@ -545,6 +572,9 @@ onBeforeUnmount(() => {
           <el-tag size="small" :type="kind === 'workflow' ? 'warning' : 'primary'" effect="plain">
             {{ kindLabelText }}
           </el-tag>
+          <el-tag v-if="!loading && draft && !loadError && !permissions.write" size="small" type="info" effect="plain" data-testid="design-readonly-tag">
+            只读（design.read）
+          </el-tag>
         </h1>
         <p class="page-subtitle">
           修订 <span class="mono">r{{ draft?.revision ?? '—' }}</span>
@@ -557,6 +587,7 @@ onBeforeUnmount(() => {
           <el-button>返回列表</el-button>
         </router-link>
         <el-button
+          v-if="permissions.write"
           :loading="saving"
           :disabled="!canEdit"
           data-testid="design-save"
@@ -565,15 +596,18 @@ onBeforeUnmount(() => {
           保存草稿
         </el-button>
         <el-button
+          v-if="permissions.write"
           type="primary"
           :loading="publishing"
-          :disabled="!canEdit"
+          :disabled="!canPublish"
+          :title="permissions.publish ? '' : '需要设计工作台发布权限（design.publish 或 design.manage）'"
           data-testid="design-publish"
           @click="saveAndPublish"
         >
           保存并发布
         </el-button>
         <el-button
+          v-if="permissions.write"
           type="danger"
           plain
           :loading="deleting"
@@ -599,7 +633,16 @@ onBeforeUnmount(() => {
       <div v-if="loading" class="design-loading">正在加载设计草稿…</div>
 
       <el-alert
-        v-if="!loading"
+        v-if="!loading && !permissions.write"
+        type="info"
+        :closable="false"
+        show-icon
+        data-testid="design-readonly-hint"
+        title="当前账号只有设计工作台查看权限（design.read）：可查看草稿内容，不能编辑、保存或发布，也不参与在线协作。"
+      />
+
+      <el-alert
+        v-if="!loading && permissions.write"
         :type="otherEditors.length > 0 ? 'warning' : 'success'"
         :closable="false"
         show-icon

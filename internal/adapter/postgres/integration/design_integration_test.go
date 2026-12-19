@@ -33,7 +33,7 @@ func (p designPermChecker) Authorize(ctx context.Context, principalID, action st
 }
 
 // TestDesignDraftRepositoryAndPermission 在真实 PostgreSQL 上验证 DEF-034 草稿持久化：
-// 迁移、修订号乐观锁、编辑租约（占用/续租/过期接管）、删除约束，以及 design.manage 权限门控。
+// 迁移、修订号乐观锁、在线状态、删除约束，以及 design.read/write 细粒度权限与 design.manage 兼容别名门控（ADR-058）。
 func TestDesignDraftRepositoryAndPermission(t *testing.T) {
 	testURL := setupTestDatabase(t)
 	pool := openPool(t, testURL)
@@ -77,7 +77,25 @@ func TestDesignDraftRepositoryAndPermission(t *testing.T) {
 		appdesign.WithPresenceTTL(60*time.Second),
 	)
 
-	// 未获 design.manage 授权的主体一律拒绝。
+	// 仅获 design.read 的读者角色：可查看，不可新建/编辑/删除/心跳（ADR-058）。
+	readerRole, err := permService.CreateRole(ctx, domainperm.Role{Name: "design_reader"})
+	if err != nil {
+		t.Fatalf("create reader role: %v", err)
+	}
+	if _, err := permService.CreateGrant(ctx, domainperm.Grant{
+		RoleID: readerRole.ID, ResourceID: "design", Action: appdesign.PermissionRead, Effect: domainperm.EffectAllow,
+	}, "admin"); err != nil {
+		t.Fatalf("create design.read grant: %v", err)
+	}
+	reader, err := permService.CreatePrincipal(ctx, domainperm.Principal{Name: "Reader", Kind: domainperm.PrincipalKindUser})
+	if err != nil {
+		t.Fatalf("create reader: %v", err)
+	}
+	if err := permService.AssignRole(ctx, reader.ID, readerRole.ID, "admin"); err != nil {
+		t.Fatalf("assign reader role: %v", err)
+	}
+
+	// 未获 design 授权的主体一律拒绝。
 	definition := map[string]any{"namespace": "design_demo", "name": "检验单设计", "resources": []any{map[string]any{"logicalId": "item"}}}
 	if _, err := svc.Create(ctx, outsider.ID, appdesign.CreateInput{Kind: domaindesign.KindMetadata, Name: "越权", Definition: definition}); !errors.Is(err, domaindesign.ErrForbidden) {
 		t.Fatalf("outsider create: want ErrForbidden, got %v", err)
@@ -109,6 +127,26 @@ func TestDesignDraftRepositoryAndPermission(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("create workflow: %v", err)
+	}
+
+	// 读者可读但不可写；写入者也须有读权限才能查看草稿。
+	if got, err := svc.Get(ctx, reader.ID, created.ID); err != nil || got.ID != created.ID {
+		t.Fatalf("reader get: %+v %v", got, err)
+	}
+	if list, err := svc.List(ctx, reader.ID, ""); err != nil || len(list) != 2 {
+		t.Fatalf("reader list: %d %v", len(list), err)
+	}
+	if _, err := svc.Create(ctx, reader.ID, appdesign.CreateInput{Kind: domaindesign.KindMetadata, Name: "越权", Definition: definition}); !errors.Is(err, domaindesign.ErrForbidden) {
+		t.Fatalf("reader create: want ErrForbidden, got %v", err)
+	}
+	if _, err := svc.Save(ctx, reader.ID, created.ID, appdesign.SaveInput{BaseRevision: created.Revision, Name: "改名", Definition: definition}); !errors.Is(err, domaindesign.ErrForbidden) {
+		t.Fatalf("reader save: want ErrForbidden, got %v", err)
+	}
+	if err := svc.Delete(ctx, reader.ID, workflow.ID); !errors.Is(err, domaindesign.ErrForbidden) {
+		t.Fatalf("reader delete: want ErrForbidden, got %v", err)
+	}
+	if _, err := svc.TouchPresence(ctx, reader.ID, created.ID); !errors.Is(err, domaindesign.ErrForbidden) {
+		t.Fatalf("reader presence: want ErrForbidden, got %v", err)
 	}
 
 	// 读取与列表过滤。

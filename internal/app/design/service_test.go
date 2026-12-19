@@ -134,6 +134,8 @@ type fakeAuthorizer struct {
 	calls   []string
 	actions []string
 	err     error
+	// allow 非空时按动作集合判定（在集合内放行，否则拒绝）；为空时沿用 err。
+	allow map[string]bool
 }
 
 func (f *fakeAuthorizer) Authorize(_ context.Context, principalID, action string) error {
@@ -141,6 +143,12 @@ func (f *fakeAuthorizer) Authorize(_ context.Context, principalID, action string
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, principalID)
 	f.actions = append(f.actions, action)
+	if f.allow != nil {
+		if f.allow[action] {
+			return nil
+		}
+		return errors.New("permission " + action + " denied")
+	}
 	return f.err
 }
 
@@ -470,23 +478,94 @@ func TestForbiddenWithoutPermission(t *testing.T) {
 	if err := svc.ReleasePresence(ctx, actorA, "d1"); !errors.Is(err, domain.ErrForbidden) {
 		t.Errorf("release: %v", err)
 	}
-	if len(deny.calls) != 7 {
-		t.Errorf("authorizer should be consulted for every operation, got %d calls", len(deny.calls))
+	// 每个操作依次询问细粒度动作与兼容别名 design.manage，两者都被拒绝才拒绝。
+	wantActions := []string{
+		PermissionWrite, PermissionManage, // Create
+		PermissionRead, PermissionManage, // List
+		PermissionRead, PermissionManage, // Get
+		PermissionWrite, PermissionManage, // Save
+		PermissionWrite, PermissionManage, // Delete
+		PermissionWrite, PermissionManage, // TouchPresence
+		PermissionWrite, PermissionManage, // ReleasePresence
 	}
-	for _, action := range deny.actions {
-		if action != PermissionManage {
-			t.Errorf("unexpected permission action %q", action)
+	if len(deny.actions) != len(wantActions) {
+		t.Fatalf("authorizer should be consulted for every operation and candidate action, got %d calls (%v)", len(deny.actions), deny.actions)
+	}
+	for i, action := range wantActions {
+		if deny.actions[i] != action {
+			t.Errorf("authorizer call %d: want %q, got %q", i, action, deny.actions[i])
+		}
+		if deny.calls[i] != actorA {
+			t.Errorf("authorizer call %d: want actor %q, got %q", i, actorA, deny.calls[i])
 		}
 	}
 
-	// 放行时记录主体并按 design.manage 判定。
+	// 放行时记录主体；Get 是查看类操作，首个候选动作是 design.read。
 	allow := &fakeAuthorizer{}
 	svc = newTestService(repo, WithAuthorizer(allow))
 	if _, err := svc.Get(ctx, actorB, "d1"); err != nil {
 		t.Fatalf("get with permission: %v", err)
 	}
-	if len(allow.calls) != 1 || allow.calls[0] != actorB || allow.actions[0] != PermissionManage {
+	if len(allow.calls) != 1 || allow.calls[0] != actorB || allow.actions[0] != PermissionRead {
 		t.Fatalf("unexpected authorizer calls: %+v %+v", allow.calls, allow.actions)
+	}
+}
+
+// TestGranularPermissions 验证 ADR-058 的设计器动作拆分：
+// design.read 只能查看；design.write 只能变更；design.manage 作为兼容别名放行全部动作。
+func TestGranularPermissions(t *testing.T) {
+	ctx := context.Background()
+	seed := domain.Draft{ID: "d1", Kind: domain.KindMetadata, Name: "seed", Definition: testDefinition(), Revision: 1, CreatedBy: actorA, UpdatedBy: actorA}
+
+	setup := func(allow map[string]bool) (*Service, *fakeAuthorizer) {
+		repo := newFakeRepo()
+		if err := repo.Create(ctx, seed); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+		az := &fakeAuthorizer{allow: allow}
+		return newTestService(repo, WithAuthorizer(az)), az
+	}
+
+	reader, _ := setup(map[string]bool{PermissionRead: true})
+	if _, err := reader.List(ctx, actorA, ""); err != nil {
+		t.Fatalf("reader list: %v", err)
+	}
+	if _, err := reader.Get(ctx, actorA, "d1"); err != nil {
+		t.Fatalf("reader get: %v", err)
+	}
+	if _, err := reader.Create(ctx, actorA, CreateInput{Kind: domain.KindMetadata, Name: "只读不可建", Definition: testDefinition()}); !errors.Is(err, domain.ErrForbidden) {
+		t.Errorf("reader create: want ErrForbidden, got %v", err)
+	}
+	if _, err := reader.Save(ctx, actorA, "d1", SaveInput{Name: "只读不可存", Definition: testDefinition(), BaseRevision: 1}); !errors.Is(err, domain.ErrForbidden) {
+		t.Errorf("reader save: want ErrForbidden, got %v", err)
+	}
+	if err := reader.Delete(ctx, actorA, "d1"); !errors.Is(err, domain.ErrForbidden) {
+		t.Errorf("reader delete: want ErrForbidden, got %v", err)
+	}
+	if _, err := reader.TouchPresence(ctx, actorA, "d1"); !errors.Is(err, domain.ErrForbidden) {
+		t.Errorf("reader presence: want ErrForbidden, got %v", err)
+	}
+
+	writer, _ := setup(map[string]bool{PermissionWrite: true})
+	if _, err := writer.Get(ctx, actorA, "d1"); !errors.Is(err, domain.ErrForbidden) {
+		t.Errorf("writer get without read: want ErrForbidden, got %v", err)
+	}
+	if _, err := writer.TouchPresence(ctx, actorA, "d1"); err != nil {
+		t.Fatalf("writer presence: %v", err)
+	}
+	if _, err := writer.Save(ctx, actorA, "d1", SaveInput{Name: "可写", Definition: testDefinition(), BaseRevision: 1}); err != nil {
+		t.Fatalf("writer save: %v", err)
+	}
+	if _, err := writer.Save(ctx, actorA, "d1", SaveInput{Name: "旧修订", Definition: testDefinition(), BaseRevision: 1}); !errors.Is(err, domain.ErrRevisionConflict) {
+		t.Errorf("writer save stale revision: want conflict, got %v", err)
+	}
+
+	legacy, _ := setup(map[string]bool{PermissionManage: true})
+	if _, err := legacy.Get(ctx, actorA, "d1"); err != nil {
+		t.Fatalf("legacy manage get: %v", err)
+	}
+	if _, err := legacy.TouchPresence(ctx, actorA, "d1"); err != nil {
+		t.Fatalf("legacy manage presence: %v", err)
 	}
 }
 

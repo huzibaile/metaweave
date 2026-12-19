@@ -39,7 +39,7 @@ type Editor struct {
 
 // Draft 是一份可视化设计草稿。Definition 为 JSON 原文，草稿允许未完成的内容，
 // 语义校验在发布到元数据/流程服务时进行。Editors 仅在读取/保存/心跳响应中填充。
-// 草稿不设排他编辑锁：design.manage 持有者都可编辑，保存由 revision 乐观锁保护。
+// 草稿不设排他编辑锁：design.read/design.write（或兼容别名 design.manage）持有者按动作查看/编辑，保存由 revision 乐观锁保护。
 type Draft struct {
 	ID         string         `json:"id"`
 	Kind       Kind           `json:"kind"`

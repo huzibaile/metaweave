@@ -16,14 +16,20 @@ import (
 
 const (
 	// DefaultPresenceTTL 是「正在编辑」在线状态默认有效期；页面需在到期前心跳续期。
-	// 不设排他编辑锁：design.manage 持有者都可编辑同一草稿，保存由 revision 乐观锁保护。
+	// 不设排他编辑锁：design.read/design.write 持有者都可查看/编辑同一草稿，保存由 revision 乐观锁保护。
 	DefaultPresenceTTL = 60 * time.Second
 	// MaxNameLength 是草稿名称的最大字符数。
 	MaxNameLength = 120
 	// MaxDefinitionBytes 是草稿定义 JSON 的大小上限。
 	MaxDefinitionBytes = 512 << 10
-	// 设计工作台使用的权限资源与动作。
+	// 设计工作台使用的权限资源与动作（ADR-058，基线假设待 PRODUCT-TBD-04 正式确认）。
+	// read 查看草稿列表/详情；write 新建/保存/删除草稿与在线心跳；publish 是工作台「保存并发布」
+	// 按钮的入口门控（发布数据面仍由既有元数据注册/发布权限与校验把关）。
+	// manage 是拆权前的单一动作，作为兼容别名隐含 read/write/publish，既有授权无需迁移。
 	PermissionResource = "design"
+	PermissionRead     = "design.read"
+	PermissionWrite    = "design.write"
+	PermissionPublish  = "design.publish"
 	PermissionManage   = "design.manage"
 )
 
@@ -105,14 +111,31 @@ func NewService(repo Repository, opts ...Option) *Service {
 	return s
 }
 
-func (s *Service) authorize(ctx context.Context, actor string) error {
+// authorize 依次询问候选动作，任一放行即通过；全部拒绝时返回 ErrForbidden。
+// 候选动作的最后一项通常是兼容别名 PermissionManage。
+func (s *Service) authorize(ctx context.Context, actor string, actions ...string) error {
 	if s.authorizer == nil {
 		return nil
 	}
-	if err := s.authorizer.Authorize(ctx, actor, PermissionManage); err != nil {
-		return fmt.Errorf("%w: %v", domain.ErrForbidden, err)
+	var lastErr error
+	for _, action := range actions {
+		err := s.authorizer.Authorize(ctx, actor, action)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
 	}
-	return nil
+	return fmt.Errorf("%w: %v", domain.ErrForbidden, lastErr)
+}
+
+// authorizeRead 判定查看类操作：design.read 或兼容别名 design.manage。
+func (s *Service) authorizeRead(ctx context.Context, actor string) error {
+	return s.authorize(ctx, actor, PermissionRead, PermissionManage)
+}
+
+// authorizeWrite 判定变更类操作：design.write 或兼容别名 design.manage。
+func (s *Service) authorizeWrite(ctx context.Context, actor string) error {
+	return s.authorize(ctx, actor, PermissionWrite, PermissionManage)
 }
 
 func (s *Service) auditWrite(ctx context.Context, actor, action, resourceID string, after map[string]any) {
@@ -168,7 +191,7 @@ func (s *Service) attachEditors(ctx context.Context, d *domain.Draft) {
 
 // List 列出草稿；kind 为空表示全部类型。
 func (s *Service) List(ctx context.Context, actor string, kind domain.Kind) ([]domain.Draft, error) {
-	if err := s.authorize(ctx, actor); err != nil {
+	if err := s.authorizeRead(ctx, actor); err != nil {
 		return nil, err
 	}
 	if kind != "" && !kind.Valid() {
@@ -186,7 +209,7 @@ func (s *Service) List(ctx context.Context, actor string, kind domain.Kind) ([]d
 
 // Get 读取一份草稿。
 func (s *Service) Get(ctx context.Context, actor, id string) (domain.Draft, error) {
-	if err := s.authorize(ctx, actor); err != nil {
+	if err := s.authorizeRead(ctx, actor); err != nil {
 		return domain.Draft{}, err
 	}
 	d, err := s.repo.Get(ctx, id)
@@ -202,7 +225,7 @@ func (s *Service) Get(ctx context.Context, actor, id string) (domain.Draft, erro
 
 // Create 新建草稿（修订号 1）。创建者不自动占用编辑租约。
 func (s *Service) Create(ctx context.Context, actor string, input CreateInput) (domain.Draft, error) {
-	if err := s.authorize(ctx, actor); err != nil {
+	if err := s.authorizeWrite(ctx, actor); err != nil {
 		return domain.Draft{}, err
 	}
 	if !input.Kind.Valid() {
@@ -239,7 +262,7 @@ func (s *Service) Create(ctx context.Context, actor string, input CreateInput) (
 // Save 以乐观锁保存草稿：仅当 baseRevision 等于当前修订号时成功；多人可同时编辑，
 // 后保存者若基于旧修订号会得到 ErrRevisionConflict，由前端选择重新加载或覆盖。
 func (s *Service) Save(ctx context.Context, actor, id string, input SaveInput) (domain.Draft, error) {
-	if err := s.authorize(ctx, actor); err != nil {
+	if err := s.authorizeWrite(ctx, actor); err != nil {
 		return domain.Draft{}, err
 	}
 	name, err := validateName(input.Name)
@@ -268,9 +291,9 @@ func (s *Service) Save(ctx context.Context, actor, id string, input SaveInput) (
 	return saved, nil
 }
 
-// Delete 删除草稿（仅要求 design.manage；在线状态随外键级联删除）。
+// Delete 删除草稿（要求 design.write 或 design.manage；在线状态随外键级联删除）。
 func (s *Service) Delete(ctx context.Context, actor, id string) error {
-	if err := s.authorize(ctx, actor); err != nil {
+	if err := s.authorizeWrite(ctx, actor); err != nil {
 		return err
 	}
 	if err := s.repo.Delete(ctx, id, actor, s.now().UTC()); err != nil {
@@ -283,7 +306,7 @@ func (s *Service) Delete(ctx context.Context, actor, id string) error {
 // TouchPresence 记录主体正在编辑该草稿（加入或心跳），返回含在线协作者列表的草稿。
 // 不做排他判定：同一草稿可以有多位协作者同时编辑。
 func (s *Service) TouchPresence(ctx context.Context, actor, id string) (domain.Draft, error) {
-	if err := s.authorize(ctx, actor); err != nil {
+	if err := s.authorizeWrite(ctx, actor); err != nil {
 		return domain.Draft{}, err
 	}
 	now := s.now().UTC()
@@ -297,7 +320,7 @@ func (s *Service) TouchPresence(ctx context.Context, actor, id string) (domain.D
 
 // ReleasePresence 移除本人的在线状态；未在线时为空操作。
 func (s *Service) ReleasePresence(ctx context.Context, actor, id string) error {
-	if err := s.authorize(ctx, actor); err != nil {
+	if err := s.authorizeWrite(ctx, actor); err != nil {
 		return err
 	}
 	return s.repo.ReleasePresence(ctx, id, actor)

@@ -79,6 +79,10 @@ test.describe('真实后端 · DEF-034 设计工作台', () => {
     await expect(reviewerPage.getByTestId('design-editor-tag')).toHaveCount(2)
     await expect(reviewerPage.getByLabel('包命名空间')).toBeEnabled()
     await expect(reviewerPage.getByTestId('design-save')).toBeEnabled()
+    // 权限矩阵（ADR-058）：复核人有 design.write 但没有 design.publish，发布按钮禁用；创建者有发布角色。
+    await expect(reviewerPage.getByTestId('design-delete')).toBeEnabled()
+    await expect(reviewerPage.getByTestId('design-publish')).toBeDisabled()
+    await expect(page.getByTestId('design-publish')).toBeEnabled()
 
     // 复核人先保存自己的修改（r1 → r2）。
     await reviewerPage.getByLabel('资源显示名').fill('订单-复核修改')
@@ -166,5 +170,58 @@ test.describe('真实后端 · DEF-034 设计工作台', () => {
     await page.getByTestId('design-publish').click()
     await expect(page.getByTestId('design-notice')).toContainText(`已注册流程「${flowName}」`)
     await expect(page.getByTestId('design-notice')).toContainText('2 个状态、1 条流转')
+  })
+
+  test('只读查看者（仅 design.read）：可查看草稿，但新建/保存/发布/删除入口与写入均被拒绝', async ({ browser, request }) => {
+    const suffix = uniqueSuffix()
+    const designName = `E2E 只读草稿 ${suffix}`
+    const definition = {
+      namespace: `e2e_readonly_${suffix}`,
+      name: '只读检查包',
+      kind: 'application',
+      version: '1.0.0',
+      resources: [{ logicalId: 'order', name: 'order', label: '订单' }],
+    }
+    const created = await request.post(`${state.baseUrl}/api/v1/design/drafts`, {
+      headers: { authorization: `Bearer ${state.token}` },
+      data: { kind: 'metadata', name: designName, definition },
+    })
+    expect(created.status()).toBe(201)
+    const draft = (await created.json()) as { id: string; revision: number }
+
+    // 数据面：读者可列出/读取草稿，但保存被服务端 403 拒绝。
+    const readerHeaders = { authorization: `Bearer ${state.readerToken}` }
+    const listResp = await request.get(`${state.baseUrl}/api/v1/design/drafts`, { headers: readerHeaders })
+    expect(listResp.status()).toBe(200)
+    const getResp = await request.get(`${state.baseUrl}/api/v1/design/drafts/${draft.id}`, { headers: readerHeaders })
+    expect(getResp.status()).toBe(200)
+    const saveResp = await request.put(`${state.baseUrl}/api/v1/design/drafts/${draft.id}`, {
+      headers: readerHeaders,
+      data: { name: '越权修改', definition, baseRevision: draft.revision },
+    })
+    expect(saveResp.status()).toBe(403)
+    const deleteResp = await request.delete(`${state.baseUrl}/api/v1/design/drafts/${draft.id}`, { headers: readerHeaders })
+    expect(deleteResp.status()).toBe(403)
+
+    // 界面：列表隐藏新建按钮并标记只读；编辑器表单禁用、无保存/发布/删除按钮、无在线协作心跳。
+    const readerContext = await browser.newContext({ baseURL: `${state.baseUrl}/app/` })
+    const readerPage = await readerContext.newPage()
+    await login(readerPage, state.readerToken, state.reader.id)
+    await openDesign(readerPage)
+    await expect(readerPage.getByTestId('design-readonly-tag').first()).toBeVisible()
+    await expect(readerPage.getByTestId('new-metadata-design')).toHaveCount(0)
+    await expect(readerPage.getByTestId('new-workflow-design')).toHaveCount(0)
+    const row = readerPage.locator('.el-table__row', { hasText: designName })
+    await expect(row).toBeVisible()
+    await row.getByRole('button', { name: '打开编辑器' }).click()
+    await expect(readerPage).toHaveURL(new RegExp(`/app/design/${draft.id}$`))
+    await expect(readerPage.getByTestId('design-readonly-hint')).toBeVisible()
+    await expect(readerPage.getByLabel('包命名空间')).toBeDisabled()
+    await expect(readerPage.getByLabel('设计名称')).toBeDisabled()
+    await expect(readerPage.getByTestId('design-save')).toHaveCount(0)
+    await expect(readerPage.getByTestId('design-publish')).toHaveCount(0)
+    await expect(readerPage.getByTestId('design-delete')).toHaveCount(0)
+    await expect(readerPage.getByTestId('design-presence')).toHaveCount(0)
+    await readerContext.close()
   })
 })
