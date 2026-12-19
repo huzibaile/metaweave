@@ -38,6 +38,8 @@ type DMSService interface {
 	UploadTemplateVersion(ctx context.Context, templateID, filename, contentType string, reader io.Reader, actor string) (*domaindms.TemplateVersion, error)
 	ListTemplateVersions(ctx context.Context, templateID, principalID string) ([]domaindms.TemplateVersion, error)
 	OpenTemplateVersion(ctx context.Context, templateID string, versionNo int, principalID string) (*domaindms.TemplateVersion, io.ReadCloser, error)
+	SearchDocuments(ctx context.Context, query string, limit int, principalID string) ([]domaindms.SearchHit, error)
+	ReindexSearch(ctx context.Context, actor string) (*appdms.ReindexReport, error)
 	MaxUpload() int64
 }
 
@@ -64,6 +66,8 @@ func (h *Handler) registerDMSRoutes() {
 	h.router.HandleFunc("GET /dms/templates/{id}/versions", h.listDMSTemplateVersions)
 	h.router.HandleFunc("POST /dms/templates/{id}/versions", h.uploadDMSTemplateVersion)
 	h.router.HandleFunc("GET /dms/templates/{id}/versions/{no}/download", h.downloadDMSTemplateVersion)
+	h.router.HandleFunc("GET /dms/search", h.searchDMSDocuments)
+	h.router.HandleFunc("POST /dms/search/reindex", h.reindexDMSSearch)
 }
 
 func (h *Handler) createDMSNode(w http.ResponseWriter, r *http.Request) {
@@ -407,6 +411,40 @@ func (h *Handler) downloadDMSTemplateVersion(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeDMSAttachment(w, version.Filename, version.ContentType, version.SHA256, reader)
+}
+
+// searchDMSDocuments 按关键词检索文档当前版本；无权读取的主体由服务层返回 403。
+func (h *Handler) searchDMSDocuments(w http.ResponseWriter, r *http.Request) {
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	limit := 0
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			writeError(w, http.StatusBadRequest, "invalid_input", "limit 必须是正整数")
+			return
+		}
+		limit = parsed
+	}
+	hits, err := h.dms.SearchDocuments(r.Context(), query, limit, actor(r))
+	if err != nil {
+		mapDMSError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": hits, "query": query})
+}
+
+// reindexDMSSearch 重建全部文档的检索索引，仅 dms.admin 可执行。
+func (h *Handler) reindexDMSSearch(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	report, err := h.dms.ReindexSearch(r.Context(), actorID)
+	if err != nil {
+		mapDMSError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 // extendDMSDeadline 为文件上传/下载放宽全局 HTTP 超时；

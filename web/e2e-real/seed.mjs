@@ -144,6 +144,55 @@ async function upload(documentId, filename, content, label, comment, baseVersion
 const version1 = await upload(dmsDoc.id, '架构设计说明-v1.txt', '初稿内容', '初稿', '初稿', 0)
 const version2 = await upload(dmsDoc.id, '架构设计说明-v2.txt', '评审稿内容', '评审稿', '按评审意见修改', 1)
 
+// 4b. DMS 全文检索（DEF-051）验收数据：独立空间/项目/模板，不改变既有验收文档与计数。
+const searchSpace = (await api('POST', '/dms/nodes', {
+  token: operator, body: { parentId: '', type: 'space', name: '检索空间', sequence: 2 },
+})).body
+const searchProject = (await api('POST', '/dms/nodes', {
+  token: operator, body: { parentId: searchSpace.id, type: 'project', name: '检索项目', sequence: 1 },
+})).body
+async function uploadSearch(documentId, filename, content, mimeType, label, comment, baseVersion) {
+  const form = new FormData()
+  form.append('file', new Blob([content], { type: mimeType }), filename)
+  form.append('label', label)
+  form.append('comment', comment)
+  form.append('baseVersion', String(baseVersion))
+  return (await api('POST', `/dms/documents/${documentId}/versions`, { token: operator, body: form })).body
+}
+const searchTemplate = (await api('POST', '/dms/templates', {
+  token: operator, body: { docType: '检索模板类型', name: '带背景的验收模板' },
+})).body
+{
+  const form = new FormData()
+  form.append('file', new Blob(['# 模板背景：检索模板初始化背景说明'], { type: 'text/markdown' }), 'search-template.md')
+  await api('POST', `/dms/templates/${searchTemplate.id}/versions`, { token: operator, body: form })
+}
+const searchReport = (await api('POST', '/dms/documents', {
+  token: operator, body: { nodeId: searchProject.id, docType: '测试报告', title: '项目验收测试报告' },
+})).body
+await uploadSearch(
+  searchReport.id,
+  '验收测试报告.md',
+  '# 第一章 项目验收标准\n接口设计回归验证，掌上验收流程说明。',
+  'text/markdown',
+  '初稿',
+  '检索种子 v1',
+  0,
+)
+const searchHistory = (await api('POST', '/dms/documents', {
+  token: operator, body: { nodeId: searchProject.id, docType: '设计说明', title: '历史版本说明文档' },
+})).body
+await uploadSearch(searchHistory.id, 'history-v1.txt', '旧版唯一词条只存在于历史归档', 'text/plain', '初版', '检索种子旧版', 0)
+await uploadSearch(searchHistory.id, 'history-v2.txt', '当前正文改写为在线审批与新版交付说明', 'text/plain', '改版', '检索种子新版', 1)
+const searchBinary = (await api('POST', '/dms/documents', {
+  token: operator, body: { nodeId: searchProject.id, docType: '其他资料', title: '归档扫描件汇编' },
+})).body
+await uploadSearch(searchBinary.id, 'scan.bin', '二进制唯一词条不会入库', 'application/octet-stream', '扫描件', '不可提取正文', 0)
+const searchTemplateDoc = (await api('POST', '/dms/documents', {
+  token: operator,
+  body: { nodeId: searchProject.id, docType: '检索模板类型', title: '模板初始化需求说明', templateId: searchTemplate.id },
+})).body
+
 // 5. 工作流：待评审状态给 e2e.review 权限，授权给验收用户，启动实例生成真实待办。
 const workflow = (await api('POST', '/workflows', {
   token: operator,
@@ -205,6 +254,17 @@ const state = {
   resource: { namespace: 'e2e_inspection', resource: 'inspection_order', resourceId: resource.ID },
   recordIds: [record1.id, record2.id],
   dms: { spaceId: space.id, projectId: project.id, documentId: dmsDoc.id, versionIds: [version1.id, version2.id] },
+  search: {
+    spaceId: searchSpace.id,
+    projectId: searchProject.id,
+    templateId: searchTemplate.id,
+    documentIds: {
+      report: searchReport.id,
+      history: searchHistory.id,
+      binary: searchBinary.id,
+      template: searchTemplateDoc.id,
+    },
+  },
   workflow: { id: workflow.id, instanceId: instance.id, taskId: tasks.find((t) => t.instanceId === instance.id)?.id },
   account: accountState,
   lockAccount: lockAccountState,

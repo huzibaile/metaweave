@@ -248,6 +248,12 @@ func (s *Service) CreateDocument(ctx context.Context, in CreateDocumentInput) (*
 		return nil, fmt.Errorf("%w: 文档类型不能为空", domain.ErrInvalidInput)
 	}
 
+	// 模板初始化出的 v1 也参与全文检索：先在事务外读取并提取，失败不阻断文档创建。
+	var templateContent contentExtraction
+	if templateVersion != nil {
+		templateContent = s.extractVersionContent(templateVersion.StorageKey, templateVersion.Filename, templateVersion.ContentType)
+	}
+
 	err = s.repo.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := s.repo.CreateDocument(txCtx, doc); err != nil {
 			return err
@@ -268,6 +274,9 @@ func (s *Service) CreateDocument(ctx context.Context, in CreateDocumentInput) (*
 				CreatedAt:     now,
 			}
 			if err := s.repo.CreateVersion(txCtx, version); err != nil {
+				return err
+			}
+			if err := s.repo.UpsertSearchIndex(txCtx, buildIndexRecord(version, templateContent)); err != nil {
 				return err
 			}
 			doc.CurrentVersion = 1
@@ -364,14 +373,17 @@ func (s *Service) UploadVersion(ctx context.Context, docID string, in UploadVers
 	if err != nil {
 		return nil, err
 	}
+	filename := sanitizeFilename(in.Filename)
+	contentType := contentTypeOrJSON(in.ContentType)
+	extraction := s.extractVersionContent(key, filename, contentType)
 	version := &domain.Version{
 		ID:            id.New(),
 		DocumentID:    doc.ID,
 		SHA256:        sha,
 		StorageKey:    key,
 		Size:          size,
-		Filename:      sanitizeFilename(in.Filename),
-		ContentType:   contentTypeOrJSON(in.ContentType),
+		Filename:      filename,
+		ContentType:   contentType,
 		Label:         strings.TrimSpace(in.Label),
 		Comment:       strings.TrimSpace(in.Comment),
 		BaseVersionNo: doc.CurrentVersion,
@@ -386,6 +398,9 @@ func (s *Service) UploadVersion(ctx context.Context, docID string, in UploadVers
 		}
 		version.VersionNo = next
 		if err := s.repo.CreateVersion(txCtx, version); err != nil {
+			return err
+		}
+		if err := s.repo.UpsertSearchIndex(txCtx, buildIndexRecord(version, extraction)); err != nil {
 			return err
 		}
 		doc.CurrentVersion = next
@@ -476,6 +491,8 @@ func (s *Service) Rollback(ctx context.Context, docID string, versionNo int, com
 	if target.VersionNo == doc.CurrentVersion {
 		return nil, fmt.Errorf("%w: 目标版本已是当前版本", domain.ErrInvalidInput)
 	}
+	// 回滚产生的新版本复用目标版本内容，检索索引也随新版本号刷新。
+	extraction := s.extractVersionContent(target.StorageKey, target.Filename, target.ContentType)
 	version := &domain.Version{
 		ID:            id.New(),
 		DocumentID:    doc.ID,
@@ -497,6 +514,9 @@ func (s *Service) Rollback(ctx context.Context, docID string, versionNo int, com
 		}
 		version.VersionNo = next
 		if err := s.repo.CreateVersion(txCtx, version); err != nil {
+			return err
+		}
+		if err := s.repo.UpsertSearchIndex(txCtx, buildIndexRecord(version, extraction)); err != nil {
 			return err
 		}
 		doc.CurrentVersion = next

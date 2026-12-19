@@ -14,6 +14,8 @@ import type {
   Decision,
   DmsDocument,
   DmsNode,
+  DmsReindexReport,
+  DmsSearchHit,
   DmsTemplate,
   DmsTemplateVersion,
   DmsVersion,
@@ -273,6 +275,16 @@ export const api = {
       method: 'POST',
       formData: form,
     })
+  },
+
+  searchDmsDocuments(query: string, limit?: number): Promise<{ items: DmsSearchHit[]; query: string }> {
+    return apiRequest<{ items: DmsSearchHit[]; query: string }>('/dms/search', {
+      query: { q: query, limit },
+    })
+  },
+
+  reindexDmsSearch(): Promise<DmsReindexReport> {
+    return apiRequest<DmsReindexReport>('/dms/search/reindex', { method: 'POST' })
   },
 
   // ---- 工作流 ----

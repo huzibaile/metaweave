@@ -182,6 +182,29 @@ export interface DmsTemplateVersion {
   createdAt: string
 }
 
+export interface DmsSearchHit {
+  documentId: string
+  nodeId: string
+  nodeName: string
+  title: string
+  docType: string
+  state: string
+  currentVersion: number
+  updatedAt: string
+  snippet: string
+  matchedIn: 'title' | 'content' | 'both' | string
+  indexStatus?: string
+}
+
+export interface DmsReindexReport {
+  total: number
+  indexed: number
+  empty: number
+  unsupported: number
+  failed: number
+  skipped: number
+}
+
 export interface WorkflowState {
   code: string
   name: string

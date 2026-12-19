@@ -13,6 +13,12 @@ export interface SeedState {
   resource: { namespace: string; resource: string; resourceId: string }
   recordIds: string[]
   dms: { spaceId: string; projectId: string; documentId: string; versionIds: string[] }
+  search: {
+    spaceId: string
+    projectId: string
+    templateId: string
+    documentIds: { report: string; history: string; binary: string; template: string }
+  }
   workflow: { id: string; instanceId: string; taskId: string }
   account?: { username: string; password: string; principalId: string }
   lockAccount?: { username: string; password: string; principalId: string }

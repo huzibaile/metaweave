@@ -140,3 +140,57 @@ func (d *Document) LockActive(now time.Time) bool {
 
 // TrimName 归一化节点、文档与模板名称。
 func TrimName(value string) string { return strings.TrimSpace(value) }
+
+// IndexStatus 描述文档当前版本正文索引的结果。
+type IndexStatus string
+
+// 支持的索引状态；非 ok 的版本仍可按标题检索。
+const (
+	// IndexOK 表示正文已提取并写入检索向量。
+	IndexOK IndexStatus = "ok"
+	// IndexEmpty 表示文件可读但提取不出可检索文本。
+	IndexEmpty IndexStatus = "empty"
+	// IndexUnsupported 表示格式不支持或超过提取上限，仅标题可检索。
+	IndexUnsupported IndexStatus = "unsupported"
+	// IndexFailed 表示提取过程出错，仅标题可检索，可由管理员重建。
+	IndexFailed IndexStatus = "failed"
+)
+
+// DocumentIndex 是文档当前版本的检索索引记录。
+// Tokens 由应用层切词得到，仓储持久化为 tsvector；ContentText 用于展示摘要片段。
+type DocumentIndex struct {
+	DocumentID  string      `json:"documentId"`
+	VersionNo   int         `json:"versionNo"`
+	SHA256      string      `json:"sha256"`
+	Status      IndexStatus `json:"status"`
+	ContentText string      `json:"-"`
+	Tokens      []string    `json:"-"`
+	IndexedAt   time.Time   `json:"indexedAt"`
+}
+
+// SearchQuery 是仓储层执行检索所需的参数。
+// TSQuery 非空时走全文索引（tsquery 语法，由切词器生成）；
+// TSQuery 为空时退化为标题与正文的大小写不敏感子串匹配（用于单字查询与兜底）。
+type SearchQuery struct {
+	Raw        string
+	Normalized string
+	TSQuery    string
+	Limit      int
+}
+
+// SearchHit 是全文检索的一条文档命中结果。
+type SearchHit struct {
+	DocumentID     string      `json:"documentId"`
+	NodeID         string      `json:"nodeId"`
+	NodeName       string      `json:"nodeName"`
+	Title          string      `json:"title"`
+	DocType        string      `json:"docType"`
+	State          State       `json:"state"`
+	CurrentVersion int         `json:"currentVersion"`
+	UpdatedAt      time.Time   `json:"updatedAt"`
+	Snippet        string      `json:"snippet"`
+	MatchedIn      string      `json:"matchedIn"`
+	IndexStatus    IndexStatus `json:"indexStatus,omitempty"`
+	// ContentText 只在仓储与应用层之间传递，用于生成摘要，不直接下发客户端。
+	ContentText string `json:"-"`
+}

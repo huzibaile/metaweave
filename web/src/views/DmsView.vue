@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '@/api/api'
 import { friendlyError } from '@/api/client'
-import type { DmsDocument, DmsNode, DmsTemplate } from '@/api/types'
+import type { DmsDocument, DmsNode, DmsSearchHit, DmsTemplate } from '@/api/types'
 import { useDmsPermissionStore, type DmsCapability } from '@/stores/dmsPermissions'
 import {
   docStateLabel,
@@ -57,6 +57,100 @@ const docDialog = reactive({
 })
 
 const templates = ref<DmsTemplate[]>([])
+
+const searchInput = ref('')
+const searchQuery = ref('')
+const searchHits = ref<DmsSearchHit[]>([])
+const searchLoading = ref(false)
+const searchError = ref('')
+const searchHasRun = ref(false)
+const reindexing = ref(false)
+
+const MATCHED_IN_LABELS: Record<string, string> = {
+  title: '标题命中',
+  content: '正文命中',
+  both: '标题与正文命中',
+}
+const INDEX_STATUS_LABELS: Record<string, string> = {
+  ok: '正文已索引',
+  empty: '空文本',
+  unsupported: '不支持提取正文',
+  failed: '正文提取失败',
+}
+
+function matchedInLabel(value: string): string {
+  return MATCHED_IN_LABELS[value] ?? value
+}
+
+function indexStatusLabel(value: string): string {
+  return INDEX_STATUS_LABELS[value] ?? value
+}
+
+async function runSearch(): Promise<void> {
+  const query = searchInput.value.trim()
+  searchError.value = ''
+  if (query === '') {
+    searchError.value = '请输入检索词。'
+    return
+  }
+  if (Array.from(query).length > 200) {
+    searchError.value = '检索词不能超过 200 个字符。'
+    return
+  }
+  searchLoading.value = true
+  try {
+    const result = await api.searchDmsDocuments(query)
+    searchHits.value = result.items ?? []
+    searchQuery.value = query
+    searchHasRun.value = true
+  } catch (caught) {
+    searchHits.value = []
+    searchQuery.value = query
+    searchHasRun.value = false
+    searchError.value = friendlyError(caught)
+  } finally {
+    searchLoading.value = false
+  }
+}
+
+function clearSearch(): void {
+  searchInput.value = ''
+  searchQuery.value = ''
+  searchHits.value = []
+  searchError.value = ''
+  searchHasRun.value = false
+}
+
+function openSearchHit(hit: DmsSearchHit): void {
+  void router.push({ name: 'dms-document', params: { id: hit.documentId } })
+}
+
+async function reindexSearch(): Promise<void> {
+  try {
+    await ElMessageBox.confirm('将为全部文档的当前版本重新提取正文并重建检索索引，可能耗时较长。', '重建索引', {
+      type: 'warning',
+      confirmButtonText: '开始重建',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  reindexing.value = true
+  try {
+    const report = await api.reindexDmsSearch()
+    ElMessage.success(
+      `索引重建完成：共 ${report.total} 篇，可检索 ${report.indexed}，空文本 ${report.empty}，不支持提取 ${report.unsupported}，失败 ${report.failed}，跳过 ${report.skipped}`,
+    )
+    if (searchHasRun.value && searchQuery.value) {
+      searchInput.value = searchQuery.value
+      await runSearch()
+    }
+  } catch (caught) {
+    ElMessage.error(friendlyError(caught))
+  } finally {
+    reindexing.value = false
+  }
+}
 
 function can(capability: DmsCapability): boolean {
   return dmsPermissions.permissions[capability] === true
@@ -351,6 +445,55 @@ onMounted(() => {
         <router-link :to="{ name: 'dms-templates' }">
           <el-button>模板中心</el-button>
         </router-link>
+      </div>
+  </div>
+
+    <div class="card dms-search">
+      <div class="search-head">
+        <div>
+          <h2 class="section-title">全文检索</h2>
+          <p class="hint">检索文档当前版本的标题与正文；历史版本和无法提取正文的文件不会命中正文。</p>
+        </div>
+        <el-button v-if="can('admin')" :loading="reindexing" @click="reindexSearch">重建索引</el-button>
+      </div>
+      <el-form class="dms-search-form" @submit.prevent="runSearch">
+        <el-input
+          v-model="searchInput"
+          class="dms-search-input"
+          clearable
+          maxlength="200"
+          placeholder="输入关键词，例如：验收、接口设计、Report"
+          @keyup.enter="runSearch"
+        />
+        <el-button type="primary" native-type="submit" :loading="searchLoading">搜索</el-button>
+        <el-button v-if="searchHasRun || searchInput" @click="clearSearch">清除</el-button>
+      </el-form>
+      <el-alert v-if="searchError" :title="searchError" type="error" show-icon :closable="false" class="mt-12" />
+      <div v-if="searchLoading" class="muted mt-12">正在检索…</div>
+      <div v-else-if="searchHasRun" class="mt-12 search-results" data-testid="dms-search-results">
+        <p class="hint">关键词「{{ searchQuery }}」命中 {{ searchHits.length }} 篇文档（最多显示 50 条）。</p>
+        <el-empty v-if="searchHits.length === 0" description="没有找到匹配的文档" :image-size="60" />
+        <div v-for="hit in searchHits" :key="hit.documentId" class="search-row">
+          <div class="search-row-main">
+            <div class="doc-row-title">
+              <a href="#" @click.prevent="openSearchHit(hit)">{{ hit.title }}</a>
+            </div>
+            <div class="doc-row-meta">
+              <el-tag size="small" effect="plain">{{ hit.docType }}</el-tag>
+              <el-tag size="small" :type="docStateTagType(hit.state)">{{ docStateLabel(hit.state) }}</el-tag>
+              <span>v{{ hit.currentVersion }}</span>
+              <span>节点 {{ hit.nodeName || '—' }}</span>
+              <el-tag size="small" type="success" effect="plain">{{ matchedInLabel(hit.matchedIn) }}</el-tag>
+              <el-tag v-if="hit.indexStatus && hit.indexStatus !== 'ok'" size="small" type="info" effect="plain">
+                {{ indexStatusLabel(hit.indexStatus) }}
+              </el-tag>
+              <span>{{ formatDateTime(hit.updatedAt) }}</span>
+            </div>
+            <div v-if="hit.snippet" class="search-snippet">{{ hit.snippet }}</div>
+            <div v-else class="hint">标题命中；当前版本没有可展示的正文摘要。</div>
+          </div>
+          <el-button size="small" @click="openSearchHit(hit)">查看</el-button>
+        </div>
       </div>
     </div>
 

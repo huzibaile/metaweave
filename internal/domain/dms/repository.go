@@ -21,6 +21,8 @@ type Repository interface {
 	GetDocument(ctx context.Context, id string) (*Document, error)
 	// ListDocuments 按节点列出文档。
 	ListDocuments(ctx context.Context, nodeID string) ([]Document, error)
+	// ListAllDocuments 列出全部文档，供管理员重建检索索引。
+	ListAllDocuments(ctx context.Context) ([]Document, error)
 	// SaveDocument 更新文档状态、检出与当前版本等信息。
 	SaveDocument(ctx context.Context, doc *Document) error
 	// DocumentCount 返回节点下的文档数量。
@@ -51,6 +53,11 @@ type Repository interface {
 	ListTemplateVersions(ctx context.Context, templateID string) ([]TemplateVersion, error)
 	// SetTemplateCurrent 更新模板当前版本号。
 	SetTemplateCurrent(ctx context.Context, templateID string, versionNo int) error
+
+	// UpsertSearchIndex 以文档为键写入或替换当前版本的检索索引。
+	UpsertSearchIndex(ctx context.Context, index *DocumentIndex) error
+	// SearchDocuments 按查询返回命中的文档；TSQuery 为空时按标题与正文子串匹配。
+	SearchDocuments(ctx context.Context, query SearchQuery) ([]SearchHit, error)
 
 	// RunInTx 在事务中执行 fn，供跨表写入保持原子性。
 	RunInTx(ctx context.Context, fn func(ctx context.Context) error) error
