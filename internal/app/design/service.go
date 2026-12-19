@@ -22,6 +22,8 @@ const (
 	MaxNameLength = 120
 	// MaxDefinitionBytes 是草稿定义 JSON 的大小上限。
 	MaxDefinitionBytes = 512 << 10
+	// ExportFormat 是设计草稿导入导出文件的格式标识；导入只接受该版本。
+	ExportFormat = "metaweave.design-draft.v1"
 	// 设计工作台使用的权限资源与动作（ADR-058，基线假设待 PRODUCT-TBD-04 正式确认）。
 	// read 查看草稿列表/详情；write 新建/保存/删除草稿与在线心跳；publish 是工作台「保存并发布」
 	// 按钮的入口门控（发布数据面仍由既有元数据注册/发布权限与校验把关）。
@@ -61,6 +63,23 @@ type CreateInput struct {
 	Kind       domain.Kind
 	Name       string
 	Definition map[string]any
+}
+
+// ExportEnvelope 是可移植的草稿导出结构：只含类型、名称与定义，
+// 不含服务端 ID、修订号、创建者、时间戳或在线状态，导入时总是创建新草稿。
+type ExportEnvelope struct {
+	Format     string         `json:"format"`
+	Kind       domain.Kind    `json:"kind"`
+	Name       string         `json:"name"`
+	Definition map[string]any `json:"definition"`
+}
+
+// ImportInput 与导出结构同形；Server 派生字段（id/revision/createdBy 等）不参与导入。
+type ImportInput struct {
+	Format     string         `json:"format"`
+	Kind       domain.Kind    `json:"kind"`
+	Name       string         `json:"name"`
+	Definition map[string]any `json:"definition"`
 }
 
 // SaveInput 是保存草稿的输入；BaseRevision 必须等于当前修订号。
@@ -228,6 +247,10 @@ func (s *Service) Create(ctx context.Context, actor string, input CreateInput) (
 	if err := s.authorizeWrite(ctx, actor); err != nil {
 		return domain.Draft{}, err
 	}
+	return s.create(ctx, actor, input, "design.draft.create")
+}
+
+func (s *Service) create(ctx context.Context, actor string, input CreateInput, auditAction string) (domain.Draft, error) {
 	if !input.Kind.Valid() {
 		return domain.Draft{}, fmt.Errorf("%w: 不支持的草稿类型 %q", domain.ErrInvalid, input.Kind)
 	}
@@ -253,10 +276,42 @@ func (s *Service) Create(ctx context.Context, actor string, input CreateInput) (
 	if err := s.repo.Create(ctx, draft); err != nil {
 		return domain.Draft{}, err
 	}
-	s.auditWrite(ctx, actor, "design.draft.create", draft.ID, map[string]any{
+	s.auditWrite(ctx, actor, auditAction, draft.ID, map[string]any{
 		"kind": string(draft.Kind), "name": draft.Name, "revision": draft.Revision,
 	})
 	return draft, nil
+}
+
+// Export 返回一份草稿的可移植 JSON 文档（要求 design.read 或兼容别名）。
+func (s *Service) Export(ctx context.Context, actor, id string) (ExportEnvelope, error) {
+	if err := s.authorizeRead(ctx, actor); err != nil {
+		return ExportEnvelope{}, err
+	}
+	d, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return ExportEnvelope{}, err
+	}
+	if d == nil {
+		return ExportEnvelope{}, domain.ErrNotFound
+	}
+	return ExportEnvelope{
+		Format:     ExportFormat,
+		Kind:       d.Kind,
+		Name:       d.Name,
+		Definition: d.Definition,
+	}, nil
+}
+
+// Import 从导出文档创建一份新草稿（要求 design.write 或兼容别名）。
+// 导入永不覆盖已有草稿：新 ID、修订号 1、创建者/更新者为导入人，并写入 import 审计。
+func (s *Service) Import(ctx context.Context, actor string, input ImportInput) (domain.Draft, error) {
+	if err := s.authorizeWrite(ctx, actor); err != nil {
+		return domain.Draft{}, err
+	}
+	if input.Format != ExportFormat {
+		return domain.Draft{}, fmt.Errorf("%w: 导入文件 format 必须为 %s", domain.ErrInvalid, ExportFormat)
+	}
+	return s.create(ctx, actor, CreateInput{Kind: input.Kind, Name: input.Name, Definition: input.Definition}, "design.draft.import")
 }
 
 // Save 以乐观锁保存草稿：仅当 baseRevision 等于当前修订号时成功；多人可同时编辑，

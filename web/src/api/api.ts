@@ -23,6 +23,7 @@ import type {
   DmsTemplateVersion,
   DmsVersion,
   DesignDraft,
+  DesignDraftExport,
   DocumentRecord,
   EvalDashboard,
   EvalRun,
@@ -364,6 +365,16 @@ export const api = {
   /** 离开编辑：移除本人在线状态（幂等）。 */
   releaseDesignPresence(id: string): Promise<void> {
     return apiRequest<void>(`/design/drafts/${enc(id)}/presence`, { method: 'DELETE' })
+  },
+
+  /** 导出可移植草稿文档（需 design.read 或 design.manage）。 */
+  exportDesignDraft(id: string): Promise<DesignDraftExport> {
+    return apiRequest<DesignDraftExport>(`/design/drafts/${enc(id)}/export`)
+  },
+
+  /** 导入草稿文档创建新草稿（需 design.write 或 design.manage；不会覆盖已有草稿）。 */
+  importDesignDraft(payload: DesignDraftExport): Promise<DesignDraft> {
+    return apiRequest<DesignDraft>('/design/drafts/import', { method: 'POST', body: payload })
   },
 
   // ---- 元数据注册（设计草稿发布） ----

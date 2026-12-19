@@ -25,6 +25,8 @@ type fakeDesignDraftService struct {
 	lastKind   domaindesign.Kind
 	lastCreate appdesign.CreateInput
 	lastSave   appdesign.SaveInput
+	lastImport appdesign.ImportInput
+	exportEnv  appdesign.ExportEnvelope
 }
 
 func (f *fakeDesignDraftService) record(call, actor string) error {
@@ -82,6 +84,22 @@ func (f *fakeDesignDraftService) TouchPresence(_ context.Context, actor, id stri
 func (f *fakeDesignDraftService) ReleasePresence(_ context.Context, actor, id string) error {
 	f.lastID = id
 	return f.record("release", actor)
+}
+
+func (f *fakeDesignDraftService) Export(_ context.Context, actor, id string) (appdesign.ExportEnvelope, error) {
+	f.lastID = id
+	if err := f.record("export", actor); err != nil {
+		return appdesign.ExportEnvelope{}, err
+	}
+	return f.exportEnv, nil
+}
+
+func (f *fakeDesignDraftService) Import(_ context.Context, actor string, input appdesign.ImportInput) (domaindesign.Draft, error) {
+	f.lastImport = input
+	if err := f.record("import", actor); err != nil {
+		return domaindesign.Draft{}, err
+	}
+	return f.draft, nil
 }
 
 const (
@@ -297,5 +315,46 @@ func TestDesignDraftHandlerRejectsMalformedInput(t *testing.T) {
 	handler.ServeHTTP(rec, designRequest(http.MethodPost, "/design/drafts", `{"kind":"metadata","name":"x","definition":[1,2]}`))
 	if rec.Code != http.StatusBadRequest || len(svc.calls) != 0 {
 		t.Fatalf("non-object definition: code=%d calls=%v", rec.Code, svc.calls)
+	}
+}
+
+func TestDesignDraftHandlersExportAndImport(t *testing.T) {
+	svc := &fakeDesignDraftService{
+		draft: domaindesign.Draft{ID: "d2", Kind: domaindesign.KindWorkflow, Name: "导入流程", Revision: 1},
+		exportEnv: appdesign.ExportEnvelope{
+			Format: appdesign.ExportFormat, Kind: domaindesign.KindMetadata, Name: "导出源",
+			Definition: map[string]any{"namespace": "demo"},
+		},
+	}
+	handler := NewHandler(Services{DesignDrafts: svc})
+
+	exportReq := designRequest(http.MethodGet, "/design/drafts/d1/export", "")
+	exportReq.Header.Set("X-Actor-ID", designActorA)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, exportReq)
+	if rec.Code != http.StatusOK || svc.lastID != "d1" || svc.lastActor != designActorA {
+		t.Fatalf("export: code=%d id=%q actor=%q body=%s", rec.Code, svc.lastID, svc.lastActor, rec.Body.String())
+	}
+	var env appdesign.ExportEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || env.Format != appdesign.ExportFormat || env.Definition["namespace"] != "demo" {
+		t.Fatalf("export envelope: %+v err=%v", env, err)
+	}
+
+	importReq := designRequest(http.MethodPost, "/design/drafts/import", `{"format":"metaweave.design-draft.v1","kind":"workflow","name":"导入流程","definition":{"states":[]}}`)
+	importReq.Header.Set("X-Actor-ID", designActorB)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, importReq)
+	if rec.Code != http.StatusCreated || svc.lastImport.Format != appdesign.ExportFormat || svc.lastImport.Kind != domaindesign.KindWorkflow || svc.lastImport.Name != "导入流程" || svc.lastActor != designActorB {
+		t.Fatalf("import: code=%d input=%+v actor=%q body=%s", rec.Code, svc.lastImport, svc.lastActor, rec.Body.String())
+	}
+	if _, ok := svc.lastImport.Definition["states"]; !ok {
+		t.Fatalf("import definition not decoded: %+v", svc.lastImport.Definition)
+	}
+
+	malformed := designRequest(http.MethodPost, "/design/drafts/import", `{"format":`)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, malformed)
+	if rec.Code != http.StatusBadRequest || len(svc.calls) != 2 {
+		t.Fatalf("malformed import: code=%d calls=%v", rec.Code, svc.calls)
 	}
 }

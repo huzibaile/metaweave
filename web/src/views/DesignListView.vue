@@ -4,10 +4,11 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '@/api/api'
 import { ApiError, friendlyError } from '@/api/client'
-import type { DesignDraft, DesignKind } from '@/api/types'
+import type { DesignDraft, DesignDraftExport, DesignKind } from '@/api/types'
 import { DESIGN_KINDS, defaultDefinition, serializeDefinition } from '@/design/definition'
 import { formatDateTime } from '@/utils/format'
 import { emptyDesignPermissions, loadDesignPermissions, type DesignPermissions } from '@/design/permissions'
+import { designExportFilename, parseDesignExport, serializeDesignExport } from '@/design/transfer'
 
 const router = useRouter()
 
@@ -100,6 +101,84 @@ async function submitCreate(): Promise<void> {
   }
 }
 
+// ---- 导入/导出（DEF-034）：导出仅含可移植字段；导入总是创建新草稿，不覆盖已有草稿。 ----
+const exportingId = ref('')
+
+async function exportDraft(row: unknown): Promise<void> {
+  if (exportingId.value) return
+  const draft = row as DesignDraft
+  exportingId.value = draft.id
+  try {
+    const envelope = await api.exportDesignDraft(draft.id)
+    const blob = new Blob([serializeDesignExport(envelope)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = designExportFilename(envelope.name)
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    ElMessage.success(`已导出草稿「${envelope.name}」。`)
+  } catch (caught) {
+    ElMessage.error(describeLoadError(caught))
+  } finally {
+    exportingId.value = ''
+  }
+}
+
+const importVisible = ref(false)
+const importing = ref(false)
+const importError = ref('')
+const importFileName = ref('')
+const importPayload = ref<DesignDraftExport | null>(null)
+const importInputKey = ref(0)
+
+function openImport(): void {
+  importVisible.value = true
+  importError.value = ''
+  importFileName.value = ''
+  importPayload.value = null
+  importInputKey.value += 1
+}
+
+async function onImportFile(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  importError.value = ''
+  importPayload.value = null
+  importFileName.value = file?.name ?? ''
+  if (!file) return
+  if (file.size > 700 * 1024) {
+    importError.value = '导入文件过大（上限约 700 KiB）。'
+    return
+  }
+  try {
+    importPayload.value = parseDesignExport(await file.text())
+  } catch (caught) {
+    importError.value = caught instanceof Error ? caught.message : '无法解析导入文件。'
+  }
+}
+
+async function submitImport(): Promise<void> {
+  if (!importPayload.value) {
+    importError.value = '请先选择有效的设计草稿导出文件（.json）。'
+    return
+  }
+  importing.value = true
+  importError.value = ''
+  try {
+    const draft = await api.importDesignDraft(importPayload.value)
+    importVisible.value = false
+    ElMessage.success(`已导入为新草稿「${draft.name}」（r${draft.revision}），不会覆盖已有草稿。`)
+    await router.push({ name: 'design-editor', params: { id: draft.id } })
+  } catch (caught) {
+    importError.value = describeLoadError(caught)
+  } finally {
+    importing.value = false
+  }
+}
+
 function openDraft(id: unknown): void {
   void router.push({ name: 'design-editor', params: { id: String(id) } })
 }
@@ -125,6 +204,7 @@ function openRow(row: unknown): void {
         <el-button data-testid="new-workflow-design" @click="openCreate('workflow')">
           新建流程设计
         </el-button>
+        <el-button data-testid="design-import-open" @click="openImport">导入草稿</el-button>
       </div>
     </div>
 
@@ -194,9 +274,19 @@ function openRow(row: unknown): void {
             <span v-else class="muted">暂无人在线</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120" fixed="right">
+        <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
             <el-button size="small" @click="openDraft(row.id)">打开编辑器</el-button>
+            <el-button
+              size="small"
+              text
+              type="primary"
+              :loading="exportingId === row.id"
+              data-testid="design-export-row"
+              @click="exportDraft(row)"
+            >
+              导出
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -234,6 +324,38 @@ function openRow(row: unknown): void {
         <el-button @click="createVisible = false">取消</el-button>
         <el-button type="primary" :loading="creating" data-testid="design-create-submit" @click="submitCreate">
           创建并进入编辑
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="importVisible" title="导入设计草稿" width="500px" append-to-body>
+      <p class="design-hint design-import-hint">
+        选择由本工作台导出的 <code>.design.json</code> 文件。导入只读取 format、kind、name 与 definition，并创建一份新草稿（修订号 r1，归属当前用户），不会覆盖或修改已有草稿；需要写权限（design.write）。
+      </p>
+      <input
+        :key="importInputKey"
+        type="file"
+        accept=".json,application/json"
+        class="design-import-file"
+        data-testid="design-import-file"
+        @change="onImportFile"
+      />
+      <div v-if="importPayload" class="design-import-preview" data-testid="design-import-preview">
+        <strong>{{ importPayload.name }}</strong>
+        <el-tag size="small" effect="plain">{{ kindLabel(importPayload.kind) }}</el-tag>
+        <span class="muted">文件：{{ importFileName }}</span>
+      </div>
+      <el-alert v-if="importError" :title="importError" type="error" :closable="false" show-icon data-testid="design-import-error" />
+      <template #footer>
+        <el-button @click="importVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="importing"
+          :disabled="!importPayload"
+          data-testid="design-import-submit"
+          @click="submitImport"
+        >
+          导入为新草稿
         </el-button>
       </template>
     </el-dialog>
@@ -284,5 +406,28 @@ function openRow(row: unknown): void {
   color: var(--mw-muted);
   font-size: 12px;
   line-height: 1.6;
+}
+
+.design-import-hint {
+  margin: 0 0 12px;
+}
+
+.design-import-file {
+  display: block;
+  width: 100%;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.design-import-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--mw-border);
+  border-radius: 6px;
+  background: var(--mw-bg);
 }
 </style>

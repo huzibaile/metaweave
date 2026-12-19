@@ -18,6 +18,8 @@ type DesignDraftService interface {
 	Delete(ctx context.Context, actor, id string) error
 	TouchPresence(ctx context.Context, actor, id string) (domaindesign.Draft, error)
 	ReleasePresence(ctx context.Context, actor, id string) error
+	Export(ctx context.Context, actor, id string) (appdesign.ExportEnvelope, error)
+	Import(ctx context.Context, actor string, input appdesign.ImportInput) (domaindesign.Draft, error)
 }
 
 // registerDesignDraftRoutes 注册设计草稿端点；未配置服务时不注册。
@@ -32,6 +34,8 @@ func (h *Handler) registerDesignDraftRoutes() {
 	h.router.HandleFunc("DELETE /design/drafts/{id}", h.deleteDesignDraft)
 	h.router.HandleFunc("POST /design/drafts/{id}/presence", h.touchDesignPresence)
 	h.router.HandleFunc("DELETE /design/drafts/{id}/presence", h.releaseDesignPresence)
+	h.router.HandleFunc("GET /design/drafts/{id}/export", h.exportDesignDraft)
+	h.router.HandleFunc("POST /design/drafts/import", h.importDesignDraft)
 }
 
 func mapDesignDraftError(w http.ResponseWriter, err error) {
@@ -135,4 +139,30 @@ func (h *Handler) releaseDesignPresence(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// exportDesignDraft 下载可移植 JSON 文档（仅读权限；不含服务端元数据）。
+func (h *Handler) exportDesignDraft(w http.ResponseWriter, r *http.Request) {
+	envelope, err := h.designDrafts.Export(r.Context(), actor(r), r.PathValue("id"))
+	if err != nil {
+		mapDesignDraftError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, envelope)
+}
+
+// importDesignDraft 从导出文档创建新草稿（写权限；忽略请求中的任何服务端派生字段）。
+func (h *Handler) importDesignDraft(w http.ResponseWriter, r *http.Request) {
+	var req appdesign.ImportInput
+	if !decodeOrFail(w, r, &req) {
+		return
+	}
+	draft, err := h.designDrafts.Import(r.Context(), actor(r), appdesign.ImportInput{
+		Format: req.Format, Kind: req.Kind, Name: req.Name, Definition: req.Definition,
+	})
+	if err != nil {
+		mapDesignDraftError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, draft)
 }

@@ -1,5 +1,13 @@
-import { expect, test, type Page } from '@playwright/test'
+import { Buffer } from 'node:buffer'
+import { expect, test, type Download, type Page } from '@playwright/test'
 import { login, state, uniqueSuffix } from './support'
+
+async function readDownload(download: Download): Promise<string> {
+  const stream = await download.createReadStream()
+  const chunks: Buffer[] = []
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk))
+  return Buffer.concat(chunks).toString('utf8')
+}
 
 async function openDesign(page: Page): Promise<void> {
   await page.getByRole('link', { name: '设计工作台' }).click()
@@ -211,6 +219,8 @@ test.describe('真实后端 · DEF-034 设计工作台', () => {
     await expect(readerPage.getByTestId('design-readonly-tag').first()).toBeVisible()
     await expect(readerPage.getByTestId('new-metadata-design')).toHaveCount(0)
     await expect(readerPage.getByTestId('new-workflow-design')).toHaveCount(0)
+    // design.read 可导出草稿文件，但不能导入（导入会新建草稿，需要 design.write）。
+    await expect(readerPage.getByTestId('design-import-open')).toHaveCount(0)
     const row = readerPage.locator('.el-table__row', { hasText: designName })
     await expect(row).toBeVisible()
     await row.getByRole('button', { name: '打开编辑器' }).click()
@@ -223,5 +233,87 @@ test.describe('真实后端 · DEF-034 设计工作台', () => {
     await expect(readerPage.getByTestId('design-delete')).toHaveCount(0)
     await expect(readerPage.getByTestId('design-presence')).toHaveCount(0)
     await readerContext.close()
+  })
+
+  test('草稿导出为 JSON → 非法文件被拦截 → 导入为新草稿（r1，不覆盖原稿）', async ({ page, request }) => {
+    const suffix = uniqueSuffix()
+    const designName = `E2E 导入导出 ${suffix}`
+    const definition = {
+      namespace: `e2e_transfer_${suffix}`,
+      name: '导入导出验收包',
+      kind: 'application',
+      version: '1.0.0',
+      resources: [{ logicalId: 'order', name: 'order', label: '订单' }],
+    }
+    const created = await request.post(`${state.baseUrl}/api/v1/design/drafts`, {
+      headers: { authorization: `Bearer ${state.token}` },
+      data: { kind: 'metadata', name: designName, definition },
+    })
+    expect(created.status()).toBe(201)
+    const original = (await created.json()) as { id: string; revision: number }
+
+    await login(page)
+    await openDesign(page)
+    const row = page.locator('.el-table__row', { hasText: designName })
+    await expect(row).toBeVisible()
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      row.getByTestId('design-export-row').click(),
+    ])
+    expect(download.suggestedFilename()).toBe(`${designName}.design.json`)
+    const exportedText = await readDownload(download)
+    const exported = JSON.parse(exportedText) as Record<string, unknown>
+    expect(exported).toEqual({ format: 'metaweave.design-draft.v1', kind: 'metadata', name: designName, definition })
+    // 导出文件为稳定 2 空格缩进并以换行结尾，可重复作为导入输入。
+    expect(exportedText).toBe(`${JSON.stringify(exported, null, 2)}\n`)
+
+    await page.getByTestId('design-import-open').click()
+    const dialog = page.getByRole('dialog', { name: '导入设计草稿' })
+    await expect(dialog).toBeVisible()
+    const input = dialog.getByTestId('design-import-file')
+    await input.setInputFiles({
+      name: 'invalid.design.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ format: 'other.format', kind: 'metadata', name: '坏文件', definition: {} })),
+    })
+    await expect(page.getByTestId('design-import-error')).toBeVisible()
+    await expect(page.getByTestId('design-import-submit')).toBeDisabled()
+
+    const copyName = `${designName} 副本`
+    await input.setInputFiles({
+      name: 'copy.design.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ ...exported, name: copyName, id: 'ignored-id', revision: 99 })),
+    })
+    await expect(page.getByTestId('design-import-preview')).toContainText(copyName)
+    await expect(page.getByTestId('design-import-error')).toHaveCount(0)
+    await page.getByTestId('design-import-submit').click()
+    await expect(page).toHaveURL(/\/app\/design\/[0-9a-f-]+$/)
+    const importedId = page.url().split('/').pop() ?? ''
+    expect(importedId).not.toBe(original.id)
+    await expect(page.getByTestId('design-presence')).toBeVisible()
+
+    const headers = { authorization: `Bearer ${state.token}` }
+    const originalResp = await request.get(`${state.baseUrl}/api/v1/design/drafts/${original.id}`, { headers })
+    expect(originalResp.status()).toBe(200)
+    const originalAfter = (await originalResp.json()) as { name: string; revision: number; definition: unknown }
+    expect(originalAfter.name).toBe(designName)
+    expect(originalAfter.revision).toBe(original.revision)
+    expect(originalAfter.definition).toEqual(definition)
+
+    const importedResp = await request.get(`${state.baseUrl}/api/v1/design/drafts/${importedId}`, { headers })
+    expect(importedResp.status()).toBe(200)
+    const imported = (await importedResp.json()) as {
+      name: string
+      revision: number
+      definition: unknown
+      createdBy: string
+      updatedBy: string
+    }
+    expect(imported.name).toBe(copyName)
+    expect(imported.revision).toBe(1)
+    expect(imported.definition).toEqual(definition)
+    expect(imported.createdBy).toBe(state.principal.id)
+    expect(imported.updatedBy).toBe(state.principal.id)
   })
 })

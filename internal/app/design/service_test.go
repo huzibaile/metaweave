@@ -603,3 +603,104 @@ func TestAuditRecordsDesignActions(t *testing.T) {
 		t.Fatalf("audit failure should not fail create: %v", err)
 	}
 }
+
+func TestExportImportRoundTripAndValidation(t *testing.T) {
+	repo := newFakeRepo()
+	audits := &fakeAudit{}
+	svc := newTestService(repo, WithAuditWriter(audits))
+	ctx := context.Background()
+	created, err := svc.Create(ctx, actorA, CreateInput{Kind: domain.KindMetadata, Name: "导出源", Definition: testDefinition()})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	exported, err := svc.Export(ctx, actorA, created.ID)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if exported.Format != ExportFormat || exported.Kind != domain.KindMetadata || exported.Name != "导出源" {
+		t.Fatalf("unexpected export envelope: %+v", exported)
+	}
+	if exported.Definition["namespace"] != "design_demo" {
+		t.Fatalf("export definition lost: %+v", exported.Definition)
+	}
+
+	// 导入总是创建新草稿：新 ID、修订号 1、导入人归属，原草稿不变。
+	imported, err := svc.Import(ctx, actorB, ImportInput{
+		Format: exported.Format, Kind: exported.Kind, Name: "  导入副本  ", Definition: exported.Definition,
+	})
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if imported.ID == created.ID || imported.Revision != 1 || imported.Name != "导入副本" {
+		t.Fatalf("import should create fresh draft: %+v", imported)
+	}
+	if imported.CreatedBy != actorB || imported.UpdatedBy != actorB {
+		t.Fatalf("import ownership wrong: %+v", imported)
+	}
+	original, _ := repo.Get(ctx, created.ID)
+	if original == nil || original.Name != "导出源" || original.Revision != 1 {
+		t.Fatalf("original draft mutated: %+v", original)
+	}
+	listed, _ := repo.List(ctx, "")
+	if len(listed) != 2 {
+		t.Fatalf("want 2 drafts after import, got %d", len(listed))
+	}
+	var importAudit *audit.Record
+	for i := range audits.records {
+		if audits.records[i].Action == "design.draft.import" {
+			importAudit = &audits.records[i]
+		}
+	}
+	if importAudit == nil || importAudit.ResourceID != imported.ID || importAudit.PrincipalID != actorB {
+		t.Fatalf("import audit missing: %+v", audits.records)
+	}
+	if importAudit.After["kind"] != "metadata" || importAudit.After["name"] != "导入副本" || importAudit.After["revision"] != 1 {
+		t.Fatalf("import audit after: %+v", importAudit.After)
+	}
+
+	// 格式、类型、名称与定义校验。
+	bad := []ImportInput{
+		{Format: "other.v2", Kind: domain.KindMetadata, Name: "x", Definition: testDefinition()},
+		{Format: ExportFormat, Kind: "bogus", Name: "x", Definition: testDefinition()},
+		{Format: ExportFormat, Kind: domain.KindMetadata, Name: "  ", Definition: testDefinition()},
+		{Format: ExportFormat, Kind: domain.KindMetadata, Name: "x", Definition: nil},
+	}
+	for i, input := range bad {
+		if _, err := svc.Import(ctx, actorA, input); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("bad import %d: want ErrInvalid, got %v", i, err)
+		}
+	}
+	if _, err := svc.Export(ctx, actorA, "missing"); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("missing export: want ErrNotFound, got %v", err)
+	}
+
+	// 权限：只读可导出不可导入；只写不可导出；兼容别名可导入导出。
+	setup := func(allow map[string]bool) *Service {
+		r := newFakeRepo()
+		if err := r.Create(ctx, domain.Draft{ID: "d1", Kind: domain.KindMetadata, Name: "seed", Definition: testDefinition(), Revision: 1, CreatedBy: actorA, UpdatedBy: actorA}); err != nil {
+			t.Fatal(err)
+		}
+		return newTestService(r, WithAuthorizer(&fakeAuthorizer{allow: allow}))
+	}
+	reader := setup(map[string]bool{PermissionRead: true})
+	if _, err := reader.Export(ctx, actorA, "d1"); err != nil {
+		t.Fatalf("reader export: %v", err)
+	}
+	if _, err := reader.Import(ctx, actorA, ImportInput{Format: ExportFormat, Kind: domain.KindMetadata, Name: "x", Definition: testDefinition()}); !errors.Is(err, domain.ErrForbidden) {
+		t.Errorf("reader import: want forbidden, got %v", err)
+	}
+	writer := setup(map[string]bool{PermissionWrite: true})
+	if _, err := writer.Export(ctx, actorA, "d1"); !errors.Is(err, domain.ErrForbidden) {
+		t.Errorf("writer export: want forbidden, got %v", err)
+	}
+	if _, err := writer.Import(ctx, actorA, ImportInput{Format: ExportFormat, Kind: domain.KindWorkflow, Name: "x", Definition: map[string]any{}}); err != nil {
+		t.Fatalf("writer import: %v", err)
+	}
+	legacy := setup(map[string]bool{PermissionManage: true})
+	if _, err := legacy.Export(ctx, actorA, "d1"); err != nil {
+		t.Fatalf("legacy export: %v", err)
+	}
+	if _, err := legacy.Import(ctx, actorA, ImportInput{Format: ExportFormat, Kind: domain.KindMetadata, Name: "x", Definition: testDefinition()}); err != nil {
+		t.Fatalf("legacy import: %v", err)
+	}
+}

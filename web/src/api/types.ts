@@ -286,6 +286,14 @@ export interface DesignEditor {
   lastSeenAt: string
 }
 
+/** 可移植设计草稿导出/导入文档（不含 id、修订号、归属与在线状态等服务器字段）。 */
+export interface DesignDraftExport {
+  format: 'metaweave.design-draft.v1'
+  kind: DesignKind
+  name: string
+  definition: Record<string, unknown>
+}
+
 export interface DesignDraft {
   id: string
   kind: DesignKind
