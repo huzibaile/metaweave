@@ -40,6 +40,30 @@ function addTransition(): void {
 function removeTransition(index: number): void {
   model.value.transitions.splice(index, 1)
 }
+
+function onSignModeChange(state: { code: string; signMode?: string; signers?: string[] }): void {
+  if (state.signMode !== 'all') {
+    state.signers = []
+    for (const transition of model.value.transitions) {
+      if (transition.from === state.code) transition.veto = false
+    }
+  }
+}
+
+function onFinalChange(state: { final: boolean; signMode?: string; signers?: string[] }): void {
+  if (state.final && state.signMode === 'all') {
+    state.signMode = 'single'
+    state.signers = []
+  }
+}
+
+function transitionFromCountersign(from: string): boolean {
+  return model.value.states.some((state) => state.code === from && state.signMode === 'all' && !state.final)
+}
+
+function onTransitionFromChange(transition: { from: string; veto?: boolean }): void {
+  if (!transitionFromCountersign(transition.from)) transition.veto = false
+}
 </script>
 
 <template>
@@ -158,7 +182,42 @@ function removeTransition(index: number): void {
             />
           </label>
         </div>
-        <el-checkbox v-model="state.final" :disabled="disabled">终态（进入后流程结束，不可再流转）</el-checkbox>
+        <div class="design-grid design-grid-4 mt-12">
+          <label class="design-item">
+            <span class="design-label">签核模式 signMode</span>
+            <el-select
+              v-model="state.signMode"
+              :disabled="state.final"
+              :aria-label="`签核模式 ${index + 1}`"
+              @change="onSignModeChange(state)"
+            >
+              <el-option label="单人处理 single" value="single" />
+              <el-option label="全员会签 all" value="all" />
+            </el-select>
+          </label>
+          <label class="design-item">
+            <span class="design-label">会签人 signers（用户 ID，回车添加）</span>
+            <el-select
+              v-model="state.signers"
+              :disabled="state.signMode !== 'all' || state.final"
+              :aria-label="`会签人 ${index + 1}`"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              :reserve-keyword="false"
+              placeholder="如 alice、bob；需与待办权限对应"
+            >
+              <el-option v-for="signer in state.signers" :key="signer" :label="signer" :value="signer" />
+            </el-select>
+          </label>
+        </div>
+        <p v-if="state.signMode === 'all'" class="design-hint">
+          全员会签：需填写待办权限与至少一名会签人（不可重复），全部指定会签人通过后才流转；任一否决（veto）流转直接结束。终态不可设置会签。
+        </p>
+        <el-checkbox v-model="state.final" :disabled="disabled" @change="onFinalChange(state)">
+          终态（进入后流程结束，不可再流转）
+        </el-checkbox>
       </div>
     </div>
 
@@ -202,6 +261,7 @@ function removeTransition(index: number): void {
               allow-create
               default-first-option
               placeholder="状态编码"
+              @change="onTransitionFromChange(transition)"
             >
               <el-option v-for="code in stateCodeOptions" :key="code" :label="code" :value="code" />
             </el-select>
@@ -228,6 +288,12 @@ function removeTransition(index: number): void {
             />
           </label>
         </div>
+        <el-checkbox
+          v-model="transition.veto"
+          :disabled="disabled || !transitionFromCountersign(transition.from)"
+        >
+          否决流转 veto（仅会签状态可用：任一有权限会签人触发即直接完成流转，不等待全员）
+        </el-checkbox>
       </div>
     </div>
   </fieldset>

@@ -150,10 +150,45 @@ const stateMismatch = computed(
     detail.instance!.currentState !== detail.task!.state,
 )
 
+const isCountersign = computed(
+  () => stateMeta.value?.signMode === 'all' || detail.task?.signMode === 'all',
+)
+const iAmSigner = computed(
+  () => Boolean(auth.principalId) && (detail.task?.signers ?? []).includes(auth.principalId ?? ''),
+)
+const mySignoff = computed(
+  () => (detail.task?.signoffs ?? []).find((item) => item.signerId === auth.principalId) ?? null,
+)
+
+function approvedCount(task: WorkflowTask): number {
+  const approved = new Set(
+    (task.signoffs ?? []).filter((item) => item.decision === 'approve').map((item) => item.signerId),
+  )
+  return (task.signers ?? []).filter((signer) => approved.has(signer)).length
+}
+
+function signerState(task: WorkflowTask, signer: string): string {
+  const signoff = (task.signoffs ?? []).find((item) => item.signerId === signer)
+  if (!signoff) return '待签'
+  return signoff.decision === 'veto' ? '已否决' : '已同意'
+}
+
+function signersSummary(task: WorkflowTask): string {
+  return (task.signers ?? [])
+    .map((signer) => `${signer}（${signerState(task, signer)}）`)
+    .join('、')
+}
+
 const availableTransitions = computed(() => {
   const inst = detail.instance
   const def = definition.value
   if (!inst || !def) return []
+  if (isCountersign.value) {
+    // 会签状态只允许指定会签人操作，且同一会签人提交一次意见后不再重复提交。
+    const me = auth.principalId ?? ''
+    if (!me || !(detail.task?.signers ?? []).includes(me)) return []
+    if ((detail.task?.signoffs ?? []).some((item) => item.signerId === me)) return []
+  }
   return def.transitions.filter((tr) => {
     if (tr.from !== inst.currentState) return false
     if (!tr.permission) return true
@@ -226,9 +261,18 @@ async function doTransition(action: string): Promise<void> {
   const task = detail.task
   const inst = detail.instance
   if (!task || !inst) return
+  const countersign = isCountersign.value
+  const veto = definition.value?.transitions.some(
+    (tr) => tr.action === action && tr.from === inst.currentState && tr.veto === true,
+  )
+  const confirmText = countersign
+    ? veto
+      ? `将作为会签人执行否决流转「${action}」，直接推进到「${stateNameFor(task.resourceId, definition.value?.transitions.find((tr) => tr.action === action && tr.from === inst.currentState)?.to ?? '')}」。是否继续？`
+      : `将作为会签人同意流转「${action}」。全部指定会签人通过后才会推进到下一状态；是否继续？`
+    : `将对当前状态「${currentStateLabel.value}」执行流转「${action}」。流转后不可撤销，是否继续？`
   try {
     await ElMessageBox.confirm(
-      `将对当前状态「${currentStateLabel.value}」执行流转「${action}」。流转后不可撤销，是否继续？`,
+      confirmText,
       '确认流转',
       { type: 'warning', confirmButtonText: '执行', cancelButtonText: '取消' },
     )
@@ -239,6 +283,18 @@ async function doTransition(action: string): Promise<void> {
   detail.actionError = ''
   try {
     const result = await api.transition(task.instanceId, action, newIdempotencyKey())
+    if (result.history && result.history.fromState === result.history.toState) {
+      ElMessage.success(
+        veto ? '已提交会签否决' : '已记录会签同意，等待其他会签人完成',
+      )
+      await load()
+      const refreshed = tasks.value.find((item) => item.id === task.id)
+      if (refreshed) {
+        detail.task = refreshed
+        await loadDetail(refreshed)
+      }
+      return
+    }
     const newCode = result.instance?.currentState ?? ''
     const newName = newCode ? stateNameFor(task.resourceId, newCode) : ''
     ElMessage.success(`已执行「${action}」${newCode ? `，新状态：${newName || newCode}` : ''}`)
@@ -342,6 +398,17 @@ function openDocument(task: WorkflowTask): void {
             <span class="mono">{{ row.requiredPermission }}</span>
           </template>
         </el-table-column>
+        <el-table-column label="签核方式" min-width="190">
+          <template #default="{ row }">
+            <template v-if="row.signMode === 'all'">
+              <el-tag type="warning" size="small">
+                全员会签 {{ approvedCount(row as WorkflowTask) }}/{{ row.signers?.length ?? 0 }}
+              </el-tag>
+              <div class="hint">{{ signersSummary(row as WorkflowTask) }}</div>
+            </template>
+            <el-tag v-else type="info" size="small">单人处理</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="到期 / 升级" width="190">
           <template #default="{ row }">
             <div>{{ row.dueAt ? formatDateTime(row.dueAt) : '无期限' }}</div>
@@ -410,6 +477,39 @@ function openDocument(task: WorkflowTask): void {
             title="关联文档已删除，流程实例已处置，不能再执行流转。"
           />
 
+          <template v-if="isCountersign">
+            <div class="info-banner info mt-12">
+              <b>全员会签</b>：已同意 {{ approvedCount(detail.task) }}/{{ detail.task.signers?.length ?? 0 }}，全部指定会签人通过后才推进状态；任一会签人执行否决流转则直接完成。
+              <div v-for="signer in detail.task.signers ?? []" :key="signer" class="mt-12">
+                <span class="mono">{{ signer }}</span>
+                <el-tag
+                  size="small"
+                  :type="signerState(detail.task, signer) === '已同意' ? 'success' : signerState(detail.task, signer) === '已否决' ? 'danger' : 'info'"
+                  style="margin-left: 8px"
+                >
+                  {{ signerState(detail.task, signer) }}
+                </el-tag>
+                <span v-if="signer === auth.principalId" class="hint">（当前账号）</span>
+              </div>
+            </div>
+            <el-alert
+              v-if="!iAmSigner"
+              type="warning"
+              :closable="false"
+              show-icon
+              class="mt-12"
+              title="当前账号不是该任务指定的会签人，不能提交会签意见。请切换到指定会签人账号处理。"
+            />
+            <el-alert
+              v-else-if="mySignoff"
+              type="info"
+              :closable="false"
+              show-icon
+              class="mt-12"
+              :title="`当前账号已提交会签意见「${mySignoff.decision === 'approve' ? '同意' : '否决'}」，同一会签人只能提交一次，请等待其他会签人处理。`"
+            />
+          </template>
+
           <h3 class="section-title mt-16">可执行流转</h3>
           <p v-if="!definition" class="hint">
             未找到该实例对应的工作流定义（可能缺少权限或定义已被移除），无法在此列出可用流转。
@@ -454,7 +554,10 @@ function openDocument(task: WorkflowTask): void {
               <template #default="{ row }">{{ stateNameFor(detail.task!.resourceId, row.fromState) }}</template>
             </el-table-column>
             <el-table-column label="到" min-width="140">
-              <template #default="{ row }">{{ stateNameFor(detail.task!.resourceId, row.toState) }}</template>
+              <template #default="{ row }">
+                {{ stateNameFor(detail.task!.resourceId, row.toState) }}
+                <el-tag v-if="row.fromState === row.toState" size="small" type="info">会签记录（状态未变）</el-tag>
+              </template>
             </el-table-column>
             <el-table-column label="操作人" prop="actor" width="110" />
             <el-table-column label="时间" width="160">

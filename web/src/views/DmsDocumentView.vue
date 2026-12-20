@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '@/api/api'
 import { downloadFile, fetchAuthorizedBlob, friendlyError, isForbidden } from '@/api/client'
-import type { DmsDocument, DmsVersion } from '@/api/types'
+import type { DmsDocument, DmsPreviewInfo, DmsVersion } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useDmsPermissionStore, type DmsCapability } from '@/stores/dmsPermissions'
 import {
@@ -335,6 +335,51 @@ async function downloadVersion(version: DmsVersion): Promise<void> {
   }
 }
 
+const preview = reactive({
+  visible: false,
+  loading: false,
+  error: '',
+  info: null as DmsPreviewInfo | null,
+  url: '',
+})
+
+function revokePreviewUrl(): void {
+  if (preview.url) {
+    URL.revokeObjectURL(preview.url)
+    preview.url = ''
+  }
+}
+
+function closePreview(): void {
+  preview.visible = false
+  revokePreviewUrl()
+}
+
+async function openPreview(): Promise<void> {
+  if (!doc.value) return
+  revokePreviewUrl()
+  preview.info = null
+  preview.error = ''
+  preview.loading = true
+  preview.visible = true
+  try {
+    const info = await api.getDmsPreviewMeta(docId.value)
+    preview.info = info
+    if (info.status !== 'ready') {
+      preview.error = info.reason || (info.status === 'unsupported' ? '当前格式不支持在线预览，可下载后查看。' : '预览生成失败，可稍后重试或下载原文件。')
+      return
+    }
+    const blob = await fetchAuthorizedBlob(`/dms/documents/${encId.value}/preview`)
+    preview.url = URL.createObjectURL(blob)
+  } catch (caught) {
+    preview.error = friendlyError(caught)
+  } finally {
+    preview.loading = false
+  }
+}
+
+onBeforeUnmount(revokePreviewUrl)
+
 const copyBusy = ref(false)
 
 async function copyAsNew(): Promise<void> {
@@ -430,6 +475,14 @@ function backToDms(): void {
             </p>
           </div>
           <div class="page-actions">
+            <el-button
+              v-if="doc.currentVersion >= 1"
+              type="primary"
+              :loading="preview.loading"
+              @click="openPreview"
+            >
+              在线预览
+            </el-button>
             <el-button
               v-if="doc.currentVersion >= 1"
               type="primary"
@@ -651,6 +704,27 @@ function backToDms(): void {
       <template #footer>
         <el-button @click="renameDialog.visible = false">取消</el-button>
         <el-button type="primary" :loading="renameDialog.saving" @click="submitRename">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      :model-value="preview.visible"
+      title="文档只读在线预览"
+      width="82%"
+      top="4vh"
+      destroy-on-close
+      @update:model-value="(visible: boolean) => (visible ? (preview.visible = true) : closePreview())"
+    >
+      <div class="preview-head">
+        <span v-if="preview.info">当前版本 v{{ preview.info.versionNo }} · {{ preview.info.filename }} · {{ preview.info.format.toUpperCase() }}</span>
+        <span v-if="preview.info?.cached" class="muted">（命中缓存）</span>
+      </div>
+      <div v-if="preview.loading" class="muted">正在生成预览…</div>
+      <el-alert v-else-if="preview.error" type="warning" :closable="false" show-icon :title="preview.error" />
+      <iframe v-else-if="preview.url" class="preview-frame" :src="preview.url" title="文档预览" />
+      <template #footer>
+        <span class="muted preview-note">只读预览由服务端转换，不修改文档内容，也不提供在线编辑。</span>
+        <el-button @click="closePreview">关闭</el-button>
       </template>
     </el-dialog>
   </div>

@@ -20,6 +20,8 @@ var (
 	ErrDuplicateTransition = errors.New("transition already applied with this idempotency key")
 	ErrTaskRequired        = errors.New("workflow state requires an open task")
 	ErrTaskNotFound        = errors.New("workflow task not found")
+	ErrNotSigner           = errors.New("actor is not a designated countersigner")
+	ErrAlreadySigned       = errors.New("signer has already signed this task")
 )
 
 // State 是一个工作流状态。
@@ -30,6 +32,17 @@ type State struct {
 	AssigneePermission string `json:"assigneePermission,omitempty"`
 	TimeoutMinutes     int    `json:"timeoutMinutes,omitempty"`
 	EscalatePermission string `json:"escalatePermission,omitempty"`
+	// SignMode 为空或 single 表示单人处理；all 表示指定会签人全部通过才流转。
+	SignMode string   `json:"signMode,omitempty"`
+	Signers  []string `json:"signers,omitempty"`
+}
+
+// Signoff 是并行会签任务上一位会签人的意见。
+type Signoff struct {
+	TaskID    string    `json:"taskId"`
+	SignerID  string    `json:"signerId"`
+	Decision  string    `json:"decision"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // Task 是某个实例进入待办状态后生成的一条审批任务。
@@ -44,6 +57,9 @@ type Task struct {
 	EscalatePermission string     `json:"escalatePermission,omitempty"`
 	DueAt              *time.Time `json:"dueAt,omitempty"`
 	EscalatedAt        *time.Time `json:"escalatedAt,omitempty"`
+	SignMode           string     `json:"signMode,omitempty"`
+	Signers            []string   `json:"signers,omitempty"`
+	Signoffs           []Signoff  `json:"signoffs,omitempty"`
 	CreatedAt          time.Time  `json:"createdAt"`
 	UpdatedAt          time.Time  `json:"updatedAt"`
 }
@@ -54,6 +70,8 @@ type Transition struct {
 	From       string `json:"from"`
 	To         string `json:"to"`
 	Permission string `json:"permission,omitempty"`
+	// Veto 为 true 时，会签状态下的该动作可被任一有权限会签人直接触发（如驳回）。
+	Veto bool `json:"veto,omitempty"`
 }
 
 // Definition 是为一个资源注册的工作流。
@@ -131,6 +149,36 @@ func (d Definition) Validate() error {
 		if s.EscalatePermission != "" && (s.AssigneePermission == "" || s.TimeoutMinutes == 0) {
 			return fmt.Errorf("state %q escalatePermission requires assigneePermission and timeoutMinutes", code)
 		}
+		mode := s.SignMode
+		if mode == "" {
+			mode = "single"
+		}
+		if mode != "single" && mode != "all" {
+			return fmt.Errorf("state %q signMode must be single or all", code)
+		}
+		if mode == "all" {
+			if s.Final {
+				return fmt.Errorf("final state %q cannot require countersign", code)
+			}
+			if s.AssigneePermission == "" {
+				return fmt.Errorf("state %q countersign requires assigneePermission", code)
+			}
+			if len(s.Signers) == 0 {
+				return fmt.Errorf("state %q countersign requires at least one signer", code)
+			}
+			seenSigner := map[string]struct{}{}
+			for _, signer := range s.Signers {
+				if strings.TrimSpace(signer) == "" {
+					return fmt.Errorf("state %q signer id must not be empty", code)
+				}
+				if _, dup := seenSigner[signer]; dup {
+					return fmt.Errorf("state %q has duplicate signer %q", code, signer)
+				}
+				seenSigner[signer] = struct{}{}
+			}
+		} else if len(s.Signers) > 0 {
+			return fmt.Errorf("state %q signers require signMode=all", code)
+		}
 	}
 
 	seen := make(map[string]struct{}, len(d.Transitions))
@@ -147,6 +195,15 @@ func (d Definition) Validate() error {
 		}
 		if from.Final {
 			return fmt.Errorf("final state %q cannot start transition %q", t.From, t.Action)
+		}
+		if t.Veto {
+			mode := from.SignMode
+			if mode == "" {
+				mode = "single"
+			}
+			if mode != "all" {
+				return fmt.Errorf("transition %q veto requires countersign source state", t.Action)
+			}
 		}
 		key := t.Action + "\x00" + t.From
 		if _, dup := seen[key]; dup {

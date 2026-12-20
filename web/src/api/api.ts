@@ -16,7 +16,9 @@ import type {
   AggregateResult,
   Decision,
   DmsDocument,
+  DmsDocumentLink,
   DmsNode,
+  DmsPreviewInfo,
   DmsReindexReport,
   DmsSearchHit,
   DmsTemplate,
@@ -207,6 +209,27 @@ export const api = {
 
   getDmsDocument(id: string): Promise<DmsDocument> {
     return apiRequest<DmsDocument>(`/dms/documents/${enc(id)}`)
+  },
+
+  listDmsDocumentLinks(id: string): Promise<{ links: DmsDocumentLink[] }> {
+    return apiRequest<{ links: DmsDocumentLink[] }>(`/dms/documents/${enc(id)}/links`)
+  },
+
+  getDmsPreviewMeta(id: string): Promise<DmsPreviewInfo> {
+    return apiRequest<DmsPreviewInfo>(`/dms/documents/${enc(id)}/preview/meta`)
+  },
+
+  linkDmsDocument(id: string, nodeId: string): Promise<DmsDocumentLink> {
+    return apiRequest<DmsDocumentLink>(`/dms/documents/${enc(id)}/links`, {
+      method: 'POST',
+      body: { nodeId },
+    })
+  },
+
+  unlinkDmsDocument(id: string, nodeId: string): Promise<{ unlinked: boolean }> {
+    return apiRequest<{ unlinked: boolean }>(`/dms/documents/${enc(id)}/links/${enc(nodeId)}`, {
+      method: 'DELETE',
+    })
   },
 
   renameDmsDocument(id: string, title: string): Promise<DmsDocument> {

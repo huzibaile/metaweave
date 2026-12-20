@@ -144,6 +144,27 @@ export interface DmsDocument {
   finalizedBy?: string
   finalizedAt?: string | null
   statusReason?: string
+  /** true 表示当前节点只是该文档的引用，主归属仍是 nodeId。 */
+  linked?: boolean
+}
+
+export interface DmsDocumentLink {
+  documentId: string
+  nodeId: string
+  linkedBy: string
+  linkedAt: string
+}
+
+export interface DmsPreviewInfo {
+  documentId: string
+  versionNo: number
+  sha256: string
+  status: 'ready' | 'unsupported' | 'failed' | string
+  format: string
+  filename: string
+  size: number
+  cached: boolean
+  reason?: string
 }
 
 export interface DmsVersion {
@@ -212,6 +233,9 @@ export interface WorkflowState {
   assigneePermission?: string
   timeoutMinutes?: number
   escalatePermission?: string
+  /** single=单人处理（默认），all=指定会签人全部通过才离开该状态（DEF-017）。 */
+  signMode?: 'single' | 'all'
+  signers?: string[]
 }
 
 export interface WorkflowTransition {
@@ -219,6 +243,8 @@ export interface WorkflowTransition {
   from: string
   to: string
   permission?: string
+  /** 会签状态下的否决权：任一有权限会签人可触发并直接完成流转。 */
+  veto?: boolean
 }
 
 export interface WorkflowDefinition {
@@ -268,8 +294,18 @@ export interface WorkflowTask {
   escalatePermission?: string
   dueAt?: string | null
   escalatedAt?: string | null
+  signMode?: 'single' | 'all'
+  signers?: string[]
+  signoffs?: Signoff[]
   createdAt: string
   updatedAt: string
+}
+
+export interface Signoff {
+  taskId: string
+  signerId: string
+  decision: 'approve' | 'veto'
+  createdAt: string
 }
 
 export interface TransitionResult {

@@ -87,6 +87,17 @@ type Document struct {
 	FinalizedAt     *time.Time `json:"finalizedAt,omitempty"`
 	StatusReason    string     `json:"statusReason"`
 	LockedByExpired bool       `json:"-"`
+	// Linked 为 true 表示该文档是当前节点的引用，主归属仍由 NodeID 指向。
+	Linked bool `json:"linked"`
+}
+
+// DocumentLink 是文档在非主归属节点上的引用（多归属）。
+// 文档本体、版本、锁与状态全局唯一，引用只影响节点下的可浏览集合。
+type DocumentLink struct {
+	DocumentID string    `json:"documentId"`
+	NodeID     string    `json:"nodeId"`
+	LinkedBy   string    `json:"linkedBy"`
+	LinkedAt   time.Time `json:"linkedAt"`
 }
 
 // Version 是一份文档的不可变版本记录。

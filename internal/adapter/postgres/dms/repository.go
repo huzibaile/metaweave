@@ -174,6 +174,89 @@ func (r *Repository) ListDocuments(ctx context.Context, nodeID string) ([]domain
 	return docs, rows.Err()
 }
 
+// ListLinkedDocuments 列出通过引用挂在节点上的文档；主归属仍由文档的 node_id 决定。
+func (r *Repository) ListLinkedDocuments(ctx context.Context, nodeID string) ([]domain.Document, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT d.id, d.node_id, d.doc_type, d.title, COALESCE(d.template_id, ''), d.current_version_no, d.state,
+		   d.locked_by, d.locked_at, d.lock_expires_at, d.created_by, d.created_at, d.updated_at,
+		   d.finalized_by, d.finalized_at, d.status_reason
+		 FROM dms_document_link l
+		 JOIN dms_document d ON d.id = l.document_id
+		 WHERE l.node_id=$1 ORDER BY l.linked_at, d.title`, nodeID)
+	if err != nil {
+		return nil, fmt.Errorf("list linked dms documents: %w", err)
+	}
+	defer rows.Close()
+	docs := make([]domain.Document, 0)
+	for rows.Next() {
+		doc, err := scanDocument(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan linked dms document: %w", err)
+		}
+		doc.Linked = true
+		docs = append(docs, *doc)
+	}
+	return docs, rows.Err()
+}
+
+// CreateDocumentLink 新增文档到目标节点的引用。
+func (r *Repository) CreateDocumentLink(ctx context.Context, link *domain.DocumentLink) error {
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`INSERT INTO dms_document_link (document_id, node_id, linked_by, linked_at)
+		 VALUES ($1, $2, $3, $4)`,
+		link.DocumentID, link.NodeID, link.LinkedBy, link.LinkedAt)
+	if err != nil {
+		if pgerr.IsUniqueViolation(err, "dms_document_link_pkey") {
+			return domain.ErrConflict
+		}
+		return fmt.Errorf("create dms document link: %w", err)
+	}
+	return nil
+}
+
+// DeleteDocumentLink 移除文档引用。
+func (r *Repository) DeleteDocumentLink(ctx context.Context, documentID, nodeID string) error {
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`DELETE FROM dms_document_link WHERE document_id=$1 AND node_id=$2`, documentID, nodeID)
+	if err != nil {
+		return fmt.Errorf("delete dms document link: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// ListDocumentLinks 列出文档的全部引用节点。
+func (r *Repository) ListDocumentLinks(ctx context.Context, documentID string) ([]domain.DocumentLink, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT document_id, node_id, linked_by, linked_at
+		 FROM dms_document_link WHERE document_id=$1 ORDER BY linked_at, node_id`, documentID)
+	if err != nil {
+		return nil, fmt.Errorf("list dms document links: %w", err)
+	}
+	defer rows.Close()
+	links := make([]domain.DocumentLink, 0)
+	for rows.Next() {
+		var link domain.DocumentLink
+		if err := rows.Scan(&link.DocumentID, &link.NodeID, &link.LinkedBy, &link.LinkedAt); err != nil {
+			return nil, fmt.Errorf("scan dms document link: %w", err)
+		}
+		links = append(links, link)
+	}
+	return links, rows.Err()
+}
+
+// CountDocumentLinksByNode 统计指向该节点的引用数量。
+func (r *Repository) CountDocumentLinksByNode(ctx context.Context, nodeID string) (int, error) {
+	var count int
+	if err := dbtx.From(ctx, r.pool).QueryRow(ctx,
+		`SELECT count(*) FROM dms_document_link WHERE node_id=$1`, nodeID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count dms document links: %w", err)
+	}
+	return count, nil
+}
+
 // SaveDocument 更新文档可变字段。
 func (r *Repository) SaveDocument(ctx context.Context, doc *domain.Document) error {
 	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,

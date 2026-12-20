@@ -92,10 +92,21 @@ function validWorkflow(): WorkflowDefinitionDraft {
         assigneePermission: 'document.update',
         timeoutMinutes: 60,
         escalatePermission: 'document.admin',
+        signMode: 'single',
+        signers: [],
       },
-      { code: 'done', name: '完成', final: true, assigneePermission: '', timeoutMinutes: 0, escalatePermission: '' },
+      {
+        code: 'done',
+        name: '完成',
+        final: true,
+        assigneePermission: '',
+        timeoutMinutes: 0,
+        escalatePermission: '',
+        signMode: 'single',
+        signers: [],
+      },
     ],
-    transitions: [{ action: 'complete', from: 'draft', to: 'done', permission: 'document.update' }],
+    transitions: [{ action: 'complete', from: 'draft', to: 'done', permission: 'document.update', veto: false }],
   }
 }
 
@@ -165,6 +176,28 @@ describe('流程设计校验', () => {
     const def = validWorkflow()
     def.transitions.push({ action: 'complete', from: 'draft', to: 'done', permission: '' })
     expect(validateWorkflowDefinition(def).some((e) => e.includes('动作 complete 重复'))).toBe(true)
+  })
+
+  it('全员会签需待办权限与去重会签人，否决仅限会签起始状态', () => {
+    const def = validWorkflow()
+    def.states[0].signMode = 'all'
+    def.states[0].signers = ['alice', 'alice', '']
+    def.transitions[0].veto = true
+    const errors = validateWorkflowDefinition(def)
+    expect(errors.some((e) => e.includes('会签人 alice 重复'))).toBe(true)
+    expect(errors.some((e) => e.includes('会签人用户 ID 不能为空'))).toBe(true)
+    def.states[0].assigneePermission = ''
+    expect(validateWorkflowDefinition(def).some((e) => e.includes('必须填写待办权限'))).toBe(true)
+    // 会签两要素齐全且起始状态为 all 时合法。
+    const okDef = validWorkflow()
+    okDef.states[0].signMode = 'all'
+    okDef.states[0].signers = ['alice', 'bob']
+    okDef.transitions[0].veto = true
+    expect(validateWorkflowDefinition(okDef)).toEqual([])
+    // 单人状态上的否决流转被拒绝。
+    const badVeto = validWorkflow()
+    badVeto.transitions[0].veto = true
+    expect(validateWorkflowDefinition(badVeto).some((e) => e.includes('否决流转 veto'))).toBe(true)
   })
 })
 

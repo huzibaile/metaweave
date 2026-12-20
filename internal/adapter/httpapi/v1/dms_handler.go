@@ -23,6 +23,9 @@ type DMSService interface {
 	CreateDocument(ctx context.Context, in appdms.CreateDocumentInput) (*domaindms.Document, error)
 	GetDocument(ctx context.Context, docID, principalID string) (*domaindms.Document, error)
 	ListDocuments(ctx context.Context, nodeID, principalID string) ([]domaindms.Document, error)
+	LinkDocument(ctx context.Context, docID, nodeID, actor string) (*domaindms.DocumentLink, error)
+	UnlinkDocument(ctx context.Context, docID, nodeID, actor string) error
+	ListDocumentLinks(ctx context.Context, docID, principalID string) ([]domaindms.DocumentLink, error)
 	RenameDocument(ctx context.Context, docID, title, actor string) (*domaindms.Document, error)
 	UploadVersion(ctx context.Context, docID string, in appdms.UploadVersionInput) (*domaindms.Version, error)
 	ListVersions(ctx context.Context, docID, principalID string) ([]domaindms.Version, error)
@@ -52,6 +55,9 @@ func (h *Handler) registerDMSRoutes() {
 	h.router.HandleFunc("POST /dms/documents", h.createDMSDocument)
 	h.router.HandleFunc("GET /dms/documents/{id}", h.getDMSDocument)
 	h.router.HandleFunc("PATCH /dms/documents/{id}", h.renameDMSDocument)
+	h.router.HandleFunc("GET /dms/documents/{id}/links", h.listDMSDocumentLinks)
+	h.router.HandleFunc("POST /dms/documents/{id}/links", h.linkDMSDocument)
+	h.router.HandleFunc("DELETE /dms/documents/{id}/links/{nodeId}", h.unlinkDMSDocument)
 	h.router.HandleFunc("GET /dms/documents/{id}/download", h.downloadDMSCurrent)
 	h.router.HandleFunc("GET /dms/documents/{id}/versions", h.listDMSVersions)
 	h.router.HandleFunc("POST /dms/documents/{id}/versions", h.uploadDMSVersion)
@@ -168,6 +174,51 @@ func (h *Handler) getDMSDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, doc)
+}
+
+func (h *Handler) listDMSDocumentLinks(w http.ResponseWriter, r *http.Request) {
+	links, err := h.dms.ListDocumentLinks(r.Context(), r.PathValue("id"), actor(r))
+	if err != nil {
+		mapDMSError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"links": links})
+}
+
+func (h *Handler) linkDMSDocument(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		NodeID string `json:"nodeId"`
+	}
+	if !decodeOrFail(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.NodeID) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_input", "nodeId 不能为空")
+		return
+	}
+	link, err := h.dms.LinkDocument(r.Context(), r.PathValue("id"), req.NodeID, actorID)
+	if err != nil {
+		mapDMSError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, link)
+}
+
+func (h *Handler) unlinkDMSDocument(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	docID, nodeID := r.PathValue("id"), r.PathValue("nodeId")
+	if err := h.dms.UnlinkDocument(r.Context(), docID, nodeID, actorID); err != nil {
+		mapDMSError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"unlinked": true, "documentId": docID, "nodeId": nodeID})
 }
 
 func (h *Handler) renameDMSDocument(w http.ResponseWriter, r *http.Request) {

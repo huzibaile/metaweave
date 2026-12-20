@@ -73,6 +73,10 @@ type Services struct {
 	DesignDrafts DesignDraftService
 	// OpsAudit 记录运维接口（保留期清理、死信重放）的审计。
 	OpsAudit OpsAudit
+	// Automation 是受限 DSL 异步 Job 服务（DEF-022）；为空时不暴露端点。
+	Automation AutomationService
+	// Registry 是私有包仓库与签名制品分发服务（DEF-046）；为空时不暴露端点。
+	Registry RegistryService
 }
 
 // OpsAudit 是运维操作审计的最小接口；由审计服务实现。
@@ -102,7 +106,9 @@ type Handler struct {
 	// operationsToken 保护运维接口；为空时运维接口一律拒绝。
 	operationsToken string
 	// opsAudit 记录运维接口的请求与结果。
-	opsAudit OpsAudit
+	opsAudit   OpsAudit
+	automation AutomationService
+	registry   RegistryService
 }
 
 // Option 配置 v1 处理器。
@@ -137,6 +143,8 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 		accounts:     services.Accounts,
 		designDrafts: services.DesignDrafts,
 		opsAudit:     services.OpsAudit,
+		automation:   services.Automation,
+		registry:     services.Registry,
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -188,6 +196,18 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 
 	// 文档多版本管理端点
 	h.registerDMSRoutes()
+	// 文档只读在线预览端点（DEF-050）：应用服务未启用预览时保持端点不存在。
+	if preview, ok := h.dms.(DMSPreviewService); ok {
+		h.registerDMSPreviewRoutes(preview)
+	}
+	// 受限 DSL 异步 Job（DEF-022）
+	if h.automation != nil {
+		h.registerAutomationRoutes(h.automation)
+	}
+	// 私有包仓库与签名制品分发（DEF-046）
+	if h.registry != nil {
+		h.registerRegistryRoutes(h.registry)
+	}
 
 	// 设计工作台草稿端点（DEF-034）
 	h.registerDesignDraftRoutes()

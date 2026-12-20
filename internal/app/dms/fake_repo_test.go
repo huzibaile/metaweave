@@ -18,6 +18,7 @@ type fakeRepo struct {
 	templates map[string]*domain.Template
 	tplVers   map[string][]domain.TemplateVersion
 	indexes   map[string]*domain.DocumentIndex
+	links     map[string]domain.DocumentLink
 }
 
 func newFakeRepo() *fakeRepo {
@@ -28,6 +29,7 @@ func newFakeRepo() *fakeRepo {
 		templates: make(map[string]*domain.Template),
 		tplVers:   make(map[string][]domain.TemplateVersion),
 		indexes:   make(map[string]*domain.DocumentIndex),
+		links:     make(map[string]domain.DocumentLink),
 	}
 }
 
@@ -116,6 +118,84 @@ func (r *fakeRepo) ListDocuments(_ context.Context, nodeID string) ([]domain.Doc
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, nil
+}
+
+func linkKey(documentID, nodeID string) string { return documentID + "\x00" + nodeID }
+
+func (r *fakeRepo) ListLinkedDocuments(_ context.Context, nodeID string) ([]domain.Document, error) {
+	links := make([]domain.DocumentLink, 0)
+	for _, link := range r.links {
+		if link.NodeID == nodeID {
+			links = append(links, link)
+		}
+	}
+	sort.Slice(links, func(i, j int) bool {
+		if !links[i].LinkedAt.Equal(links[j].LinkedAt) {
+			return links[i].LinkedAt.Before(links[j].LinkedAt)
+		}
+		return links[i].DocumentID < links[j].DocumentID
+	})
+	out := make([]domain.Document, 0, len(links))
+	for _, link := range links {
+		doc, ok := r.documents[link.DocumentID]
+		if !ok {
+			continue
+		}
+		clone := *doc
+		clone.Linked = true
+		out = append(out, clone)
+	}
+	return out, nil
+}
+
+func (r *fakeRepo) CreateDocumentLink(_ context.Context, link *domain.DocumentLink) error {
+	if _, ok := r.documents[link.DocumentID]; !ok {
+		return domain.ErrNotFound
+	}
+	if _, ok := r.nodes[link.NodeID]; !ok {
+		return domain.ErrNotFound
+	}
+	key := linkKey(link.DocumentID, link.NodeID)
+	if _, exists := r.links[key]; exists {
+		return domain.ErrConflict
+	}
+	r.links[key] = *link
+	return nil
+}
+
+func (r *fakeRepo) DeleteDocumentLink(_ context.Context, documentID, nodeID string) error {
+	key := linkKey(documentID, nodeID)
+	if _, ok := r.links[key]; !ok {
+		return domain.ErrNotFound
+	}
+	delete(r.links, key)
+	return nil
+}
+
+func (r *fakeRepo) ListDocumentLinks(_ context.Context, documentID string) ([]domain.DocumentLink, error) {
+	out := make([]domain.DocumentLink, 0)
+	for _, link := range r.links {
+		if link.DocumentID == documentID {
+			out = append(out, link)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].LinkedAt.Equal(out[j].LinkedAt) {
+			return out[i].LinkedAt.Before(out[j].LinkedAt)
+		}
+		return out[i].NodeID < out[j].NodeID
+	})
+	return out, nil
+}
+
+func (r *fakeRepo) CountDocumentLinksByNode(_ context.Context, nodeID string) (int, error) {
+	count := 0
+	for _, link := range r.links {
+		if link.NodeID == nodeID {
+			count++
+		}
+	}
+	return count, nil
 }
 
 func (r *fakeRepo) SaveDocument(_ context.Context, doc *domain.Document) error {

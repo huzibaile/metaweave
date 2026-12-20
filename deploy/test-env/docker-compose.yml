@@ -1,0 +1,158 @@
+# MetaWeave 托管测试环境可选形态：Docker Compose（单机、非 root、只读根文件系统）。
+#
+# 用法（在仓库根目录）：
+#   cp deploy/test-env/docker-compose.env.example deploy/test-env/.env.compose
+#   # 编辑 deploy/test-env/.env.compose，替换所有 CHANGE_ME_*（密码只用 [A-Za-z0-9_-]）
+#   chmod 600 deploy/test-env/.env.compose
+#   docker compose --env-file deploy/test-env/.env.compose \
+#     -f deploy/test-env/docker-compose.yml up -d --build
+#   curl -fsS http://127.0.0.1:18080/readyz
+#
+# 隔离边界：独立 compose project、独立网络（backend internal）、独立 named volume、
+# 独立 postgres:17 容器；不发布 5432，不复用旧 metaweave-postgres / metaweave-pgdata，
+# 不改动宿主 55432 或 5432 上的任何既有数据库。本机 macOS 仅做静态校验，未执行 compose。
+name: metaweave-test-env
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    user: "999:999"
+    read_only: true
+    environment:
+      POSTGRES_USER: metaweave_admin
+      POSTGRES_PASSWORD: ${METAWEAVE_DB_ADMIN_PASSWORD:?set in .env.compose}
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+      METAWEAVE_APP_PASSWORD: ${METAWEAVE_APP_PASSWORD:?set in .env.compose}
+      METAWEAVE_MIGRATE_PASSWORD: ${METAWEAVE_MIGRATE_PASSWORD:?set in .env.compose}
+    command:
+      - postgres
+      - -c
+      - listen_addresses=*
+      - -c
+      - port=5432
+      - -c
+      - max_connections=80
+      - -c
+      - superuser_reserved_connections=3
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - idle_in_transaction_session_timeout=60s
+      - -c
+      - idle_session_timeout=15min
+      - -c
+      - lock_timeout=15s
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - password_encryption=scram-sha-256
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker-postgres-init:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+      - /var/run/postgresql:rw,noexec,nosuid,nodev,size=16m,uid=999,gid=999,mode=0750
+    networks:
+      - backend
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1536m
+    mem_reservation: 1g
+    memswap_limit: 1536m
+    cpus: 1.5
+    pids_limit: 256
+    ulimits:
+      nofile:
+        soft: 4096
+        hard: 4096
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U metaweave_admin -d postgres"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+        compress: "true"
+
+  app:
+    build:
+      context: ../..
+      dockerfile: deploy/test-env/Dockerfile.hosted
+    image: metaweave-hosted:local
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    init: true
+    env_file:
+      - .env.compose
+    environment:
+      METAWEAVE_HTTP_ADDR: "0.0.0.0:8080"
+      METAWEAVE_DMS_BLOB_DIR: /var/lib/metaweave/blobs
+      TMPDIR: /var/lib/metaweave/tmp
+      METAWEAVE_DATABASE_URL: "postgresql://metaweave_app:${METAWEAVE_APP_PASSWORD:?set in .env.compose}@postgres:5432/metaweave_web_e2e?sslmode=disable"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${METAWEAVE_HTTP_BIND:-127.0.0.1}:${METAWEAVE_HTTP_PORT:-18080}:8080"
+    volumes:
+      - metaweave-blobs:/var/lib/metaweave/blobs
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+      - /var/lib/metaweave/tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700
+    networks:
+      - backend
+      - edge
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    mem_reservation: 768m
+    memswap_limit: 1g
+    cpus: 1.5
+    pids_limit: 256
+    ulimits:
+      nofile:
+        soft: 4096
+        hard: 4096
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "http://127.0.0.1:8080/readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+        compress: "true"
+
+networks:
+  backend:
+    internal: true
+  edge:
+    driver: bridge
+
+volumes:
+  postgres-data:
+    name: metaweave-test-env-postgres-data
+  metaweave-blobs:
+    name: metaweave-test-env-blobs

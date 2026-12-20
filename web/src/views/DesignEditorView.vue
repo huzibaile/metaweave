@@ -58,6 +58,16 @@ const deleting = ref(false)
 // 多人协作：在线协作者（不排他，每人一行在线状态）、服务端已有更新的修订、冲突处理对话框。
 const editors = ref<DesignEditor[]>([])
 const presenceError = ref('')
+// DEF-034 离线口径：不做 CRDT/OT 与离线合并，也不缓存未保存草稿到浏览器存储；
+// 断网期间编辑器只读，未保存内容仅留在当前页面内存中，恢复网络后按 revision 乐观锁继续保存或走冲突处理。
+const online = ref(typeof navigator === 'undefined' ? true : navigator.onLine !== false)
+function handleOffline(): void {
+  online.value = false
+  cancelAutoSave()
+}
+function handleOnline(): void {
+  online.value = true
+}
 const remoteRevision = ref<number | null>(null)
 const conflictOpen = ref(false)
 const conflictLatest = ref<DesignDraft | null>(null)
@@ -88,7 +98,7 @@ const dirty = computed(() => {
 const validationErrors = computed(() => validateDefinition(kind.value, currentDefinition.value))
 // 多人协作：design.write 持有者都可编辑（design.manage 为兼容别名），不设排他租约（ADR-058）。
 const canEdit = computed(
-  () => permissions.value.write && !loading.value && !!draft.value && !loadError.value,
+  () => permissions.value.write && online.value && !loading.value && !!draft.value && !loadError.value,
 )
 // 「保存并发布」按钮入口需 design.publish；发布数据面仍按既有元数据/流程注册权限把关。
 const canPublish = computed(() => permissions.value.publish && canEdit.value)
@@ -548,6 +558,8 @@ watch(draftId, async (next, previous) => {
 
 onMounted(() => {
   window.addEventListener('pagehide', releaseOnPageHide)
+  window.addEventListener('offline', handleOffline)
+  window.addEventListener('online', handleOnline)
   void loadAndEnter()
 })
 
@@ -558,6 +570,8 @@ onBeforeRouteLeave(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('pagehide', releaseOnPageHide)
+  window.removeEventListener('offline', handleOffline)
+  window.removeEventListener('online', handleOnline)
   cancelAutoSave()
   void leavePresence()
 })
@@ -640,6 +654,19 @@ onBeforeUnmount(() => {
         data-testid="design-readonly-hint"
         title="当前账号只有设计工作台查看权限（design.read）：可查看草稿内容，不能编辑、保存或发布，也不参与在线协作。"
       />
+
+      <el-alert
+        v-if="!online"
+        type="warning"
+        :closable="false"
+        show-icon
+        data-testid="design-offline-hint"
+        title="网络已断开：编辑器进入只读离线状态。"
+      >
+        <template #default>
+          当前版本采用在线整稿协作（revision 乐观锁 + 在线状态），不做 CRDT/OT 逐键同步，也不支持离线草稿合并：断网期间不能编辑、保存或发布，未保存修改只保留在本页内存且不写入浏览器缓存；恢复网络后若他人已保存新版本，保存会提示冲突，由你选择加载最新内容或覆盖保存。
+        </template>
+      </el-alert>
 
       <el-alert
         v-if="!loading && permissions.write"

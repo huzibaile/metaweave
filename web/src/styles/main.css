@@ -679,3 +679,20 @@ code {
   line-height: 1.6;
   word-break: break-word;
 }
+
+.preview-head {
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.preview-frame {
+  width: 100%;
+  height: 72vh;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+}
+.preview-note {
+  margin-right: 12px;
+  font-size: 12px;
+}

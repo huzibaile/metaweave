@@ -74,6 +74,8 @@ export interface WorkflowStateDef {
   assigneePermission: string
   timeoutMinutes: number
   escalatePermission: string
+  signMode?: string
+  signers?: string[]
 }
 
 export interface WorkflowTransitionDef {
@@ -81,6 +83,7 @@ export interface WorkflowTransitionDef {
   from: string
   to: string
   permission: string
+  veto?: boolean
 }
 
 export interface WorkflowDefinitionDraft {
@@ -141,11 +144,13 @@ export function newWorkflowState(code = ''): WorkflowStateDef {
     assigneePermission: '',
     timeoutMinutes: 0,
     escalatePermission: '',
+    signMode: 'single',
+    signers: [],
   }
 }
 
 export function newWorkflowTransition(): WorkflowTransitionDef {
-  return { action: '', from: '', to: '', permission: '' }
+  return { action: '', from: '', to: '', permission: '', veto: false }
 }
 
 export function newWorkflowDefinition(): WorkflowDefinitionDraft {
@@ -158,7 +163,7 @@ export function newWorkflowDefinition(): WorkflowDefinitionDraft {
       { ...newWorkflowState('draft'), name: '草稿' },
       { ...newWorkflowState('done'), name: '已完成', final: true },
     ],
-    transitions: [{ action: 'complete', from: 'draft', to: 'done', permission: '' }],
+    transitions: [{ action: 'complete', from: 'draft', to: 'done', permission: '', veto: false }],
   }
 }
 
@@ -236,6 +241,7 @@ export function metadataFromUnknown(raw: Record<string, unknown>): MetadataDefin
 
 function stateFromUnknown(raw: unknown): WorkflowStateDef {
   const r = asRecord(raw)
+  const signMode = asText(r.signMode)
   return {
     code: asText(r.code),
     name: asText(r.name),
@@ -243,6 +249,10 @@ function stateFromUnknown(raw: unknown): WorkflowStateDef {
     assigneePermission: asText(r.assigneePermission),
     timeoutMinutes: asNumber(r.timeoutMinutes, 0),
     escalatePermission: asText(r.escalatePermission),
+    signMode: signMode === 'all' ? 'all' : 'single',
+    signers: asArray(r.signers)
+      .map((item) => asText(item))
+      .filter((item) => item.length > 0),
   }
 }
 
@@ -253,6 +263,7 @@ function transitionFromUnknown(raw: unknown): WorkflowTransitionDef {
     from: asText(r.from),
     to: asText(r.to),
     permission: asText(r.permission),
+    veto: asBool(r.veto),
   }
 }
 
@@ -409,6 +420,24 @@ export function validateWorkflowDefinition(def: WorkflowDefinitionDraft): string
     ) {
       errors.push(`${prefix}：配置升级权限需同时填写待办权限和大于 0 的超时分钟数`)
     }
+    const signMode = state.signMode || 'single'
+    const signers = state.signers ?? []
+    if (signMode !== 'single' && signMode !== 'all') {
+      errors.push(`${prefix}：签核模式只能是 single（单人）或 all（全员会签）`)
+    } else if (signMode === 'all') {
+      if (state.final) errors.push(`${prefix}：终态不能设置全员会签`)
+      if (!state.assigneePermission.trim()) errors.push(`${prefix}：全员会签必须填写待办权限`)
+      if (signers.length === 0) errors.push(`${prefix}：全员会签至少需要一名会签人`)
+      const seenSigners = new Set<string>()
+      for (const rawSigner of signers) {
+        const signer = rawSigner.trim()
+        if (!signer) errors.push(`${prefix}：会签人用户 ID 不能为空`)
+        else if (seenSigners.has(signer)) errors.push(`${prefix}：会签人 ${signer} 重复`)
+        else seenSigners.add(signer)
+      }
+    } else if (signers.length > 0) {
+      errors.push(`${prefix}：会签人仅在签核模式为 all 时填写`)
+    }
   })
   if (def.states.length > 0 && !codes.has(def.initialState.trim())) {
     errors.push('初始状态必须是已定义的状态编码之一')
@@ -423,6 +452,9 @@ export function validateWorkflowDefinition(def: WorkflowDefinitionDraft): string
     if (!from) errors.push(`${prefix}：起始状态未定义`)
     if (!stateByCode.has(transition.to.trim())) errors.push(`${prefix}：目标状态未定义`)
     if (from?.final) errors.push(`${prefix}：终态 ${from.code} 不能作为流转起点`)
+    if (transition.veto && from && (from.signMode || 'single') !== 'all') {
+      errors.push(`${prefix}：否决流转 veto 仅可用于全员会签的起始状态`)
+    }
     const key = `${action}\u0000${transition.from.trim()}`
     if (action && from) {
       if (seen.has(key)) errors.push(`${prefix}：状态 ${from.code} 上的动作 ${action} 重复`)

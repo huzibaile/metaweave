@@ -30,6 +30,15 @@ const docs = ref<DmsDocument[]>([])
 const docLoading = ref(false)
 const docError = ref('')
 const uploaders = reactive<Record<string, string>>({})
+const linkDialog = reactive({
+  visible: false,
+  sourceNodeId: '',
+  sourceDocs: [] as DmsDocument[],
+  documentId: '',
+  loading: false,
+  saving: false,
+  error: '',
+})
 
 const docTypeFilter = ref('')
 const stateFilter = ref('')
@@ -427,6 +436,87 @@ function openDocument(doc: DmsDocument): void {
   void router.push({ name: 'dms-document', params: { id: doc.id } })
 }
 
+function nodePath(nodeId: string): string {
+  const names: string[] = []
+  const visited = new Set<string>()
+  let current = nodes.value.find((node) => node.id === nodeId)
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id)
+    names.unshift(current.name)
+    current = current.parentId ? nodes.value.find((node) => node.id === current?.parentId) : undefined
+  }
+  return names.join(' / ')
+}
+
+const linkSourceNodes = computed(() =>
+  nodes.value
+    .filter((node) => node.type !== 'space' && node.id !== selectedId.value)
+    .sort((a, b) => nodePath(a.id).localeCompare(nodePath(b.id), 'zh')),
+)
+
+async function loadLinkSourceDocs(): Promise<void> {
+  const nodeId = linkDialog.sourceNodeId
+  linkDialog.documentId = ''
+  linkDialog.sourceDocs = []
+  if (!nodeId) return
+  linkDialog.loading = true
+  linkDialog.error = ''
+  try {
+    const result = await api.listDmsDocuments(nodeId)
+    if (linkDialog.sourceNodeId !== nodeId) return
+    linkDialog.sourceDocs = (result.documents ?? []).filter((doc) => doc.nodeId !== selectedId.value)
+  } catch (caught) {
+    linkDialog.error = friendlyError(caught)
+  } finally {
+    if (linkDialog.sourceNodeId === nodeId) linkDialog.loading = false
+  }
+}
+
+function openLinkDocument(): void {
+  linkDialog.visible = true
+  linkDialog.documentId = ''
+  linkDialog.sourceDocs = []
+  linkDialog.error = ''
+  linkDialog.sourceNodeId = linkSourceNodes.value[0]?.id ?? ''
+  if (linkDialog.sourceNodeId) void loadLinkSourceDocs()
+}
+
+async function submitLink(): Promise<void> {
+  if (!selectedId.value || !linkDialog.documentId) return
+  linkDialog.saving = true
+  linkDialog.error = ''
+  try {
+    await api.linkDmsDocument(linkDialog.documentId, selectedId.value)
+    ElMessage.success('已引用到当前节点，文档本体与版本仍全局唯一')
+    linkDialog.visible = false
+    await loadDocuments(selectedId.value)
+  } catch (caught) {
+    linkDialog.error = friendlyError(caught)
+  } finally {
+    linkDialog.saving = false
+  }
+}
+
+async function removeLink(doc: DmsDocument): Promise<void> {
+  if (!selectedId.value) return
+  try {
+    await ElMessageBox.confirm(`将「${doc.title}」从当前节点移出引用？文档的主归属与全部版本不受影响。`, '移出引用', {
+      type: 'warning',
+      confirmButtonText: '移出引用',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  try {
+    await api.unlinkDmsDocument(doc.id, selectedId.value)
+    ElMessage.success('已移出引用')
+    await loadDocuments(selectedId.value)
+  } catch (caught) {
+    ElMessage.error(friendlyError(caught))
+  }
+}
+
 onMounted(() => {
   void dmsPermissions.load()
   void loadTree()
@@ -576,6 +666,13 @@ onMounted(() => {
             </div>
             <div class="page-actions">
               <el-button
+                v-if="can('write') && selectedNode.type !== 'space'"
+                :disabled="linkSourceNodes.length === 0"
+                @click="openLinkDocument"
+              >
+                引用已有文档
+              </el-button>
+              <el-button
                 type="primary"
                 :disabled="!can('write') || selectedNode.type === 'space'"
                 @click="openCreateDocument"
@@ -644,6 +741,8 @@ onMounted(() => {
                 <div class="doc-main">
                   <div class="doc-row-title">
                     <a href="#" @click.prevent="openDocument(doc)">{{ doc.title }}</a>
+                    <el-tag v-if="doc.linked" size="small" type="warning" effect="plain">引用</el-tag>
+                    <el-tag v-else size="small" type="success" effect="plain">主归属</el-tag>
                   </div>
                   <div class="doc-row-meta">
                     <el-tag size="small" effect="plain">{{ doc.docType }}</el-tag>
@@ -657,13 +756,80 @@ onMounted(() => {
                     <span>{{ formatDateTime(doc.updatedAt) }}</span>
                   </div>
                 </div>
-                <el-button size="small" @click="openDocument(doc)">查看</el-button>
+                <div class="page-actions">
+                  <el-button size="small" @click="openDocument(doc)">查看</el-button>
+                  <el-button
+                    v-if="doc.linked && can('write')"
+                    size="small"
+                    type="danger"
+                    plain
+                    @click="removeLink(doc)"
+                  >
+                    移出引用
+                  </el-button>
+                </div>
               </div>
             </div>
           </div>
         </template>
       </div>
     </div>
+
+    <el-dialog v-model="linkDialog.visible" title="引用已有文档到当前节点" width="520px">
+      <el-alert type="info" :closable="false" show-icon class="mb-12">
+        多归属只增加节点引用：同一文档、版本历史、检出锁与定稿状态全局唯一，可在任意引用入口查看同一份文档。
+      </el-alert>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="来源节点" required>
+          <el-select
+            v-model="linkDialog.sourceNodeId"
+            filterable
+            placeholder="选择文档所在的主归属节点"
+            style="width: 100%"
+            @change="loadLinkSourceDocs"
+          >
+            <el-option
+              v-for="node in linkSourceNodes"
+              :key="node.id"
+              :label="nodePath(node.id)"
+              :value="node.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="来源文档" required>
+          <el-select
+            v-model="linkDialog.documentId"
+            filterable
+            :loading="linkDialog.loading"
+            :disabled="!linkDialog.sourceNodeId"
+            placeholder="选择要引用的文档"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="doc in linkDialog.sourceDocs"
+              :key="doc.id"
+              :label="`${doc.title}（v${doc.currentVersion} · ${doc.linked ? '引用副本' : '主归属'}）`"
+              :value="doc.id"
+            />
+          </el-select>
+        </el-form-item>
+        <p v-if="!linkDialog.loading && linkDialog.sourceNodeId && linkDialog.sourceDocs.length === 0" class="hint">
+          该节点暂无可引用的文档。
+        </p>
+        <el-alert v-if="linkDialog.error" :title="linkDialog.error" type="error" :closable="false" show-icon />
+      </el-form>
+      <template #footer>
+        <el-button @click="linkDialog.visible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="linkDialog.saving"
+          :disabled="!linkDialog.documentId"
+          @click="submitLink"
+        >
+          确认引用
+        </el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="nodeDialog.visible" :title="nodeDialog.parentId ? '新建子节点' : '新建空间'" width="460px">
       <el-form label-position="top" @submit.prevent>

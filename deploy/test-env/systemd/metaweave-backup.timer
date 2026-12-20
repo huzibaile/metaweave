@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily MetaWeave logical backup timer (03:17 host local time)
+
+[Timer]
+OnCalendar=*-*-* 03:17:00
+RandomizedDelaySec=120
+AccuracySec=1min
+Persistent=true
+Unit=metaweave-backup.service
+
+[Install]
+WantedBy=timers.target
