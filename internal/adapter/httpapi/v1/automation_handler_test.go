@@ -89,7 +89,7 @@ func TestAutomationHandlerLifecycleWithRealService(t *testing.T) {
 		t.Fatalf("unexpected defaults: attempts=%d timeout=%d attempt=%d", submitted.MaxAttempts, submitted.TimeoutMS, submitted.Attempt)
 	}
 
-	// Same principal + trimmed key + identical request returns the original job.
+	// 同一主体 + 去空白后的相同键 + 相同请求返回原任务。
 	replay := automationRequest(handler, http.MethodPost, "/automation/jobs", testActorID, "key-1", body)
 	if replay.Code != http.StatusAccepted {
 		t.Fatalf("replay status = %d, want 202; body=%s", replay.Code, replay.Body.String())
@@ -175,7 +175,7 @@ func TestAutomationHandlerLifecycleWithRealService(t *testing.T) {
 		t.Fatalf("unexpected repeat canceled job: %+v", repeatCanceled)
 	}
 
-	// Lists are principal-scoped, wrapped in {"items":[...]}, and projected.
+	// 列表按主体隔离，包装为 {"items":[...]} 并做字段裁剪。
 	list := automationRequest(handler, http.MethodGet, "/automation/jobs", testActorID, "", "")
 	if list.Code != http.StatusOK {
 		t.Fatalf("list status = %d, want 200; body=%s", list.Code, list.Body.String())
@@ -315,7 +315,7 @@ func TestAutomationHandlerRejectsMalformedAndUnsafeBodies(t *testing.T) {
 		})
 	}
 
-	// Invalid actor must be rejected before decoding or calling the service.
+	// 非法主体必须在解码或调用服务之前被拒绝。
 	request := httptest.NewRequest(http.MethodPost, "/automation/jobs", strings.NewReader(`{"name":"x","dsl":`+validDSL+`}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Actor-ID", "not-a-uuid")
@@ -435,7 +435,7 @@ func TestAutomationHandlerForwardsSubmitAndListArguments(t *testing.T) {
 		t.Fatalf("input was not forwarded intact: %s", stub.lastRequest.Input["who"])
 	}
 
-	// A quota error from Submit must map to 429 as well.
+	// Submit 返回的配额错误同样映射为 429。
 	stub.submitErr = domainautomation.ErrQuotaExceeded
 	quota := automationRequest(handler, http.MethodPost, "/automation/jobs", testActorID, "key-2", body)
 	if quota.Code != http.StatusTooManyRequests {
@@ -445,7 +445,7 @@ func TestAutomationHandlerForwardsSubmitAndListArguments(t *testing.T) {
 		t.Fatalf("quota code = %q", response.Code)
 	}
 
-	// Valid query parameters are parsed and normalized before reaching the service.
+	// 合法查询参数在到达服务之前先解析并归一化。
 	listed := automationRequest(handler, http.MethodGet, "/automation/jobs?status=running&limit=10&offset=2", testActorID, "", "")
 	if listed.Code != http.StatusOK {
 		t.Fatalf("list status = %d, want 200; body=%s", listed.Code, listed.Body.String())
@@ -457,7 +457,7 @@ func TestAutomationHandlerForwardsSubmitAndListArguments(t *testing.T) {
 		t.Fatalf("nil list must serialize as empty items array, got %s", listed.Body.String())
 	}
 
-	// A cursoring filter is normalized with the domain default limit.
+	// 游标过滤参数使用领域默认 limit 做归一化。
 	defaulted := automationRequest(handler, http.MethodGet, "/automation/jobs", testActorID, "", "")
 	if defaulted.Code != http.StatusOK {
 		t.Fatalf("default list status = %d, want 200", defaulted.Code)
@@ -466,7 +466,7 @@ func TestAutomationHandlerForwardsSubmitAndListArguments(t *testing.T) {
 		t.Fatalf("default filter limit = %d, want %d", stub.lastFilter.Limit, domainautomation.DefaultListLimit)
 	}
 
-	// List/Cancel errors use the same error mapping.
+	// List/Cancel 错误使用同一套错误映射。
 	stub.listErr = domainautomation.ErrForbidden
 	if response := automationRequest(handler, http.MethodGet, "/automation/jobs", testActorID, "", ""); response.Code != http.StatusForbidden {
 		t.Fatalf("list forbidden status = %d, want 403", response.Code)

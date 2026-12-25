@@ -162,10 +162,15 @@ func TestAIAsyncWorkerRetriesThenSucceedsAndClearsPayload(t *testing.T) {
 func TestAIEvalRunPersistenceAndDashboard(t *testing.T) {
 	aiService, aiRepo, pool, _, _ := setupAIOpsAction(t)
 	ctx := context.Background()
+	// 锚定到 UTC 正午前后一小时（11:00 与 12:00），保证任意本地时间运行时两条记录都在同一个 UTC 日期内。
 	now := time.Now().UTC()
+	anchor := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, time.UTC)
+	if now.Hour() < 12 {
+		anchor = anchor.AddDate(0, 0, -1)
+	}
 	runV1, err := aiService.RecordEvalRun(ctx, &domainai.EvalRun{
 		Suite: "ticket", Capability: "classification", Version: "v1", Provider: "eval", Model: "model-a",
-		StartedAt: now.Add(-2 * time.Hour), Total: 4, Passed: 3, Failed: 1, AvgLatencyMs: 1200,
+		StartedAt: anchor.Add(-time.Hour), Total: 4, Passed: 3, Failed: 1, AvgLatencyMs: 1200,
 		InputTokens: 1000, OutputTokens: 200, CostMicroUSD: 18, Report: json.RawMessage(`{"cases":4,"nested":{"ok":true}}`),
 	})
 	if err != nil || runV1.PassRate != 0.75 {
@@ -173,12 +178,12 @@ func TestAIEvalRunPersistenceAndDashboard(t *testing.T) {
 	}
 	if _, err := aiService.RecordEvalRun(ctx, &domainai.EvalRun{
 		Suite: "ticket", Capability: "classification", Version: "v2", Provider: "eval", Model: "model-b",
-		StartedAt: now.Add(-time.Hour), Total: 4, Passed: 4, AvgLatencyMs: 800,
+		StartedAt: anchor, Total: 4, Passed: 4, AvgLatencyMs: 800,
 		InputTokens: 900, OutputTokens: 150, CostMicroUSD: 12,
 	}); err != nil {
 		t.Fatalf("record v2: %v", err)
 	}
-	runs, err := aiService.ListEvalRuns(ctx, domainai.EvalRunFilter{Suite: "ticket", Since: now.Add(-24 * time.Hour)})
+	runs, err := aiService.ListEvalRuns(ctx, domainai.EvalRunFilter{Suite: "ticket", Since: anchor.Add(-2 * time.Hour)})
 	if err != nil || len(runs) != 2 || len(runs[0].Report) != 0 {
 		t.Fatalf("list eval runs should omit report: runs=%+v err=%v", runs, err)
 	}

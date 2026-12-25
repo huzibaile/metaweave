@@ -23,15 +23,13 @@ const (
 	defaultCancelPollInterval = 10 * time.Millisecond
 )
 
-// WorkerOptions bounds one worker. Every field has a safe default when zero:
-// a fresh worker id, concurrency 1 (maximum 16), the service lease, a 500ms
-// idle poll, 10ms cancel polling, exponential retry backoff from 250ms to
-// 30s, and a 50-job recovery batch (maximum 500).
+// WorkerOptions 约束单个 worker 的行为。所有字段为零值时都有安全默认值：
+// 新生成的 worker id、并发度 1（上限 16）、沿用 Service 的租约、500ms 空闲轮询、
+// 10ms 取消轮询、从 250ms 到 30s 的指数退避重试，以及每批 50 个恢复任务（上限 500）。
 //
-// A worker claims and executes at most Concurrency jobs per RunWorkerOnce
-// call, sequentially. RunWorker repeatedly calls it; it is intended to run in
-// one bounded goroutine per worker process. Concurrency caps in-flight work,
-// it is not a promise of parallel throughput.
+// worker 每次 RunWorkerOnce 最多顺序领取并执行 Concurrency 个任务，RunWorker 反复调用它；
+// 设计上每个 worker 进程在有限数量的 goroutine 中运行它。Concurrency 只限制在途任务数，
+// 不代表并行吞吐承诺。
 type WorkerOptions struct {
 	WorkerID           string
 	Concurrency        int
@@ -81,10 +79,9 @@ func (s *Service) normalizeWorkerOptions(opts WorkerOptions) WorkerOptions {
 	return opts
 }
 
-// RunWorker runs the bounded polling worker loop until ctx is canceled. It
-// returns nil on shutdown. Transition errors are reported through
-// WorkerOptions.OnError (falling back to Service Options.OnError); the loop
-// keeps running so one bad claim or write does not kill the worker.
+// RunWorker 运行有界的轮询 worker 循环，直到 ctx 被取消；正常关停时返回 nil。
+// 状态迁移错误通过 WorkerOptions.OnError（缺省回退到 Service 的 Options.OnError）上报；
+// 循环继续运行，单次领取或写入失败不会让 worker 退出。
 func (s *Service) RunWorker(ctx context.Context, opts WorkerOptions) error {
 	opts = s.normalizeWorkerOptions(opts)
 	for {
@@ -113,9 +110,8 @@ func (s *Service) RunWorker(ctx context.Context, opts WorkerOptions) error {
 	}
 }
 
-// RunWorkerOnce recovers expired leases, then claims and executes up to
-// WorkerOptions.Concurrency eligible jobs. It returns the number of jobs it
-// attempted. A nil error with zero processed means the queue is idle.
+// RunWorkerOnce 先恢复过期租约，再领取并执行最多 WorkerOptions.Concurrency 个可执行
+// 任务。返回值是本次尝试处理的任务数；返回 nil 错误且处理数为 0 表示队列空闲。
 func (s *Service) RunWorkerOnce(ctx context.Context, opts WorkerOptions) (int, error) {
 	opts = s.normalizeWorkerOptions(opts)
 	if ctx.Err() != nil {
@@ -155,7 +151,7 @@ func (s *Service) RunWorkerOnce(ctx context.Context, opts WorkerOptions) (int, e
 				"workerId":    opts.WorkerID,
 			}, opts)
 
-		// A cancel that raced with the claim wins before any step starts.
+		// 与领取竞争发生的取消优先，在任何步骤开始前生效。
 		if job.CancelRequested {
 			updated, err := s.store.FinishJob(ctx, job.ID, opts.WorkerID, job.Attempt,
 				domain.StatusCanceled, 0, nil, "canceled by request", s.now())
@@ -182,8 +178,7 @@ func (s *Service) RunWorkerOnce(ctx context.Context, opts WorkerOptions) (int, e
 	return processed, nil
 }
 
-// applyOutcome performs the single terminal/retry transition for an
-// execution outcome and emits exactly one terminal/retry audit event.
+// applyOutcome 对一次执行结果执行唯一一次终态/重试迁移，并恰好发出一条终态/重试审计事件。
 func (s *Service) applyOutcome(ctx context.Context, job domain.Job, opts WorkerOptions, outcome execOutcome) error {
 	now := s.now()
 	switch outcome.kind {
@@ -260,9 +255,8 @@ func (s *Service) applyOutcome(ctx context.Context, job domain.Job, opts WorkerO
 		return nil
 
 	case outcomeAborted:
-		// The process is shutting down or the worker context was canceled.
-		// Deliberately leave the job running: its lease expires and
-		// RecoverExpired requeues (or fails) it on a healthy worker.
+		// 进程正在关停或 worker 上下文已被取消。
+		// 有意保留任务为运行中状态：租约到期后由健康 worker 的 RecoverExpired 重新入队（或判失败）。
 		auditCtx := ctx
 		if ctx.Err() != nil {
 			auditCtx = context.WithoutCancel(ctx)
@@ -295,9 +289,8 @@ func (s *Service) applyOutcome(ctx context.Context, job domain.Job, opts WorkerO
 	}
 }
 
-// handleStateError converts ErrLeaseLost to an audited no-op (another worker
-// or recovery owns the job now). Context cancellation is returned so the
-// worker loop stops; any other store failure is returned for OnError.
+// handleStateError 把 ErrLeaseLost 转换为已记审计的空操作（任务现在归其他 worker 或
+// 恢复流程所有）。上下文取消错误直接返回使循环停止；其他存储故障返回给 OnError。
 func (s *Service) handleStateError(ctx context.Context, job domain.Job, opts WorkerOptions, operation string, err error) error {
 	if errors.Is(err, domain.ErrLeaseLost) {
 		s.auditWorker(ctx, job, auditActionLeaseLost, auditEffectError, auditSeverityWarning,
@@ -314,8 +307,7 @@ func (s *Service) handleStateError(ctx context.Context, job domain.Job, opts Wor
 }
 
 func (s *Service) auditFinished(ctx context.Context, updated domain.Job, opts WorkerOptions, action, effect string, severity audit.Severity, message, failure string) {
-	// A concurrent cancellation may have forced the stored status to
-	// canceled even though this worker was finishing succeeded/failed.
+	// 即使当前 worker 正要写入成功/失败，并发取消也可能已把存储状态改为 canceled。
 	if updated.Status == domain.StatusCanceled {
 		action = auditActionCanceled
 		effect = auditEffectAllow
@@ -373,13 +365,13 @@ func (s *Service) reportWorkerError(opts WorkerOptions, err error) {
 	s.reportError(err)
 }
 
-// workerAudit is the executor-facing name for the worker audit helper.
+// workerAudit 是面向执行器的 worker 审计辅助方法别名。
 func (s *Service) workerAudit(ctx context.Context, job domain.Job, action, effect string, severity audit.Severity, message string, after map[string]any, opts WorkerOptions) {
 	s.auditWorker(ctx, job, action, effect, severity, message, after, opts)
 }
 
-// retryDelay gives 250ms, 500ms, ... capped at RetryCap for the regular
-// defaults. failedAttempt is the 1-based attempt that just timed out.
+// retryDelay 按常规默认配置给出 250ms、500ms……的退避时长，上限为 RetryCap。
+// failedAttempt 是刚超时的那次尝试（从 1 开始计数）。
 func retryDelay(opts WorkerOptions, failedAttempt int) time.Duration {
 	delay := opts.RetryBase
 	if delay <= 0 {

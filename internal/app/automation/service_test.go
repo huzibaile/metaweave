@@ -236,7 +236,7 @@ func TestSubmitIdempotencyFingerprintAndPrincipalScope(t *testing.T) {
 		TimeoutMS:   1000,
 	}
 	first := mustSubmit(t, svc, "principal-a", "key-1", firstRequest)
-	// Whitespace and the "as" alias canonicalize to the same request.
+	// 首尾空白与 "as" 别名会归一化为同一个请求。
 	secondRequest := firstRequest
 	secondRequest.DSL = rawDSL(`[{"op":"set","var":"x","value":{"input":"n"}},{"op":"add","var":"sum","left":{"var":"x"},"right":1}]`)
 	second := mustSubmit(t, svc, "principal-a", "key-1", secondRequest)
@@ -278,8 +278,7 @@ func TestSubmitIdempotencyFingerprintAndPrincipalScope(t *testing.T) {
 	if noKeyOne.ID == noKeyTwo.ID || noKeyOne.ID == first.ID {
 		t.Fatal("empty idempotency keys must never deduplicate")
 	}
-	// A replay after cancellation still returns the original terminal job and
-	// must not enqueue new work.
+	// 取消后的重放仍返回原终态任务，且不会入队新任务。
 	if _, err := svc.Cancel(ctx, "principal-a", first.ID); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}
@@ -329,12 +328,12 @@ func TestQuotaCountsAllQueuedAndRunningJobs(t *testing.T) {
 	if !hasAudit(recorder.snapshot(), "automation.job.submit", "deny") {
 		t.Fatal("quota rejection was not audited")
 	}
-	// Queued -> canceled frees the slot immediately.
+	// 排队中 -> 已取消会立即释放配额槽位。
 	if _, err := svc.Cancel(ctx, "principal-a", first.ID); err != nil {
 		t.Fatalf("Cancel queued: %v", err)
 	}
 	second := mustSubmit(t, svc, "principal-a", "", request)
-	// A running job still consumes quota, even after a cancel request.
+	// 运行中的任务即使已请求取消，仍然占用配额。
 	claimed, ok, err := store.ClaimJob(ctx, "worker-test", time.Minute, clock.Now())
 	if err != nil || !ok {
 		t.Fatalf("ClaimJob: %v, %v", ok, err)
@@ -348,8 +347,7 @@ func TestQuotaCountsAllQueuedAndRunningJobs(t *testing.T) {
 	if _, err := svc.Submit(ctx, "principal-a", "", request); !errors.Is(err, domain.ErrQuotaExceeded) {
 		t.Fatalf("submit while running with cancel requested = %v, want ErrQuotaExceeded", err)
 	}
-	// Cancel requested + expired lease is still status running, so it keeps
-	// consuming quota until worker recovery changes the status.
+	// 已请求取消 + 租约过期仍属 running 状态，在 worker 恢复流程改变状态前持续占用配额。
 	clock.Advance(2 * time.Minute)
 	if _, err := svc.Submit(ctx, "principal-a", "", request); !errors.Is(err, domain.ErrQuotaExceeded) {
 		t.Fatalf("submit with expired running lease = %v, want ErrQuotaExceeded", err)
@@ -606,7 +604,7 @@ func TestCancelRunningJobStopsAtCheckpoint(t *testing.T) {
 	if !hasAudit(recorder.snapshot(), "automation.job.canceled", "allow") {
 		t.Fatal("worker cancellation was not audited")
 	}
-	// Canceling again returns the same terminal job without altering it.
+	// 重复取消返回同一个终态任务，不修改它。
 	again, err := svc.Cancel(ctx, "principal-a", job.ID)
 	if err != nil {
 		t.Fatalf("Cancel again: %v", err)
@@ -625,8 +623,7 @@ type timeoutOverrideStore struct {
 func (s *timeoutOverrideStore) ClaimJob(ctx context.Context, workerID string, lease time.Duration, now time.Time) (domain.Job, bool, error) {
 	job, ok, err := s.MemoryStore.ClaimJob(ctx, workerID, lease, now)
 	if err == nil && ok && job.Attempt == s.attempt {
-		// Test-only: widen the timeout on the retry so the same wait step can
-		// succeed after an earlier timeout.
+		// 仅测试用：放宽重试的超时时长，使同一个等待步骤在前次超时后能够成功。
 		job.TimeoutMS = s.timeoutMS
 	}
 	return job, ok, err
@@ -671,7 +668,7 @@ func TestTimeoutRetryBackoffThenSuccess(t *testing.T) {
 	if countAudit(recorder.snapshot(), "automation.job.retry") != 1 {
 		t.Fatal("timeout retry was not audited")
 	}
-	// Not claimable before the backoff elapses.
+	// 退避期结束之前不可领取。
 	clock.Advance(249 * time.Millisecond)
 	processed, err = svc.RunWorkerOnce(ctx, workerOptions)
 	if err != nil || processed != 0 {
@@ -957,7 +954,7 @@ func TestOwnershipIsolationAndListProjection(t *testing.T) {
 			t.Fatalf("List leaked payload fields: %+v", job)
 		}
 	}
-	// Get still returns the full execution payload.
+	// Get 仍然返回完整的执行载荷。
 	detail, err := svc.Get(ctx, "principal-a", older.ID)
 	if err != nil {
 		t.Fatalf("Get: %v", err)

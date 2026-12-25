@@ -38,18 +38,16 @@ const (
 	auditActionInterrupted    = "automation.job.interrupted"
 )
 
-// AuditWriter is the optional audit sink for automation events. It matches
-// the Write method of the shared audit application service, so wiring can
-// pass that service directly: appautomation.NewService(store, auditService, opts).
+// AuditWriter 是自动化事件的可选审计接收端。它与共享审计应用服务的 Write
+// 方法签名一致，接线时可以直接传入：appautomation.NewService(store, auditService, opts)。
 type AuditWriter interface {
 	Write(ctx context.Context, record audit.Record) error
 }
 
-// Options configures a Service. A zero Now uses time.Now. MaxActiveJobs
-// defaults to domain.MaxActivePerOwner; it bounds only queued/running jobs,
-// not terminal history. Lease is both the lease granted to workers and the
-// lookback window used when counting active jobs (a running job whose lease
-// has already expired no longer consumes automation quota).
+// Options 配置 Service。Now 为零值时使用 time.Now。MaxActiveJobs 默认取
+// domain.MaxActivePerOwner，只统计排队中/运行中的任务，不含终态历史。
+// Lease 既是授予 worker 的租约时长，也是统计活动任务时的回看窗口（租约已过期的
+// 运行中任务不再占用自动化配额）。
 type Options struct {
 	Now           func() time.Time
 	MaxActiveJobs int
@@ -57,9 +55,8 @@ type Options struct {
 	OnError       func(error)
 }
 
-// Service owns submission, ownership checks, cancellation and job auditing.
-// All state transitions are delegated to domain.Store; implementations must
-// make the conditional transitions atomic.
+// Service 负责任务提交、归属校验、取消与审计。所有状态迁移都委托给 domain.Store，
+// 其实现必须保证条件迁移是原子的。
 type Service struct {
 	store         domain.Store
 	audit         AuditWriter
@@ -69,8 +66,8 @@ type Service struct {
 	onError       func(error)
 }
 
-// NewService builds an automation Service. A nil audit writer disables audit
-// delivery; production wiring should pass the shared audit writer.
+// NewService 构造自动化 Service。audit writer 为 nil 时不投递审计；
+// 生产接线应传入共享审计写入器。
 func NewService(store domain.Store, writer AuditWriter, options Options) *Service {
 	nowFn := options.Now
 	if nowFn == nil {
@@ -94,7 +91,7 @@ func NewService(store domain.Store, writer AuditWriter, options Options) *Servic
 	}
 }
 
-// SubmitRequest is the caller-controlled portion of a job submission.
+// SubmitRequest 是任务提交中由调用方控制的字段部分。
 type SubmitRequest struct {
 	Name        string                     `json:"name"`
 	DSL         json.RawMessage            `json:"dsl"`
@@ -107,11 +104,9 @@ func (s *Service) now() time.Time {
 	return s.nowFn()
 }
 
-// Submit validates and enqueues a job. A repeated call by the same principal
-// with the same nonempty idempotency key and identical request returns the
-// original job (even if it has already reached a terminal state). Reusing the
-// key for a different request or input returns domain.ErrIdempotencyConflict.
-// At most MaxActiveJobs queued/running jobs are allowed per principal.
+// Submit 校验并入队一个任务。同一主体携带相同非空幂等键和相同请求的重复调用
+// 会返回原任务（即使原任务已进入终态）。同一幂等键用于不同请求或输入时返回
+// domain.ErrIdempotencyConflict。每个主体最多允许 MaxActiveJobs 个排队中/运行中任务。
 func (s *Service) Submit(ctx context.Context, principalID, idempotencyKey string, request SubmitRequest) (*domain.Job, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -243,8 +238,7 @@ func (s *Service) Submit(ctx context.Context, principalID, idempotencyKey string
 	return &created, nil
 }
 
-// Get returns a job only when it belongs to principalID. Access to another
-// principal's job is reported as a forbidden audit event and ErrForbidden.
+// Get 仅在任务属于 principalID 时返回。访问他人任务会记录越权审计并返回 ErrForbidden。
 func (s *Service) Get(ctx context.Context, principalID, jobID string) (*domain.Job, error) {
 	job, err := s.store.GetJob(ctx, jobID)
 	if err != nil {
@@ -266,8 +260,7 @@ func (s *Service) Get(ctx context.Context, principalID, jobID string) (*domain.J
 	return &job, nil
 }
 
-// List returns only principalID's jobs, newest first. DSL, input and result
-// payloads are omitted from list responses.
+// List 只返回 principalID 的任务，按时间倒序排列。列表响应省略 DSL、输入和结果载荷。
 func (s *Service) List(ctx context.Context, principalID string, filter domain.ListFilter) ([]domain.Job, error) {
 	normalized, err := filter.Normalize()
 	if err != nil {
@@ -288,9 +281,8 @@ func (s *Service) List(ctx context.Context, principalID string, filter domain.Li
 	return jobs, nil
 }
 
-// Cancel cancels one of principalID's jobs. Queued jobs are canceled
-// immediately; running jobs only get cancel_requested set and stop at the
-// worker's next checkpoint. Terminal jobs are returned unchanged.
+// Cancel 取消 principalID 的一个任务。排队中的任务立即取消；运行中的任务只置
+// cancel_requested 标志，在 worker 下一个检查点停止。终态任务原样返回。
 func (s *Service) Cancel(ctx context.Context, principalID, jobID string) (*domain.Job, error) {
 	updated, err := s.store.CancelJob(ctx, principalID, jobID, s.now())
 	if err != nil {
@@ -338,9 +330,8 @@ func (s *Service) Cancel(ctx context.Context, principalID, jobID string) (*domai
 	return &updated, nil
 }
 
-// writeAudit fills the fields the caller did not set and hands the record to
-// the configured writer. Audit is an observation channel and never changes a
-// committed job transition; failures are reported through Options.OnError.
+// writeAudit 填充调用方未设置的字段并把记录交给配置的写入器。审计只是观测通道，
+// 绝不改变已提交的任务状态迁移；失败通过 Options.OnError 上报。
 func (s *Service) writeAudit(ctx context.Context, record audit.Record) error {
 	if s.audit == nil {
 		return nil

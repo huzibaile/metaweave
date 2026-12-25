@@ -154,8 +154,7 @@ func TestRepositoryJobLifecycleWithService(t *testing.T) {
 		t.Fatalf("submit job3: %v", err)
 	}
 
-	// Replay with surrounding whitespace in the idempotency key returns the
-	// original row and does not consume another quota slot.
+	// 幂等键带首尾空白重放时返回原记录，且不再占用新的配额槽位。
 	replay, err := svc.Submit(ctx, principalA, "key-a", request)
 	if err != nil {
 		t.Fatalf("idempotent replay: %v", err)
@@ -205,7 +204,7 @@ func TestRepositoryJobLifecycleWithService(t *testing.T) {
 		t.Fatal("empty idempotency key was not persisted as NULL")
 	}
 
-	// Round-trip JSONB payloads and policy fields through GetJob.
+	// 通过 GetJob 验证 JSONB 载荷与策略字段的读写往返一致。
 	persisted := storedJob(t, repo, job1.ID)
 	if persisted.Name != "job-a" || persisted.Status != domainautomation.StatusQueued || persisted.Attempt != 0 {
 		t.Fatalf("round-tripped job mismatch: %+v", persisted)
@@ -223,7 +222,7 @@ func TestRepositoryJobLifecycleWithService(t *testing.T) {
 		t.Fatalf("unexpected initial lifecycle fields: %+v", persisted)
 	}
 
-	// Lists are principal-scoped, newest first, with status filter and pagination.
+	// 列表按主体隔离、时间倒序，支持状态过滤与分页。
 	listed, err := repo.ListJobs(ctx, principalA, domainautomation.ListFilter{})
 	if err != nil {
 		t.Fatalf("list principalA: %v", err)
@@ -255,7 +254,7 @@ func TestRepositoryJobLifecycleWithService(t *testing.T) {
 		t.Fatalf("foreign list leaked %d rows", len(foreign))
 	}
 
-	// Ownership is enforced by service and repository-backed CancelJob.
+	// 归属校验由 service 和基于仓储的 CancelJob 共同执行。
 	if _, err := svc.Get(ctx, principalB, job1.ID); !errors.Is(err, domainautomation.ErrForbidden) {
 		t.Fatalf("foreign Get = %v, want ErrForbidden", err)
 	}
@@ -299,7 +298,7 @@ func TestRepositoryJobLifecycleWithService(t *testing.T) {
 		t.Fatalf("missing cancel = %v, want ErrNotFound", err)
 	}
 
-	// Canceling a queued job releases the quota slot.
+	// 取消排队中的任务会释放配额槽位。
 	now = now.Add(time.Millisecond)
 	job4, err := svc.Submit(ctx, principalA, "key-d", fixtureRequest("job-d"))
 	if err != nil {
@@ -309,8 +308,7 @@ func TestRepositoryJobLifecycleWithService(t *testing.T) {
 		t.Fatalf("unexpected job4: %+v", *job4)
 	}
 
-	// The service list projection strips execution payloads even though the
-	// repository returns complete rows.
+	// 尽管仓储返回完整记录，service 的列表投影仍会剥离执行载荷。
 	projected, err := svc.List(ctx, principalA, domainautomation.ListFilter{})
 	if err != nil {
 		t.Fatalf("service list: %v", err)
@@ -361,7 +359,7 @@ func TestRepositoryClaimHeartbeatFinishAndRetry(t *testing.T) {
 		t.Fatalf("claim job2: ok=%v id=%q err=%v", ok, claimed2.ID, err)
 	}
 
-	// Heartbeat is lease/attempt fenced and monotonic.
+	// 心跳受租约/尝试次数栅栏保护且单调递增。
 	if _, err := repo.HeartbeatJob(ctx, job1.ID, "worker-2", 1, 90, now); !errors.Is(err, domainautomation.ErrLeaseLost) {
 		t.Fatalf("foreign heartbeat = %v, want ErrLeaseLost", err)
 	}
@@ -413,8 +411,7 @@ func TestRepositoryClaimHeartbeatFinishAndRetry(t *testing.T) {
 		t.Fatalf("retry after finish = %v, want ErrLeaseLost", err)
 	}
 
-	// Cancellation of a running job sets only cancel_requested; FinishJob then
-	// gives cancellation priority even when the worker reports success.
+	// 取消运行中的任务只置 cancel_requested；随后调用 FinishJob 时，即使 worker 上报成功也以取消优先。
 	cancelAt := now.Add(4 * time.Millisecond)
 	cancelRequested, err := repo.CancelJob(ctx, principal, job2.ID, cancelAt)
 	if err != nil {
@@ -436,8 +433,7 @@ func TestRepositoryClaimHeartbeatFinishAndRetry(t *testing.T) {
 		t.Fatalf("unexpected cancel-priority finish: %+v", finishedCanceled)
 	}
 
-	// Cancel requested while running: RetryJob converts the next retry to a
-	// canceled terminal state instead of requeueing.
+	// 运行中请求取消：RetryJob 把下一次重试转为已取消终态，而不是重新入队。
 	if claimed, ok, err := repo.ClaimJob(ctx, "worker-3", lease, now.Add(3*time.Millisecond)); err != nil || !ok || claimed.ID != job3.ID || claimed.Attempt != 1 {
 		t.Fatalf("claim job3: job=%+v ok=%v err=%v", claimed, ok, err)
 	}
@@ -454,8 +450,7 @@ func TestRepositoryClaimHeartbeatFinishAndRetry(t *testing.T) {
 		t.Fatalf("unexpected canceled retry result: %+v", retriedCanceled)
 	}
 
-	// Normal retry goes back to queued, respects available_at, and the next
-	// claim increments the attempt while preserving started_at.
+	// 正常重试回到 queued 状态并遵守 available_at；下一次领取时 attempt 加一且保留 started_at。
 	retryAt := now.Add(3 * time.Millisecond)
 	claimed4, ok, err := repo.ClaimJob(ctx, "worker-4", lease, retryAt)
 	if err != nil || !ok || claimed4.ID != job4.ID || claimed4.Attempt != 1 {
@@ -559,7 +554,7 @@ func TestRepositoryLeaseRecovery(t *testing.T) {
 		t.Fatalf("cancel running recovery job: %v", err)
 	}
 
-	// Only retryJob's 100ms lease has expired at t0+100ms.
+	// 在 t0+100ms 时刻只有 retryJob 的 100ms 租约已过期。
 	recoveryAt := now.Add(100 * time.Millisecond)
 	recovered, err := repo.RecoverExpired(ctx, recoveryAt, 10)
 	if err != nil {
@@ -582,13 +577,12 @@ func TestRepositoryLeaseRecovery(t *testing.T) {
 		reclaimed.StartedAt == nil || !reclaimed.StartedAt.Equal(now) || reclaimed.WorkerID != "worker-2" {
 		t.Fatalf("reclaim recovered job: job=%+v ok=%v err=%v", reclaimed, ok, err)
 	}
-	// Finish the reclaimed attempt so it does not remain as another expired
-	// lease in the limit/recovery phase below.
+	// 结束这次被重新领取的任务，避免它在下方限额/恢复阶段又变成一条过期租约。
 	if _, err := repo.FinishJob(ctx, retryJob.ID, "worker-2", 2, domainautomation.StatusSucceeded, 100, json.RawMessage(`{}`), "", recoveryAt); err != nil {
 		t.Fatalf("finish reclaimed retry job: %v", err)
 	}
 
-	// failJob's lease expires one millisecond later; it is exhausted and fails.
+	// failJob 的租约晚一毫秒过期；它已耗尽重试次数并进入失败状态。
 	failAt := now.Add(101 * time.Millisecond)
 	recovered, err = repo.RecoverExpired(ctx, failAt, 10)
 	if err != nil {
@@ -609,7 +603,7 @@ func TestRepositoryLeaseRecovery(t *testing.T) {
 		t.Fatalf("claim exhausted job = (%+v,%v,%v), want zero,false,nil", claimed, ok, err)
 	}
 
-	// cancelJob's lease expires at t0+102ms and its pending cancellation wins.
+	// cancelJob 的租约在 t0+102ms 过期，其待处理的取消请求优先生效。
 	cancelAt := now.Add(102 * time.Millisecond)
 	recovered, err = repo.RecoverExpired(ctx, cancelAt, 10)
 	if err != nil {
@@ -630,7 +624,7 @@ func TestRepositoryLeaseRecovery(t *testing.T) {
 		t.Fatalf("claim canceled recovery job = (%+v,%v,%v), want zero,false,nil", claimed, ok, err)
 	}
 
-	// limit is honored; limit <= 0 matches MemoryStore's unlimited behavior.
+	// limit 参数生效；limit <= 0 与 MemoryStore 的不限量行为一致。
 	first := createRepoJob(t, repo, principal, "limit-one", now.Add(200*time.Millisecond), 2)
 	second := createRepoJob(t, repo, principal, "limit-two", now.Add(201*time.Millisecond), 2)
 	if claimed, ok, err := repo.ClaimJob(ctx, "worker-6", lease, now.Add(200*time.Millisecond)); err != nil || !ok || claimed.ID != first.ID {
@@ -670,8 +664,7 @@ func TestRepositoryConcurrentQuotaAndIdempotency(t *testing.T) {
 		Lease:         time.Minute,
 	})
 
-	// Concurrent submissions with the same principal, key, and request must
-	// all return one job (advisory-lock serialization + recheck in the tx).
+	// 同一主体、键、请求的并发提交必须全部返回同一个任务（咨询锁串行化 + 事务内复查）。
 	principalSame := id.New()
 	const sameWorkers = 10
 	sameJobs := make([]*domainautomation.Job, sameWorkers)
@@ -704,8 +697,7 @@ func TestRepositoryConcurrentQuotaAndIdempotency(t *testing.T) {
 		t.Fatalf("same-key concurrent submissions persisted %d rows, want 1", sameCount)
 	}
 
-	// Concurrent distinct submissions against a quota of 2 must admit exactly
-	// two and reject the rest with ErrQuotaExceeded.
+	// 配额为 2 时，并发提交不同请求必须恰好放行两个，其余返回 ErrQuotaExceeded。
 	principalQuota := id.New()
 	const quotaWorkers = 12
 	quotaErrs := make([]error, quotaWorkers)
