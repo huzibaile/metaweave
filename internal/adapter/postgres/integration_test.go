@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/huzibaile/metaweave/internal/adapter/httpapi"
@@ -20,18 +21,47 @@ import (
 )
 
 func TestMigrateIsRepeatableAndSerialized(t *testing.T) {
-	databaseURL := testDatabaseURL(t)
+	adminURL := testDatabaseURL(t)
+	adminPool, err := postgres.Open(context.Background(), adminURL)
+	if err != nil {
+		t.Fatalf("open admin pool for dedicated migration database: %v", err)
+	}
+	defer adminPool.Close()
+
+	name := fmt.Sprintf("metaweave_migrate_%d_test", time.Now().UnixNano())
+	ctxCreate, cancelCreate := context.WithTimeout(context.Background(), 15*time.Second)
+	if _, err := adminPool.Exec(ctxCreate, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
+		cancelCreate()
+		t.Fatalf("create dedicated migration database: %v", err)
+	}
+	cancelCreate()
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		conn, err := pgx.Connect(cleanupCtx, adminURL)
+		if err != nil {
+			t.Errorf("connect admin to drop migration database: %v", err)
+			return
+		}
+		defer conn.Close(cleanupCtx)
+		if _, err := conn.Exec(cleanupCtx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+			t.Errorf("drop migration database: %v", err)
+		}
+	})
+
+	databaseURL := adminURL
+	if q := strings.IndexByte(databaseURL, '?'); q >= 0 {
+		databaseURL = databaseURL[:strings.LastIndexByte(databaseURL[:q], '/')+1] + name + databaseURL[q:]
+	} else {
+		databaseURL = databaseURL[:strings.LastIndexByte(databaseURL, '/')+1] + name
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	pool := openPool(ctx, t, databaseURL)
 	defer pool.Close()
 
 	resetMigrationHistory(ctx, t, pool)
-	t.Cleanup(func() {
-		cleanupContext, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cleanupCancel()
-		_, _ = pool.Exec(cleanupContext, "DROP TABLE IF EXISTS goose_db_version")
-	})
 
 	expected := expectedMigrationVersion(t)
 	for run := 1; run <= 2; run++ {
@@ -115,8 +145,10 @@ func openPool(ctx context.Context, t *testing.T, databaseURL string) *pgxpool.Po
 
 func resetMigrationHistory(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS goose_db_version"); err != nil {
-		t.Fatalf("reset dedicated test database: %v", err)
+	// 该测试使用独立临时库，必须连业务表一起清空才能从头重放迁移，
+	// 只删 goose_db_version 会让非 IF NOT EXISTS 的建表语句重复执行。
+	if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public"); err != nil {
+		t.Fatalf("reset dedicated migration schema: %v", err)
 	}
 }
 

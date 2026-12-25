@@ -24,3 +24,12 @@ logs*.zip
 # 原生构建临时上下文
 .native-context/
 /dist
+
+# 前端依赖、构建与测试产物（嵌入产物 internal/adapter/httpapi/webui/dist 需提交）
+/web/node_modules/
+/web/dist/
+/web/playwright-report/
+/web/test-results/
+/web/e2e-real/.seed-state.json
+/.tmp/
+/.npm-cache/

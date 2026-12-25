@@ -28,6 +28,9 @@ const (
 type Principal struct {
 	ID   string
 	Kind Kind
+	// TokenID 是令牌的 jti 声明：本地账号登录会话的 ID。
+	// 预签发令牌（token issue）没有该值。
+	TokenID string
 }
 
 // 认证错误，调用方据此返回 401。
@@ -120,6 +123,7 @@ func (a *JWTAuthenticator) verify(token string) (Principal, error) {
 		ExpiresAt int64           `json:"exp"`
 		NotBefore int64           `json:"nbf"`
 		Kind      string          `json:"kind"`
+		JTI       string          `json:"jti"`
 	}
 	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
 		return Principal{}, ErrInvalidCredentials
@@ -145,7 +149,7 @@ func (a *JWTAuthenticator) verify(token string) (Principal, error) {
 	default:
 		return Principal{}, ErrInvalidCredentials
 	}
-	return Principal{ID: claims.Subject, Kind: kind}, nil
+	return Principal{ID: claims.Subject, Kind: kind, TokenID: claims.JTI}, nil
 }
 
 // NewToken 生成 HS256 测试/运维令牌；仅供集成与运维脚本使用。
@@ -155,6 +159,15 @@ func NewToken(secret []byte, issuer, subject string, kind Kind, expiresAt time.T
 
 // NewTokenWithAudience 生成带 aud 声明的 HS256 测试/运维令牌。
 func NewTokenWithAudience(secret []byte, issuer, subject string, kind Kind, audience []string, expiresAt time.Time) (string, error) {
+	return newToken(secret, issuer, subject, kind, audience, "", expiresAt)
+}
+
+// NewSessionToken 生成绑定登录会话（jti）的 HS256 令牌。
+func NewSessionToken(secret []byte, issuer, subject string, kind Kind, audience []string, sessionID string, expiresAt time.Time) (string, error) {
+	return newToken(secret, issuer, subject, kind, audience, sessionID, expiresAt)
+}
+
+func newToken(secret []byte, issuer, subject string, kind Kind, audience []string, sessionID string, expiresAt time.Time) (string, error) {
 	if len(secret) < 32 {
 		return "", errors.New("auth: jwt secret must be at least 32 bytes")
 	}
@@ -172,6 +185,9 @@ func NewTokenWithAudience(secret []byte, issuer, subject string, kind Kind, audi
 	claims := map[string]any{"sub": subject, "iss": issuer, "kind": string(kind), "exp": expiresAt.Unix()}
 	if len(audience) > 0 {
 		claims["aud"] = audience
+	}
+	if sessionID != "" {
+		claims["jti"] = sessionID
 	}
 	payload, err := encode(claims)
 	if err != nil {

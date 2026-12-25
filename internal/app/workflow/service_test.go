@@ -19,6 +19,7 @@ type fakeRepo struct {
 	failUpdate bool
 	created    int
 	tasks      map[string]*domain.Task
+	signoffs   map[string][]domain.Signoff
 }
 
 func newFakeRepo() *fakeRepo {
@@ -647,5 +648,149 @@ func TestEscalateOverdueTaskChangesPermission(t *testing.T) {
 	}
 	if count, err := svc.EscalateOverdue(context.Background(), 10); err != nil || count != 0 {
 		t.Fatalf("second escalation = %d, %v", count, err)
+	}
+}
+
+func (f *fakeRepo) AppendSignoff(ctx context.Context, signoff *domain.Signoff) error {
+	if f.signoffs == nil {
+		f.signoffs = map[string][]domain.Signoff{}
+	}
+	for _, existing := range f.signoffs[signoff.TaskID] {
+		if existing.SignerID == signoff.SignerID {
+			return domain.ErrAlreadySigned
+		}
+	}
+	f.signoffs[signoff.TaskID] = append(f.signoffs[signoff.TaskID], *signoff)
+	return nil
+}
+
+func (f *fakeRepo) ListSignoffs(ctx context.Context, taskID string) ([]domain.Signoff, error) {
+	return append([]domain.Signoff(nil), f.signoffs[taskID]...), nil
+}
+
+func countersignDefinition() domain.Definition {
+	def := testDefinition()
+	def.States[1].AssigneePermission = "article.review"
+	def.States[1].SignMode = "all"
+	def.States[1].Signers = []string{"alice", "bob"}
+	def.States = append(def.States, domain.State{Code: "rejected", Name: "Rejected", Final: true})
+	def.Transitions = append(def.Transitions,
+		domain.Transition{Action: "reject", From: "review", To: "rejected", Permission: "article.approve", Veto: true},
+	)
+	return def
+}
+
+func TestCountersignRequiresAllSignersAndIsIdempotent(t *testing.T) {
+	repo := newFakeRepo()
+	decider := &fakeDecider{allow: map[string]bool{"article.submit": true, "article.review": true, "article.approve": true}}
+	auditWriter := &fakeAudit{}
+	svc := NewService(repo, decider, auditWriter)
+	ctx := context.Background()
+	def, err := svc.RegisterDefinition(ctx, countersignDefinition(), "admin")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	inst, err := svc.Start(ctx, def.ID, "doc-1", "admin")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if _, _, err := svc.Transition(ctx, inst.ID, "submit", "admin", ""); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+
+	// 非指定会签人无权签署。
+	if _, _, err := svc.Transition(ctx, inst.ID, "approve", "mallory", ""); !errors.Is(err, domain.ErrNotSigner) {
+		t.Fatalf("non signer error = %v, want ErrNotSigner", err)
+	}
+	// 第一位会签人通过后仍在原状态，任务保留；本次会签记录在历史中。
+	afterFirst, hist, err := svc.Transition(ctx, inst.ID, "approve", "alice", "a-1")
+	if err != nil || hist == nil || hist.FromState != "review" || hist.ToState != "review" {
+		t.Fatalf("first signoff: inst=%+v hist=%+v err=%v", afterFirst, hist, err)
+	}
+	if afterFirst.CurrentState != "review" {
+		t.Fatalf("state advanced early: %s", afterFirst.CurrentState)
+	}
+	task, _ := repo.GetTask(ctx, inst.ID, "review")
+	if task == nil || len(task.Signers) != 2 || task.SignMode != "all" {
+		t.Fatalf("countersign task fields missing: %+v", task)
+	}
+	// 同一人重复签返回冲突。
+	if _, _, err := svc.Transition(ctx, inst.ID, "approve", "alice", "a-2"); !errors.Is(err, domain.ErrAlreadySigned) {
+		t.Fatalf("duplicate signoff error = %v", err)
+	}
+	// 同一幂等键重放返回原结果且不重复记签。
+	if replay, replayHist, err := svc.Transition(ctx, inst.ID, "approve", "alice", "a-1"); err != nil || replayHist == nil || replayHist.ID != hist.ID || replay.CurrentState != "review" {
+		t.Fatalf("idempotent replay: %v", err)
+	}
+	if signoffs, _ := repo.ListSignoffs(ctx, task.ID); len(signoffs) != 1 {
+		t.Fatalf("replay must not duplicate signoff: %+v", signoffs)
+	}
+	// 最后一位会签人通过后推进到终态。
+	afterSecond, hist, err := svc.Transition(ctx, inst.ID, "approve", "bob", "b-1")
+	if err != nil || hist == nil {
+		t.Fatalf("last signoff: hist=%+v err=%v", hist, err)
+	}
+	if afterSecond.CurrentState != "approved" || hist.FromState != "review" || hist.ToState != "approved" {
+		t.Fatalf("unexpected final: %+v %+v", afterSecond, hist)
+	}
+	if task, _ := repo.GetTask(ctx, inst.ID, "review"); task != nil {
+		t.Fatal("countersign task must be removed after completion")
+	}
+	var signoffAudits int
+	for _, e := range auditWriter.events {
+		if e.Action == "workflow.task.signoff" {
+			signoffAudits++
+		}
+	}
+	if signoffAudits != 2 {
+		t.Fatalf("signoff audits = %d, want 2", signoffAudits)
+	}
+}
+
+func TestCountersignVetoTerminatesAndInvalidDefinitionRejected(t *testing.T) {
+	repo := newFakeRepo()
+	decider := &fakeDecider{allow: map[string]bool{"article.submit": true, "article.review": true, "article.approve": true}}
+	svc := NewService(repo, decider, &fakeAudit{})
+	ctx := context.Background()
+	bad := countersignDefinition()
+	bad.States[1].Signers = []string{"alice", "alice"}
+	if _, err := svc.RegisterDefinition(ctx, bad, "admin"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("duplicate signers error = %v", err)
+	}
+	bad = countersignDefinition()
+	bad.States[1].Signers = nil
+	if _, err := svc.RegisterDefinition(ctx, bad, "admin"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("missing signers error = %v", err)
+	}
+	bad = countersignDefinition()
+	bad.States[1].SignMode = "parallel"
+	if _, err := svc.RegisterDefinition(ctx, bad, "admin"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("unknown sign mode error = %v", err)
+	}
+	bad = countersignDefinition()
+	bad.States[0].SignMode = "single"
+	bad.States[0].Signers = nil
+	bad.Transitions[len(bad.Transitions)-1].From = "draft"
+	bad.Transitions[len(bad.Transitions)-1].To = "rejected"
+	if _, err := svc.RegisterDefinition(ctx, bad, "admin"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("veto outside countersign error = %v", err)
+	}
+	def, err := svc.RegisterDefinition(ctx, countersignDefinition(), "admin")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	inst, _ := svc.Start(ctx, def.ID, "doc-1", "admin")
+	if _, _, err := svc.Transition(ctx, inst.ID, "submit", "admin", ""); err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if _, hist, err := svc.Transition(ctx, inst.ID, "approve", "alice", "a"); err != nil || hist == nil || hist.FromState != "review" || hist.ToState != "review" {
+		t.Fatalf("first signoff: %v %v", hist, err)
+	}
+	vetoed, hist, err := svc.Transition(ctx, inst.ID, "reject", "bob", "veto-1")
+	if err != nil || hist == nil || vetoed.CurrentState != "rejected" {
+		t.Fatalf("veto: inst=%+v hist=%+v err=%v", vetoed, hist, err)
+	}
+	if task, _ := repo.GetTask(ctx, inst.ID, "review"); task != nil {
+		t.Fatal("veto must clear open task")
 	}
 }

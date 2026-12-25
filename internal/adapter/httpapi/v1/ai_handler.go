@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	appai "github.com/huzibaile/metaweave/internal/app/ai"
 	domainai "github.com/huzibaile/metaweave/internal/domain/ai"
 )
 
@@ -173,6 +174,10 @@ func mapAIError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "ai_action_not_found", "ai action not found")
 	case errors.Is(err, domainai.ErrInvocationNotFound):
 		writeError(w, http.StatusNotFound, "ai_invocation_not_found", "ai invocation not found")
+	case errors.Is(err, domainai.ErrJobNotFound):
+		writeError(w, http.StatusNotFound, "ai_job_not_found", "ai async job not found")
+	case errors.Is(err, appai.ErrOperationsUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "ai_operations_unavailable", "ai operations storage is not configured")
 	case errors.Is(err, domainai.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "ai action not permitted")
 	case errors.Is(err, domainai.ErrDisabled):

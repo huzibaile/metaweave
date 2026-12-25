@@ -101,6 +101,7 @@ type Service struct {
 	audit       AuditWriter
 	tools       map[string]Tool
 	metrics     Metrics
+	ops         OperationsStore
 	now         func() time.Time
 	quotaWindow time.Duration
 }

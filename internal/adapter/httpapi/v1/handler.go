@@ -25,6 +25,7 @@ type MetadataService interface {
 	RegisterField(ctx context.Context, f domainmeta.Field, actor string) (*domainmeta.Field, error)
 	PublishPackage(ctx context.Context, packageID, version, actor string) (*domainmeta.PublishRecord, error)
 	GetPublishedResourceSchema(ctx context.Context, packageNamespace, resourceLogicalID string) (*appsvc.UISchema, error)
+	ListPublishedSchemas(ctx context.Context) ([]appsvc.UISchema, error)
 	InstallPackage(ctx context.Context, manifest []byte, actor string) (*domainmeta.InstallRecord, error)
 	InstallPackageWithAssets(ctx context.Context, manifest []byte, assets []domainmeta.PackageAsset, actor string) (*domainmeta.InstallRecord, error)
 	GetPackageAsset(ctx context.Context, namespace, path string) (*domainmeta.PackageAsset, error)
@@ -61,12 +62,21 @@ type Services struct {
 	Documents  DocumentServices
 	Actions    ActionService
 	AI         AIService
+	AIOps      AIOpsService
 	AIDesign   AIDesignService
 	Workflows  WorkflowService
 	Retention  RetentionService
 	DMS        DMSService
+	// Accounts 是本地账号口令登录服务（DEF-053）；为空时不存在 /auth 端点。
+	Accounts AccountService
+	// DesignDrafts 是可视化设计工作台草稿服务（DEF-034）；为空时不存在设计草稿端点。
+	DesignDrafts DesignDraftService
 	// OpsAudit 记录运维接口（保留期清理、死信重放）的审计。
 	OpsAudit OpsAudit
+	// Automation 是受限 DSL 异步 Job 服务（DEF-022）；为空时不暴露端点。
+	Automation AutomationService
+	// Registry 是私有包仓库与签名制品分发服务（DEF-046）；为空时不暴露端点。
+	Registry RegistryService
 }
 
 // OpsAudit 是运维操作审计的最小接口；由审计服务实现。
@@ -76,22 +86,29 @@ type OpsAudit interface {
 
 // Handler 是 v1 API 处理器。
 type Handler struct {
-	router     *http.ServeMux
-	metadata   MetadataService
-	permission PermissionService
-	documents  DocumentServices
-	actions    ActionService
-	ai         AIService
-	aiDesign   AIDesignService
-	workflows  WorkflowService
-	retention  RetentionService
-	dms        DMSService
+	router *http.ServeMux
+	// opsRouter 承载仅接受运维令牌的系统接口，先于用户认证中间件分发。
+	opsRouter    *http.ServeMux
+	metadata     MetadataService
+	permission   PermissionService
+	documents    DocumentServices
+	actions      ActionService
+	ai           AIService
+	aiOps        AIOpsService
+	aiDesign     AIDesignService
+	workflows    WorkflowService
+	retention    RetentionService
+	dms          DMSService
+	accounts     AccountService
+	designDrafts DesignDraftService
 	// authenticator 非空时强制 Bearer 令牌，忽略 X-Actor-ID。
 	authenticator auth.Authenticator
 	// operationsToken 保护运维接口；为空时运维接口一律拒绝。
 	operationsToken string
 	// opsAudit 记录运维接口的请求与结果。
-	opsAudit OpsAudit
+	opsAudit   OpsAudit
+	automation AutomationService
+	registry   RegistryService
 }
 
 // Option 配置 v1 处理器。
@@ -111,17 +128,23 @@ func WithAuthenticator(a auth.Authenticator) Option {
 // NewHandler 创建 v1 处理器。
 func NewHandler(services Services, opts ...Option) http.Handler {
 	h := &Handler{
-		router:     http.NewServeMux(),
-		metadata:   services.Metadata,
-		permission: services.Permission,
-		documents:  services.Documents,
-		actions:    services.Actions,
-		ai:         services.AI,
-		aiDesign:   services.AIDesign,
-		workflows:  services.Workflows,
-		retention:  services.Retention,
-		dms:        services.DMS,
-		opsAudit:   services.OpsAudit,
+		router:       http.NewServeMux(),
+		opsRouter:    http.NewServeMux(),
+		metadata:     services.Metadata,
+		permission:   services.Permission,
+		documents:    services.Documents,
+		actions:      services.Actions,
+		ai:           services.AI,
+		aiOps:        services.AIOps,
+		aiDesign:     services.AIDesign,
+		workflows:    services.Workflows,
+		retention:    services.Retention,
+		dms:          services.DMS,
+		accounts:     services.Accounts,
+		designDrafts: services.DesignDrafts,
+		opsAudit:     services.OpsAudit,
+		automation:   services.Automation,
+		registry:     services.Registry,
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -133,6 +156,8 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 	h.router.HandleFunc("POST /fields", h.registerField)
 	h.router.HandleFunc("POST /packages/{id}/publish", h.publishPackage)
 	h.router.HandleFunc("GET /schema/{namespace}/{resource}", h.getSchema)
+	h.router.HandleFunc("GET /schemas", h.listSchemas)
+	h.router.HandleFunc("GET /me", h.getMe)
 
 	// 包安装端点
 	h.registerInstallRoutes()
@@ -163,6 +188,7 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 
 	// 受控 AI 端点
 	h.registerAIRoutes()
+	h.registerAIOpsRoutes()
 	h.registerAIDesignRoutes()
 
 	// 工作流端点
@@ -170,11 +196,45 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 
 	// 文档多版本管理端点
 	h.registerDMSRoutes()
-
-	if h.authenticator != nil {
-		return h.authenticated(h.router)
+	// 文档只读在线预览端点（DEF-050）：应用服务未启用预览时保持端点不存在。
+	if preview, ok := h.dms.(DMSPreviewService); ok {
+		h.registerDMSPreviewRoutes(preview)
 	}
-	return h.router
+	// 受限 DSL 异步 Job（DEF-022）
+	if h.automation != nil {
+		h.registerAutomationRoutes(h.automation)
+	}
+	// 私有包仓库与签名制品分发（DEF-046）
+	if h.registry != nil {
+		h.registerRegistryRoutes(h.registry)
+	}
+
+	// 设计工作台草稿端点（DEF-034）
+	h.registerDesignDraftRoutes()
+
+	// 本地账号登录端点（DEF-053）：/auth/login 必须匿名可达，登出要求已认证。
+	if h.accounts != nil {
+		h.router.HandleFunc("POST /auth/login", h.login)
+		h.router.HandleFunc("POST /auth/logout", h.logout)
+	}
+
+	var business http.Handler = h.router
+	if h.authenticator != nil {
+		business = h.authenticated(h.router)
+	}
+	if h.opsRouter == nil {
+		return business
+	}
+	// 运维接口以独立令牌鉴权（requireOperations），不能被全局用户 JWT
+	// 中间件抢先返回 401；命中运维路由模式时只交给 opsRouter，
+	// 未携带/携带错误令牌由 requireOperations 统一返回 403。
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pattern := h.opsRouter.Handler(r); pattern != "" {
+			h.opsRouter.ServeHTTP(w, r)
+			return
+		}
+		business.ServeHTTP(w, r)
+	})
 }
 
 type principalContextKey struct{}
@@ -182,6 +242,11 @@ type principalContextKey struct{}
 // authenticated 校验 Bearer 令牌并把主体放入上下文；失败直接 401。
 func (h *Handler) authenticated(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 口令登录本身不能要求 Bearer 令牌。
+		if h.accounts != nil && r.Method == http.MethodPost && r.URL.Path == "/auth/login" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		principal, err := h.authenticator.Authenticate(r)
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid credentials")
@@ -311,6 +376,34 @@ func (h *Handler) getSchema(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, schema)
+}
+
+// listSchemas 返回所有已启用包中的已发布资源描述，供前端导航与渲染器发现资源。
+func (h *Handler) listSchemas(w http.ResponseWriter, r *http.Request) {
+	schemas, err := h.metadata.ListPublishedSchemas(r.Context())
+	if err != nil {
+		mapMetadataError(w, err)
+		return
+	}
+	if schemas == nil {
+		schemas = []appsvc.UISchema{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schemas": schemas})
+}
+
+// getMe 返回当前请求的主体。SPA 用它在登录后验证令牌并取得权限判定所需的
+// principalId；它不返回任何令牌或密钥内容。
+func (h *Handler) getMe(w http.ResponseWriter, r *http.Request) {
+	if principal, ok := r.Context().Value(principalContextKey{}).(auth.Principal); ok {
+		writeJSON(w, http.StatusOK, map[string]any{"principalId": principal.ID, "kind": string(principal.Kind)})
+		return
+	}
+	id := actor(r)
+	if !actorUUIDPattern.MatchString(id) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "no authenticated principal")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"principalId": id, "kind": "user"})
 }
 
 func (h *Handler) createPrincipal(w http.ResponseWriter, r *http.Request) {
@@ -482,11 +575,34 @@ func decodeOrFail(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeJSONWithOptions(w, r, dst, false)
+}
+
+// decodeJSONExactNumbers 与 decodeJSON 相同，但把未类型化的
+// JSON 数字保留为 json.Number，避免请求载荷中的高精度小数
+// 在进入文档服务前被 float64 截断。
+func decodeJSONExactNumbers(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeJSONWithOptions(w, r, dst, true)
+}
+
+func decodeJSONWithOptions(w http.ResponseWriter, r *http.Request, dst any, exactNumbers bool) error {
 	if !strings.Contains(r.Header.Get("Content-Type"), "application/json") {
 		return errors.New("content type must be application/json")
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	return json.NewDecoder(r.Body).Decode(dst)
+	dec := json.NewDecoder(r.Body)
+	if exactNumbers {
+		dec.UseNumber()
+	}
+	return dec.Decode(dst)
+}
+
+func decodeDocumentOrFail(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := decodeJSONExactNumbers(w, r, dst); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_input", "invalid request body")
+		return false
+	}
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, status int, response any) {

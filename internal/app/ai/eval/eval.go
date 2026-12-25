@@ -34,23 +34,29 @@ type Suite struct {
 
 // Result 是单条用例的结果。
 type Result struct {
-	ID         string `json:"id"`
-	Passed     bool   `json:"passed"`
-	Reason     string `json:"reason,omitempty"`
-	Output     string `json:"output,omitempty"`
-	Provider   string `json:"provider,omitempty"`
-	Model      string `json:"model,omitempty"`
-	DurationMS int64  `json:"durationMs"`
+	ID           string `json:"id"`
+	Passed       bool   `json:"passed"`
+	Reason       string `json:"reason,omitempty"`
+	Output       string `json:"output,omitempty"`
+	Provider     string `json:"provider,omitempty"`
+	Model        string `json:"model,omitempty"`
+	DurationMS   int64  `json:"durationMs"`
+	InputTokens  int    `json:"inputTokens"`
+	OutputTokens int    `json:"outputTokens"`
 }
 
 // Report 是一次评测的汇总。
 type Report struct {
-	Suite     string   `json:"suite"`
-	StartedAt string   `json:"startedAt"`
-	Total     int      `json:"total"`
-	Passed    int      `json:"passed"`
-	Failed    int      `json:"failed"`
-	Results   []Result `json:"results"`
+	Suite        string   `json:"suite"`
+	StartedAt    string   `json:"startedAt"`
+	Total        int      `json:"total"`
+	Passed       int      `json:"passed"`
+	Failed       int      `json:"failed"`
+	AvgLatencyMS int64    `json:"avgLatencyMs"`
+	InputTokens  int      `json:"inputTokens"`
+	OutputTokens int      `json:"outputTokens"`
+	CostMicroUSD int64    `json:"costMicroUsd"`
+	Results      []Result `json:"results"`
 }
 
 // Run 逐条执行用例并汇总结果；单条失败不会中断其余用例。
@@ -95,6 +101,12 @@ func Run(ctx context.Context, completer domainai.Completer, suite Suite) (Report
 			report.Failed++
 		}
 		report.Results = append(report.Results, result)
+		report.InputTokens += result.InputTokens
+		report.OutputTokens += result.OutputTokens
+		report.AvgLatencyMS += result.DurationMS
+	}
+	if report.Total > 0 {
+		report.AvgLatencyMS /= int64(report.Total)
 	}
 	return report, nil
 }
@@ -122,6 +134,8 @@ func runCase(ctx context.Context, completer domainai.Completer, suite Suite, tes
 	result.Output = response.Text
 	result.Provider = response.Provider
 	result.Model = response.Model
+	result.InputTokens = response.InputTokens
+	result.OutputTokens = response.OutputTokens
 	if reason := checkResponse(testCase, response); reason != "" {
 		result.Reason = reason
 		return result

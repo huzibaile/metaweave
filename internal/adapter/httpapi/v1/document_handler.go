@@ -58,7 +58,7 @@ func (h *Handler) createDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req createDocumentRequest
-	if !decodeOrFail(w, r, &req) {
+	if !decodeDocumentOrFail(w, r, &req) {
 		return
 	}
 
@@ -187,7 +187,7 @@ func (h *Handler) updateDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req updateDocumentRequest
-	if !decodeOrFail(w, r, &req) {
+	if !decodeDocumentOrFail(w, r, &req) {
 		return
 	}
 
@@ -276,7 +276,7 @@ func (h *Handler) batchDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req batchDocumentRequest
-	if !decodeOrFail(w, r, &req) {
+	if !decodeDocumentOrFail(w, r, &req) {
 		return
 	}
 	results, err := h.documents.Service.Batch(ctx, table, req.Action, req.Items, actor(r))

@@ -1,0 +1,79 @@
+# MetaWeave 托管测试环境主服务单元（单机 systemd 默认形态）。
+#
+# 安装位置：/etc/systemd/system/metaweave.service
+# 运行身份：专用非 root 用户 metaweave；配置由 PID 1 从 root:root 0600 文件读取。
+# 资源基线：MemoryHigh=768M / MemoryMax=1G / CPUQuota=150% / TasksMax=256 /
+#           LimitNOFILE=4096。MemoryHigh、MemorySwapMax、CPUQuota 依赖 cgroup v2。
+[Unit]
+Description=MetaWeave API (hosted test environment)
+After=network-online.target postgresql.service metaweave-postgres.service
+Wants=network-online.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=metaweave
+Group=metaweave
+WorkingDirectory=/var/lib/metaweave
+EnvironmentFile=/etc/metaweave/metaweave.env
+Environment=GOMAXPROCS=2
+ExecStart=/opt/metaweave/bin/metaweave serve
+
+# 进程生命周期：仅异常退出重启；SIGTERM 优雅停机 10s，systemd 最多等 30s。
+Restart=on-failure
+RestartSec=5s
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStartSec=30s
+TimeoutStopSec=30s
+
+# cgroup v2 资源基线（4 vCPU / 14 GiB 测试机上的单实例）。
+MemoryAccounting=true
+MemoryHigh=768M
+MemoryMax=1G
+MemorySwapMax=0
+CPUAccounting=true
+CPUQuota=150%
+TasksMax=256
+LimitNOFILE=4096
+IOAccounting=true
+IOWeight=50
+
+# 服务日志写入 journald，并由单元级速率限制约束日志洪峰（systemd >= 240）。
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=metaweave
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=1000
+
+# 最小权限加固。
+UMask=0027
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+ReadWritePaths=/var/lib/metaweave /var/log/metaweave
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

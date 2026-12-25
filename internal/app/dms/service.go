@@ -178,7 +178,11 @@ func (s *Service) DeleteNode(ctx context.Context, nodeID, actor string) error {
 	if err != nil {
 		return err
 	}
-	if children > 0 || documents > 0 {
+	references, err := s.repo.CountDocumentLinksByNode(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	if children > 0 || documents > 0 || references > 0 {
 		return fmt.Errorf("%w: 请先删除子节点与文档", domain.ErrNodeNotEmpty)
 	}
 	if err := s.repo.DeleteNode(ctx, nodeID); err != nil {
@@ -248,6 +252,12 @@ func (s *Service) CreateDocument(ctx context.Context, in CreateDocumentInput) (*
 		return nil, fmt.Errorf("%w: 文档类型不能为空", domain.ErrInvalidInput)
 	}
 
+	// 模板初始化出的 v1 也参与全文检索：先在事务外读取并提取，失败不阻断文档创建。
+	var templateContent contentExtraction
+	if templateVersion != nil {
+		templateContent = s.extractVersionContent(templateVersion.StorageKey, templateVersion.Filename, templateVersion.ContentType)
+	}
+
 	err = s.repo.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := s.repo.CreateDocument(txCtx, doc); err != nil {
 			return err
@@ -268,6 +278,9 @@ func (s *Service) CreateDocument(ctx context.Context, in CreateDocumentInput) (*
 				CreatedAt:     now,
 			}
 			if err := s.repo.CreateVersion(txCtx, version); err != nil {
+				return err
+			}
+			if err := s.repo.UpsertSearchIndex(txCtx, buildIndexRecord(version, templateContent)); err != nil {
 				return err
 			}
 			doc.CurrentVersion = 1
@@ -297,7 +310,98 @@ func (s *Service) ListDocuments(ctx context.Context, nodeID, principalID string)
 	if err := s.authorize(ctx, principalID, ActionRead); err != nil {
 		return nil, err
 	}
-	return s.repo.ListDocuments(ctx, nodeID)
+	direct, err := s.repo.ListDocuments(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	linked, err := s.repo.ListLinkedDocuments(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Document, 0, len(direct)+len(linked))
+	seen := make(map[string]struct{}, len(direct))
+	for _, doc := range direct {
+		seen[doc.ID] = struct{}{}
+		out = append(out, doc)
+	}
+	for _, doc := range linked {
+		if _, exists := seen[doc.ID]; exists {
+			continue
+		}
+		doc.Linked = true
+		out = append(out, doc)
+	}
+	return out, nil
+}
+
+// LinkDocument 把已有文档引用到另一个非空间节点（多归属）；文档本体仍只有一份。
+func (s *Service) LinkDocument(ctx context.Context, docID, nodeID, actor string) (*domain.DocumentLink, error) {
+	if err := s.authorize(ctx, actor, ActionWrite); err != nil {
+		return nil, err
+	}
+	doc, err := s.repo.GetDocument(ctx, docID)
+	if err != nil {
+		return nil, err
+	}
+	node, err := s.repo.GetNode(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if node.Type == domain.NodeSpace {
+		return nil, fmt.Errorf("%w: 文档只能引用到项目、模块或阶段节点", domain.ErrInvalidInput)
+	}
+	if node.ID == doc.NodeID {
+		return nil, fmt.Errorf("%w: 文档已在目标节点主归属中", domain.ErrInvalidInput)
+	}
+	existing, err := s.repo.ListDocumentLinks(ctx, doc.ID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range existing {
+		if existing[i].NodeID == node.ID {
+			return &existing[i], nil
+		}
+	}
+	link := &domain.DocumentLink{
+		DocumentID: doc.ID,
+		NodeID:     node.ID,
+		LinkedBy:   actor,
+		LinkedAt:   s.now().UTC(),
+	}
+	if err := s.repo.CreateDocumentLink(ctx, link); err != nil {
+		return nil, err
+	}
+	if err := s.writeAudit(ctx, actor, "dms.document.link", resourceKindDocument, doc.ID,
+		map[string]any{"nodeId": node.ID, "title": doc.Title}); err != nil {
+		return nil, err
+	}
+	return link, nil
+}
+
+// UnlinkDocument 移除文档在节点上的引用；主归属不受影响。
+func (s *Service) UnlinkDocument(ctx context.Context, docID, nodeID, actor string) error {
+	if err := s.authorize(ctx, actor, ActionWrite); err != nil {
+		return err
+	}
+	if strings.TrimSpace(nodeID) == "" {
+		return fmt.Errorf("%w: nodeId 不能为空", domain.ErrInvalidInput)
+	}
+	if err := s.repo.DeleteDocumentLink(ctx, docID, nodeID); err != nil {
+		return err
+	}
+	return s.writeAudit(ctx, actor, "dms.document.unlink", resourceKindDocument, docID,
+		map[string]any{"nodeId": nodeID})
+}
+
+// ListDocumentLinks 返回文档被引用到的其他节点。
+func (s *Service) ListDocumentLinks(ctx context.Context, docID, principalID string) ([]domain.DocumentLink, error) {
+	if err := s.authorize(ctx, principalID, ActionRead); err != nil {
+		return nil, err
+	}
+	if _, err := s.repo.GetDocument(ctx, docID); err != nil {
+		return nil, err
+	}
+	return s.repo.ListDocumentLinks(ctx, docID)
 }
 
 // RenameDocument 修改编辑中文档的标题。
@@ -364,14 +468,17 @@ func (s *Service) UploadVersion(ctx context.Context, docID string, in UploadVers
 	if err != nil {
 		return nil, err
 	}
+	filename := sanitizeFilename(in.Filename)
+	contentType := contentTypeOrJSON(in.ContentType)
+	extraction := s.extractVersionContent(key, filename, contentType)
 	version := &domain.Version{
 		ID:            id.New(),
 		DocumentID:    doc.ID,
 		SHA256:        sha,
 		StorageKey:    key,
 		Size:          size,
-		Filename:      sanitizeFilename(in.Filename),
-		ContentType:   contentTypeOrJSON(in.ContentType),
+		Filename:      filename,
+		ContentType:   contentType,
 		Label:         strings.TrimSpace(in.Label),
 		Comment:       strings.TrimSpace(in.Comment),
 		BaseVersionNo: doc.CurrentVersion,
@@ -386,6 +493,9 @@ func (s *Service) UploadVersion(ctx context.Context, docID string, in UploadVers
 		}
 		version.VersionNo = next
 		if err := s.repo.CreateVersion(txCtx, version); err != nil {
+			return err
+		}
+		if err := s.repo.UpsertSearchIndex(txCtx, buildIndexRecord(version, extraction)); err != nil {
 			return err
 		}
 		doc.CurrentVersion = next
@@ -476,6 +586,8 @@ func (s *Service) Rollback(ctx context.Context, docID string, versionNo int, com
 	if target.VersionNo == doc.CurrentVersion {
 		return nil, fmt.Errorf("%w: 目标版本已是当前版本", domain.ErrInvalidInput)
 	}
+	// 回滚产生的新版本复用目标版本内容，检索索引也随新版本号刷新。
+	extraction := s.extractVersionContent(target.StorageKey, target.Filename, target.ContentType)
 	version := &domain.Version{
 		ID:            id.New(),
 		DocumentID:    doc.ID,
@@ -497,6 +609,9 @@ func (s *Service) Rollback(ctx context.Context, docID string, versionNo int, com
 		}
 		version.VersionNo = next
 		if err := s.repo.CreateVersion(txCtx, version); err != nil {
+			return err
+		}
+		if err := s.repo.UpsertSearchIndex(txCtx, buildIndexRecord(version, extraction)); err != nil {
 			return err
 		}
 		doc.CurrentVersion = next

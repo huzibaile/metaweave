@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -171,6 +172,89 @@ func (r *Repository) ListDocuments(ctx context.Context, nodeID string) ([]domain
 		docs = append(docs, *doc)
 	}
 	return docs, rows.Err()
+}
+
+// ListLinkedDocuments 列出通过引用挂在节点上的文档；主归属仍由文档的 node_id 决定。
+func (r *Repository) ListLinkedDocuments(ctx context.Context, nodeID string) ([]domain.Document, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT d.id, d.node_id, d.doc_type, d.title, COALESCE(d.template_id, ''), d.current_version_no, d.state,
+		   d.locked_by, d.locked_at, d.lock_expires_at, d.created_by, d.created_at, d.updated_at,
+		   d.finalized_by, d.finalized_at, d.status_reason
+		 FROM dms_document_link l
+		 JOIN dms_document d ON d.id = l.document_id
+		 WHERE l.node_id=$1 ORDER BY l.linked_at, d.title`, nodeID)
+	if err != nil {
+		return nil, fmt.Errorf("list linked dms documents: %w", err)
+	}
+	defer rows.Close()
+	docs := make([]domain.Document, 0)
+	for rows.Next() {
+		doc, err := scanDocument(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan linked dms document: %w", err)
+		}
+		doc.Linked = true
+		docs = append(docs, *doc)
+	}
+	return docs, rows.Err()
+}
+
+// CreateDocumentLink 新增文档到目标节点的引用。
+func (r *Repository) CreateDocumentLink(ctx context.Context, link *domain.DocumentLink) error {
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`INSERT INTO dms_document_link (document_id, node_id, linked_by, linked_at)
+		 VALUES ($1, $2, $3, $4)`,
+		link.DocumentID, link.NodeID, link.LinkedBy, link.LinkedAt)
+	if err != nil {
+		if pgerr.IsUniqueViolation(err, "dms_document_link_pkey") {
+			return domain.ErrConflict
+		}
+		return fmt.Errorf("create dms document link: %w", err)
+	}
+	return nil
+}
+
+// DeleteDocumentLink 移除文档引用。
+func (r *Repository) DeleteDocumentLink(ctx context.Context, documentID, nodeID string) error {
+	tag, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`DELETE FROM dms_document_link WHERE document_id=$1 AND node_id=$2`, documentID, nodeID)
+	if err != nil {
+		return fmt.Errorf("delete dms document link: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// ListDocumentLinks 列出文档的全部引用节点。
+func (r *Repository) ListDocumentLinks(ctx context.Context, documentID string) ([]domain.DocumentLink, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT document_id, node_id, linked_by, linked_at
+		 FROM dms_document_link WHERE document_id=$1 ORDER BY linked_at, node_id`, documentID)
+	if err != nil {
+		return nil, fmt.Errorf("list dms document links: %w", err)
+	}
+	defer rows.Close()
+	links := make([]domain.DocumentLink, 0)
+	for rows.Next() {
+		var link domain.DocumentLink
+		if err := rows.Scan(&link.DocumentID, &link.NodeID, &link.LinkedBy, &link.LinkedAt); err != nil {
+			return nil, fmt.Errorf("scan dms document link: %w", err)
+		}
+		links = append(links, link)
+	}
+	return links, rows.Err()
+}
+
+// CountDocumentLinksByNode 统计指向该节点的引用数量。
+func (r *Repository) CountDocumentLinksByNode(ctx context.Context, nodeID string) (int, error) {
+	var count int
+	if err := dbtx.From(ctx, r.pool).QueryRow(ctx,
+		`SELECT count(*) FROM dms_document_link WHERE node_id=$1`, nodeID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count dms document links: %w", err)
+	}
+	return count, nil
 }
 
 // SaveDocument 更新文档可变字段。
@@ -399,6 +483,117 @@ func (r *Repository) SetTemplateCurrent(ctx context.Context, templateID string, 
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+// ListAllDocuments 列出全部文档，供管理员重建检索索引。
+func (r *Repository) ListAllDocuments(ctx context.Context) ([]domain.Document, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT id, node_id, doc_type, title, COALESCE(template_id, ''), current_version_no, state,
+		   locked_by, locked_at, lock_expires_at, created_by, created_at, updated_at,
+		   finalized_by, finalized_at, status_reason
+		 FROM dms_document ORDER BY created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("list all dms documents: %w", err)
+	}
+	defer rows.Close()
+	docs := make([]domain.Document, 0)
+	for rows.Next() {
+		doc, err := scanDocument(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan dms document: %w", err)
+		}
+		docs = append(docs, *doc)
+	}
+	return docs, rows.Err()
+}
+
+// UpsertSearchIndex 写入或替换文档当前版本的检索索引。
+// search_vector 由应用层切词后的空格分隔词元经 to_tsvector('simple', …) 生成，
+// 因此中文二元组与拉丁词元都以完整词位入库，可被 GIN 索引直接命中。
+func (r *Repository) UpsertSearchIndex(ctx context.Context, index *domain.DocumentIndex) error {
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx,
+		`INSERT INTO dms_search_index (document_id, version_no, sha256, index_status, content_text, search_vector, indexed_at)
+		 VALUES ($1, $2, $3, $4, $5, to_tsvector('simple', $6), $7)
+		 ON CONFLICT (document_id) DO UPDATE SET
+		   version_no = EXCLUDED.version_no,
+		   sha256 = EXCLUDED.sha256,
+		   index_status = EXCLUDED.index_status,
+		   content_text = EXCLUDED.content_text,
+		   search_vector = EXCLUDED.search_vector,
+		   indexed_at = EXCLUDED.indexed_at`,
+		index.DocumentID, index.VersionNo, index.SHA256, string(index.Status), index.ContentText,
+		strings.Join(index.Tokens, " "), index.IndexedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert dms search index: %w", err)
+	}
+	return nil
+}
+
+// SearchDocuments 执行检索。TSQuery 非空时走 GIN 全文索引并可按标题子串命中；
+// TSQuery 为空时退化为标题与正文的大小写不敏感子串匹配。
+// 索引行通过 version_no = current_version_no 关联，旧版本正文永远不会被检出。
+func (r *Repository) SearchDocuments(ctx context.Context, query domain.SearchQuery) ([]domain.SearchHit, error) {
+	limit := query.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if query.TSQuery == "" {
+		return r.searchDocumentsSubstring(ctx, query.Normalized, limit)
+	}
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT d.id, d.node_id, COALESCE(n.name, ''), d.title, d.doc_type, d.state,
+		   d.current_version_no, d.updated_at, COALESCE(i.content_text, ''), COALESCE(i.index_status, '')
+		 FROM dms_document d
+		 LEFT JOIN dms_node n ON n.id = d.node_id
+		 LEFT JOIN dms_search_index i ON i.document_id = d.id AND i.version_no = d.current_version_no
+		 WHERE (i.search_vector IS NOT NULL AND i.search_vector @@ to_tsquery('simple', $1))
+		    OR strpos(lower(d.title), $2) > 0
+		 ORDER BY
+		   CASE WHEN strpos(lower(d.title), $2) > 0 THEN 0 ELSE 1 END,
+		   COALESCE(ts_rank_cd(i.search_vector, to_tsquery('simple', $1)), 0) DESC,
+		   d.updated_at DESC, d.id
+		 LIMIT $3`, query.TSQuery, query.Normalized, limit)
+	if err != nil {
+		return nil, fmt.Errorf("search dms documents: %w", err)
+	}
+	defer rows.Close()
+	return scanSearchHits(rows)
+}
+
+func (r *Repository) searchDocumentsSubstring(ctx context.Context, needle string, limit int) ([]domain.SearchHit, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx,
+		`SELECT d.id, d.node_id, COALESCE(n.name, ''), d.title, d.doc_type, d.state,
+		   d.current_version_no, d.updated_at, COALESCE(i.content_text, ''), COALESCE(i.index_status, '')
+		 FROM dms_document d
+		 LEFT JOIN dms_node n ON n.id = d.node_id
+		 LEFT JOIN dms_search_index i ON i.document_id = d.id AND i.version_no = d.current_version_no
+		 WHERE strpos(lower(d.title), $1) > 0
+		    OR (i.document_id IS NOT NULL AND strpos(lower(i.content_text), $1) > 0)
+		 ORDER BY CASE WHEN strpos(lower(d.title), $1) > 0 THEN 0 ELSE 1 END,
+		   d.updated_at DESC, d.id
+		 LIMIT $2`, needle, limit)
+	if err != nil {
+		return nil, fmt.Errorf("search dms documents by substring: %w", err)
+	}
+	defer rows.Close()
+	return scanSearchHits(rows)
+}
+
+func scanSearchHits(rows pgx.Rows) ([]domain.SearchHit, error) {
+	hits := make([]domain.SearchHit, 0)
+	for rows.Next() {
+		var hit domain.SearchHit
+		var state, status string
+		if err := rows.Scan(&hit.DocumentID, &hit.NodeID, &hit.NodeName, &hit.Title, &hit.DocType,
+			&state, &hit.CurrentVersion, &hit.UpdatedAt, &hit.ContentText, &status); err != nil {
+			return nil, fmt.Errorf("scan dms search hit: %w", err)
+		}
+		hit.State = domain.State(state)
+		hit.IndexStatus = domain.IndexStatus(status)
+		hits = append(hits, hit)
+	}
+	return hits, rows.Err()
 }
 
 type rowScanner interface {

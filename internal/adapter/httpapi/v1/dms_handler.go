@@ -23,6 +23,9 @@ type DMSService interface {
 	CreateDocument(ctx context.Context, in appdms.CreateDocumentInput) (*domaindms.Document, error)
 	GetDocument(ctx context.Context, docID, principalID string) (*domaindms.Document, error)
 	ListDocuments(ctx context.Context, nodeID, principalID string) ([]domaindms.Document, error)
+	LinkDocument(ctx context.Context, docID, nodeID, actor string) (*domaindms.DocumentLink, error)
+	UnlinkDocument(ctx context.Context, docID, nodeID, actor string) error
+	ListDocumentLinks(ctx context.Context, docID, principalID string) ([]domaindms.DocumentLink, error)
 	RenameDocument(ctx context.Context, docID, title, actor string) (*domaindms.Document, error)
 	UploadVersion(ctx context.Context, docID string, in appdms.UploadVersionInput) (*domaindms.Version, error)
 	ListVersions(ctx context.Context, docID, principalID string) ([]domaindms.Version, error)
@@ -38,6 +41,8 @@ type DMSService interface {
 	UploadTemplateVersion(ctx context.Context, templateID, filename, contentType string, reader io.Reader, actor string) (*domaindms.TemplateVersion, error)
 	ListTemplateVersions(ctx context.Context, templateID, principalID string) ([]domaindms.TemplateVersion, error)
 	OpenTemplateVersion(ctx context.Context, templateID string, versionNo int, principalID string) (*domaindms.TemplateVersion, io.ReadCloser, error)
+	SearchDocuments(ctx context.Context, query string, limit int, principalID string) ([]domaindms.SearchHit, error)
+	ReindexSearch(ctx context.Context, actor string) (*appdms.ReindexReport, error)
 	MaxUpload() int64
 }
 
@@ -50,6 +55,9 @@ func (h *Handler) registerDMSRoutes() {
 	h.router.HandleFunc("POST /dms/documents", h.createDMSDocument)
 	h.router.HandleFunc("GET /dms/documents/{id}", h.getDMSDocument)
 	h.router.HandleFunc("PATCH /dms/documents/{id}", h.renameDMSDocument)
+	h.router.HandleFunc("GET /dms/documents/{id}/links", h.listDMSDocumentLinks)
+	h.router.HandleFunc("POST /dms/documents/{id}/links", h.linkDMSDocument)
+	h.router.HandleFunc("DELETE /dms/documents/{id}/links/{nodeId}", h.unlinkDMSDocument)
 	h.router.HandleFunc("GET /dms/documents/{id}/download", h.downloadDMSCurrent)
 	h.router.HandleFunc("GET /dms/documents/{id}/versions", h.listDMSVersions)
 	h.router.HandleFunc("POST /dms/documents/{id}/versions", h.uploadDMSVersion)
@@ -64,6 +72,8 @@ func (h *Handler) registerDMSRoutes() {
 	h.router.HandleFunc("GET /dms/templates/{id}/versions", h.listDMSTemplateVersions)
 	h.router.HandleFunc("POST /dms/templates/{id}/versions", h.uploadDMSTemplateVersion)
 	h.router.HandleFunc("GET /dms/templates/{id}/versions/{no}/download", h.downloadDMSTemplateVersion)
+	h.router.HandleFunc("GET /dms/search", h.searchDMSDocuments)
+	h.router.HandleFunc("POST /dms/search/reindex", h.reindexDMSSearch)
 }
 
 func (h *Handler) createDMSNode(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +174,51 @@ func (h *Handler) getDMSDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, doc)
+}
+
+func (h *Handler) listDMSDocumentLinks(w http.ResponseWriter, r *http.Request) {
+	links, err := h.dms.ListDocumentLinks(r.Context(), r.PathValue("id"), actor(r))
+	if err != nil {
+		mapDMSError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"links": links})
+}
+
+func (h *Handler) linkDMSDocument(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		NodeID string `json:"nodeId"`
+	}
+	if !decodeOrFail(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.NodeID) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_input", "nodeId 不能为空")
+		return
+	}
+	link, err := h.dms.LinkDocument(r.Context(), r.PathValue("id"), req.NodeID, actorID)
+	if err != nil {
+		mapDMSError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, link)
+}
+
+func (h *Handler) unlinkDMSDocument(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	docID, nodeID := r.PathValue("id"), r.PathValue("nodeId")
+	if err := h.dms.UnlinkDocument(r.Context(), docID, nodeID, actorID); err != nil {
+		mapDMSError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"unlinked": true, "documentId": docID, "nodeId": nodeID})
 }
 
 func (h *Handler) renameDMSDocument(w http.ResponseWriter, r *http.Request) {
@@ -407,6 +462,40 @@ func (h *Handler) downloadDMSTemplateVersion(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeDMSAttachment(w, version.Filename, version.ContentType, version.SHA256, reader)
+}
+
+// searchDMSDocuments 按关键词检索文档当前版本；无权读取的主体由服务层返回 403。
+func (h *Handler) searchDMSDocuments(w http.ResponseWriter, r *http.Request) {
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	limit := 0
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			writeError(w, http.StatusBadRequest, "invalid_input", "limit 必须是正整数")
+			return
+		}
+		limit = parsed
+	}
+	hits, err := h.dms.SearchDocuments(r.Context(), query, limit, actor(r))
+	if err != nil {
+		mapDMSError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": hits, "query": query})
+}
+
+// reindexDMSSearch 重建全部文档的检索索引，仅 dms.admin 可执行。
+func (h *Handler) reindexDMSSearch(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := requireActor(w, r)
+	if !ok {
+		return
+	}
+	report, err := h.dms.ReindexSearch(r.Context(), actorID)
+	if err != nil {
+		mapDMSError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 // extendDMSDeadline 为文件上传/下载放宽全局 HTTP 超时；

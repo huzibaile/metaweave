@@ -14,6 +14,7 @@ import (
 // ActionService 是受控业务动作的应用服务。
 type ActionService interface {
 	RegisterAction(ctx context.Context, a domainaction.Action, actor string) (*domainaction.Action, error)
+	ListActions(ctx context.Context, resourceID string) ([]domainaction.Action, error)
 	Execute(ctx context.Context, name, idempotencyKey, principalID string, input map[string]any) (*domainaction.Execution, error)
 	ListUnpublished(ctx context.Context, limit int) ([]domainaction.Event, error)
 	ListDeadLettered(ctx context.Context, limit int) ([]domainaction.Event, error)
@@ -22,10 +23,11 @@ type ActionService interface {
 
 func (h *Handler) registerActionRoutes() {
 	h.router.HandleFunc("POST /actions", h.registerAction)
+	h.router.HandleFunc("GET /actions", h.listActions)
 	h.router.HandleFunc("POST /actions/{name}/execute", h.executeAction)
-	h.router.HandleFunc("GET /outbox", h.requireOperations(h.listOutbox))
-	h.router.HandleFunc("GET /outbox/dead-letter", h.requireOperations(h.listDeadLettered))
-	h.router.HandleFunc("POST /outbox/dead-letter/{id}/replay", h.requireOperations(h.replayDeadLetter))
+	h.handleOperations("GET /outbox", h.listOutbox)
+	h.handleOperations("GET /outbox/dead-letter", h.listDeadLettered)
+	h.handleOperations("POST /outbox/dead-letter/{id}/replay", h.replayDeadLetter)
 }
 
 func (h *Handler) registerAction(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +54,20 @@ func (h *Handler) registerAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, created)
+}
+
+// listActions 返回动作定义，可用 resourceId 查询参数按资源过滤，
+// 供前端在受控动作按钮与表单间建立映射。
+func (h *Handler) listActions(w http.ResponseWriter, r *http.Request) {
+	actions, err := h.actions.ListActions(r.Context(), r.URL.Query().Get("resourceId"))
+	if err != nil {
+		mapActionError(w, err)
+		return
+	}
+	if actions == nil {
+		actions = []domainaction.Action{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"actions": actions})
 }
 
 func (h *Handler) executeAction(w http.ResponseWriter, r *http.Request) {

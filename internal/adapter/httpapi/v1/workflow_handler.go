@@ -34,7 +34,7 @@ func (h *Handler) registerWorkflowRoutes() {
 	h.router.HandleFunc("GET /workflows/instances/{id}/history", h.listWorkflowHistory)
 	h.router.HandleFunc("POST /workflows/instances/{id}/transitions", h.transitionWorkflow)
 	h.router.HandleFunc("GET /workflow-tasks", h.listWorkflowTasks)
-	h.router.HandleFunc("POST /workflow-tasks/escalate", h.requireOperations(h.escalateWorkflowTasks))
+	h.handleOperations("POST /workflow-tasks/escalate", h.escalateWorkflowTasks)
 }
 
 func (h *Handler) listWorkflowTasks(w http.ResponseWriter, r *http.Request) {
@@ -182,6 +182,10 @@ func mapWorkflowError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "task_required", "an open task is required for this state")
 	case errors.Is(err, domainwf.ErrTaskNotFound):
 		writeError(w, http.StatusNotFound, "task_not_found", "workflow task not found")
+	case errors.Is(err, domainwf.ErrNotSigner):
+		writeError(w, http.StatusForbidden, "not_signer", "actor is not a designated countersigner")
+	case errors.Is(err, domainwf.ErrAlreadySigned):
+		writeError(w, http.StatusConflict, "already_signed", "signer has already signed this task")
 	case errors.Is(err, domainwf.ErrConcurrentUpdate):
 		writeError(w, http.StatusConflict, "version_conflict", "instance was updated concurrently")
 	case errors.Is(err, appswf.ErrForbidden):

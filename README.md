@@ -17,8 +17,9 @@
 - S6 AI 网关与知识检索、签名 Webhook 投递、Outbox 多实例租约/死信、审计失败语义、HTTP 认证、保留期清理
 - S7 字段级读写权限与脱敏、元数据快照 DTO、包结构弃用/删除、包停用/启用审计
 - S8 已交付高风险切片独立评审与整改（S8-001）、组织模型与行级数据范围（S8-002）、实施人员二次开发验证包（S8-003）
+- S9 项目文档多版本管理（DMS-001～DMS-006）；Web 工作台（REQ-WEB-001 WEB-001～WEB-006：Vue 3 + TS + Element Plus、本地账号口令登录与会话吊销（S9-003）、预签发令牌入口、元数据驱动列表/表单、DMS 界面、任务箱、双端公式 golden）；DMS 全文检索（S9-006：当前版本正文索引、权限内检索与重建）；AI 异步任务与离线评测看板（S9-007：持久化队列/租约重试、评测趋势与版本对比、`/ai-ops` 运维看板）；设计工作台（S9-004：可视化元数据/流程设计器、草稿持久化、在线状态与多人协作编辑、revision 乐观锁与冲突解决、自动保存、草稿 JSON 导入导出、发布复用既有端点）
 
-详见 [S0-001](docs/09-实施/S0-001-工程骨架任务.md)、[S1-001](docs/09-实施/S1-001-元数据与权限内核.md)、[S2-001](docs/09-实施/S2-001-业务CRUD与公式引擎.md)、[S3-001](docs/09-实施/S3-001-受控业务动作与事务性Outbox.md)、[S4-001](docs/09-实施/S4-001-包清单与安装机制.md)、[S5-001](docs/09-实施/S5-001-可观测性基线.md)、[S6-001](docs/09-实施/S6-001-模型网关与受控AI动作.md)、[S6-011](docs/09-实施/S6-011-AI知识检索RAG.md)、[S6-012](docs/09-实施/S6-012-AI工具执行.md)、[S7-001](docs/09-实施/S7-001-字段级读写权限与脱敏.md)、[S8-001](docs/09-实施/S8-001-高风险切片独立评审与整改.md)、[S8-002](docs/09-实施/S8-002-组织模型与行级数据范围.md)、[S8-003](docs/09-实施/S8-003-实施人员二次开发验证包.md)。设计器、多租户、真实 IdP、包仓库、AI 异步慢任务仍未实现；本文档不代表已通过任何认证或生产就绪。
+详见 [S0-001](docs/09-实施/S0-001-工程骨架任务.md)、[S1-001](docs/09-实施/S1-001-元数据与权限内核.md)、[S2-001](docs/09-实施/S2-001-业务CRUD与公式引擎.md)、[S3-001](docs/09-实施/S3-001-受控业务动作与事务性Outbox.md)、[S4-001](docs/09-实施/S4-001-包清单与安装机制.md)、[S5-001](docs/09-实施/S5-001-可观测性基线.md)、[S6-001](docs/09-实施/S6-001-模型网关与受控AI动作.md)、[S6-011](docs/09-实施/S6-011-AI知识检索RAG.md)、[S6-012](docs/09-实施/S6-012-AI工具执行.md)、[S7-001](docs/09-实施/S7-001-字段级读写权限与脱敏.md)、[S8-001](docs/09-实施/S8-001-高风险切片独立评审与整改.md)、[S8-002](docs/09-实施/S8-002-组织模型与行级数据范围.md)、[S8-003](docs/09-实施/S8-003-实施人员二次开发验证包.md)。多租户、真实 IdP、包仓库、Office 在线预览与在线编辑、通用定时编排仍未实现；本文档不代表已通过任何认证或生产就绪。
 
 ## 1. 阅读顺序
 
@@ -129,6 +130,18 @@
 - [S7-003 包结构弃用与删除](docs/09-实施/S7-003-包结构弃用与删除.md)
 - [S8-002 组织模型与行级数据范围](docs/09-实施/S8-002-组织模型与行级数据范围.md)
 - [S8-003 实施人员二次开发验证包](docs/09-实施/S8-003-实施人员二次开发验证包.md)
+- [S9-001 项目文档多版本管理](docs/09-实施/S9-001-项目文档多版本管理.md)
+- [S9-002 Web 前端与元数据驱动 UI](docs/09-实施/S9-002-Web前端与元数据驱动UI.md)
+- [S9-003 本地账号与登录会话](docs/09-实施/S9-003-本地账号与登录会话.md)
+- [S9-004 设计工作台](docs/09-实施/S9-004-设计工作台.md)
+- [S9-005 真实用户验收走查记录](docs/09-实施/S9-005-真实用户验收走查记录.md)
+- [S9-006 DMS 全文检索](docs/09-实施/S9-006-DMS全文检索.md)
+- [S9-007 AI 异步任务与离线评测看板](docs/09-实施/S9-007-AI异步任务与离线评测看板.md)
+- [ADR-053 前端技术栈](docs/02-架构/决策记录/ADR-053-前端技术栈.md)
+- [ADR-054 UI Schema 契约扩展与列表布局](docs/02-架构/决策记录/ADR-054-UI-Schema契约扩展与列表布局.md)
+- [ADR-059 DMS 文档全文检索](docs/02-架构/决策记录/ADR-059-DMS文档全文检索.md)
+- [ADR-060 AI 异步任务与离线评测看板](docs/02-架构/决策记录/ADR-060-AI异步任务与离线评测看板.md)
+- [ADR-061 设计草稿导入导出](docs/02-架构/决策记录/ADR-061-设计草稿导入导出.md)
 - [测试环境部署拓扑](docs/09-实施/测试环境部署拓扑.md)
 - [ADR-018 S0 工程基线](docs/02-架构/决策记录/ADR-018-S0工程基线.md)
 - [ADR-019 S1 元数据与权限内核](docs/02-架构/决策记录/ADR-019-S1元数据与权限内核.md)
@@ -162,9 +175,9 @@
 - [ADR-048 AI 知识检索与国产化向量存储](docs/02-架构/决策记录/ADR-048-AI知识检索与国产化向量存储.md)
 - [ADR-049 AI 工具执行白名单与降级边界](docs/02-架构/决策记录/ADR-049-AI工具执行.md)
 
-## 3. 快速开始（当前仅后端骨架）
+## 3. 快速开始（后端 + Web 工作台）
 
-前置：Go 1.27+、可访问的 PostgreSQL 17、`make`。
+前置：Go 1.27+、可访问的 PostgreSQL 17、`make`；构建或开发前端还需 Node 24 + npm。
 
 ```bash
 # 1. 启动本地 PostgreSQL（可选）
@@ -195,9 +208,22 @@ curl 127.0.0.1:8080/readyz    # 就绪：带超时的数据库 Ping
 # 查看事件 -> GET  /api/v1/outbox
 
 # 6. 质量门禁
-make check                    # fmt + vet + test + race + build
+make check                    # fmt + vet + test + race + build + web-check（type-check/lint/Vitest/build+embed）
 METAWEAVE_TEST_DATABASE_URL=postgresql://metaweave:metaweave@localhost:5432/metaweave make test-integration
+
+# 7. Web 工作台（默认 /app/，Go embed 内嵌；独立 /console、/dms 演示页保留）
+npm --prefix web ci
+make web-dev                  # Vite 开发服务器（/api 代理到 :8080；打开 /app/）
+make web-build                # 生产构建并同步进 internal/adapter/httpapi/webui/dist
+./bin/metaweave token issue --subject <主体UUID> --ttl 12h   # 需 METAWEAVE_AUTH_MODE=jwt 与 ≥32 字符 JWT 密钥；输出令牌并写审计
+./bin/metaweave account create --username zhangsan       # 本地账号（口令从 stdin 读入，不回显）；set-password / disable / enable / unlock / revoke-sessions 同 --username
+# 浏览器工作台登录页支持「用户名 + 口令」或预签发访问令牌两种入口（/auth/login、/auth/logout，见 docs/09-实施/S9-003）
+# 浏览器打开 http://127.0.0.1:8080/app/，粘贴令牌登录；令牌只保存在页面内存
+make web-e2e                  # Playwright（vite preview + 浏览器内 mock API，不依赖后端/数据库）
+make web-e2e-real             # 真实 Go 服务 + PostgreSQL + JWT + DMS 强制权限（会重建专用测试库 schema，见 web/e2e-real/README.md）
 ```
+
+Web 使用说明、职责边界与已知限制见 [S9-002](docs/09-实施/S9-002-Web前端与元数据驱动UI.md) 与 [web/e2e/README.md](web/e2e/README.md)。
 
 远程测试环境的容器化部署与限制见[测试环境部署拓扑](docs/09-实施/测试环境部署拓扑.md)；服务、数据库、迁移和冒烟的实际验证记录见 [S0-001](docs/09-实施/S0-001-工程骨架任务.md)。
 
