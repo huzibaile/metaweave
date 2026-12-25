@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
 	"sync"
 	"testing"
@@ -312,12 +311,6 @@ func mustNotError(t *testing.T, err error) {
 	}
 }
 
-type allowAllAuthorizer struct{}
-
-func (allowAllAuthorizer) Authorize(context.Context, string, string, string, string) error {
-	return nil
-}
-
 type denyAuthorizer struct {
 	deniedAction string
 	err          error
@@ -333,14 +326,4 @@ func (a *denyAuthorizer) Authorize(_ context.Context, _, action, _, _ string) er
 		return domain.ErrForbidden
 	}
 	return nil
-}
-
-func describeAudit(store *memStore) string {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	parts := make([]string, len(store.audits))
-	for i, entry := range store.audits {
-		parts[i] = fmt.Sprintf("%s:%s:%s", entry.Action, entry.Actor, entry.Namespace+"/"+entry.Name+"@"+entry.Version)
-	}
-	return fmt.Sprint(parts)
 }

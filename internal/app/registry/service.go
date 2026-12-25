@@ -534,7 +534,6 @@ func (s *Service) ListPackages(ctx context.Context, actor string, filter domain.
 	}
 	type group struct {
 		summary domain.PackageSummary
-		any     bool
 	}
 	groups := make(map[string]*group)
 	for _, artifact := range artifacts {

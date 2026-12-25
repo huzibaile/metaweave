@@ -194,7 +194,7 @@ func TestRegistryPostgresPublishYankKeysAndAudit(t *testing.T) {
 	if err != nil || created {
 		t.Fatalf("idempotent replay: created=%v err=%v", created, err)
 	}
-	if !replayed.PublishedAt.Equal(artifact.PublishedAt) || replayed.SHA256 != artifact.SHA256 {
+	if !replayed.PublishedAt.Equal(artifact.PublishedAt.Truncate(time.Microsecond)) || replayed.SHA256 != artifact.SHA256 {
 		t.Fatalf("replay changed publication metadata: %#v", replayed)
 	}
 	conflicting := integrationRequest(t, keyA, "acme", "billing", "1.0.0", "attempted replacement", req.Archive)

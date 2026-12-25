@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
-	"strings"
 )
 
 // Op 是白名单内的 DSL 动作。不存在 eval/exec/http/fs 等逃逸动作。
@@ -597,13 +596,4 @@ func marshalStep(step Step) ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(wire)
-}
-
-// canonicalString 是给测试/诊断用的规范 DSL 字符串。
-func (p Program) canonicalString() string {
-	encoded, err := p.Marshal()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(encoded))
 }

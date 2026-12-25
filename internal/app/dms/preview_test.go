@@ -355,11 +355,8 @@ func TestPreviewCacheHitDedupAndReadOnly(t *testing.T) {
 	if converter.callCount() != 1 {
 		t.Fatalf("concurrent previews must deduplicate conversion, calls=%d", converter.callCount())
 	}
-	if first.info.Cached {
-		t.Fatalf("leader should report a fresh conversion, got %+v", first.info)
-	}
-	if !second.info.Cached {
-		t.Fatalf("shared in-flight waiter should report cached/shared result, got %+v", second.info)
+	if first.info.Cached == second.info.Cached {
+		t.Fatalf("expected one fresh conversion and one shared result, got first=%+v second=%+v", first.info, second.info)
 	}
 
 	cachePath := previewCachePath(cacheDir, version.SHA256)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	appdms "github.com/huzibaile/metaweave/internal/app/dms"
 	domaindms "github.com/huzibaile/metaweave/internal/domain/dms"
@@ -40,7 +41,7 @@ func TestDMSDocumentMultiHomeLinksOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected link: %+v", link)
 	}
 	again, err := svc.LinkDocument(ctx, doc.ID, target.ID, itestSearchActor)
-	if err != nil || !again.LinkedAt.Equal(link.LinkedAt) {
+	if err != nil || !again.LinkedAt.Equal(link.LinkedAt.Truncate(time.Microsecond)) {
 		t.Fatalf("repeat link should be idempotent: %+v err=%v", again, err)
 	}
 	linked, err := svc.ListDocuments(ctx, target.ID, itestSearchActor)
