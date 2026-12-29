@@ -26,10 +26,11 @@ type Embedder interface {
 
 // Service 维护知识切片并提供检索。
 type Service struct {
-	store   domain.Store
-	embed   Embedder
-	access  Access
-	metrics *metrics.Registry
+	store     domain.Store
+	embed     Embedder
+	access    Access
+	metrics   *metrics.Registry
+	dataClass func(ctx context.Context, resourceID string) string
 }
 
 // WithMetrics 注入指标登记表。
@@ -72,7 +73,7 @@ func (s *Service) IndexDocument(ctx context.Context, table *document.ResourceTab
 		s.observe("metaweave_ai_knowledge_index_total", "empty")
 		return s.store.DeleteDocument(ctx, rec.ResourceID, rec.ID)
 	}
-	vectors, err := s.embed.Embed(ctx, texts)
+	vectors, err := s.embedFor(ctx, rec.ResourceID, texts)
 	if err != nil {
 		s.observe("metaweave_ai_knowledge_index_total", "error")
 		return fmt.Errorf("embed document: %w", err)
@@ -125,7 +126,7 @@ func (s *Service) Retrieve(ctx context.Context, principalID, resourceID, query s
 	if err != nil {
 		return nil, err
 	}
-	vectors, err := s.embed.Embed(ctx, []string{query})
+	vectors, err := s.embedFor(ctx, resourceID, []string{query})
 	if err != nil {
 		s.observe("metaweave_ai_knowledge_retrieval_total", "error")
 		return nil, fmt.Errorf("embed query: %w", err)

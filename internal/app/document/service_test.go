@@ -1180,7 +1180,7 @@ func TestRestoreRequiresActor(t *testing.T) {
 
 func TestAggregateValidatesAndMapsFields(t *testing.T) {
 	recordRepo := newFakeRecordRepository()
-	recordRepo.aggregateRows = []domain.AggregateRow{{Value: 42}}
+	recordRepo.aggregateRows = []domain.AggregateRow{{Value: "42"}}
 	svc := NewService(listSchema(), recordRepo)
 	table := &domain.ResourceTable{
 		TableName: "t1",
@@ -1196,7 +1196,7 @@ func TestAggregateValidatesAndMapsFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("aggregate: %v", err)
 	}
-	if len(result.Rows) != 1 || result.Rows[0].Value != 42 || result.Agg != "sum" || result.Field != "amount" {
+	if len(result.Rows) != 1 || result.Rows[0].Value != "42" || result.Agg != "sum" || result.Field != "amount" {
 		t.Fatalf("unexpected result: %+v", result)
 	}
 	opts := recordRepo.lastAggregateOptions

@@ -29,4 +29,6 @@ type Repository interface {
 	ListOpenTasks(ctx context.Context, limit int) ([]Task, error)
 	EscalateTask(ctx context.Context, id, permission string, at time.Time) error
 	CompleteTask(ctx context.Context, instanceID, state string) error
+	AppendSignoff(ctx context.Context, signoff *Signoff) error
+	ListSignoffs(ctx context.Context, taskID string) ([]Signoff, error)
 }

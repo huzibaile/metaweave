@@ -59,6 +59,17 @@ func (m *mockMetadataService) GetPublishedResourceSchema(ctx context.Context, pa
 	return m.schema, m.schemaErr
 }
 
+// ListPublishedSchemas 返回当前 mock 的单个 schema，未配置时返回空列表。
+func (m *mockMetadataService) ListPublishedSchemas(ctx context.Context) ([]appsvc.UISchema, error) {
+	if m.schemaErr != nil {
+		return nil, m.schemaErr
+	}
+	if m.schema == nil {
+		return nil, nil
+	}
+	return []appsvc.UISchema{*m.schema}, nil
+}
+
 func (m *mockMetadataService) InstallPackage(ctx context.Context, manifest []byte, actor string) (*domainmeta.InstallRecord, error) {
 	return m.installRecord, m.installErr
 }
@@ -153,14 +164,20 @@ func (m *mockPermissionService) ListPrincipalOrgs(ctx context.Context, principal
 }
 
 type mockActionService struct {
-	executions []*domainaction.Execution
-	events     []domainaction.Event
-	err        error
+	executions    []*domainaction.Execution
+	events        []domainaction.Event
+	listedActions []domainaction.Action
+	err           error
 }
 
 func (m *mockActionService) RegisterAction(ctx context.Context, a domainaction.Action, actor string) (*domainaction.Action, error) {
 	a.ID = "action-1"
 	return &a, nil
+}
+
+// ListActions 返回 mock 配置的动作列表。
+func (m *mockActionService) ListActions(ctx context.Context, resourceID string) ([]domainaction.Action, error) {
+	return m.listedActions, m.err
 }
 
 func (m *mockActionService) Execute(ctx context.Context, name, idempotencyKey, principalID string, input map[string]any) (*domainaction.Execution, error) {

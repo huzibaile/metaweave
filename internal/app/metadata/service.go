@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -236,24 +237,103 @@ func (s *Service) GetPublishedResourceSchema(ctx context.Context, packageNamespa
 	return extractResourceUISchema(rev.Snapshot, resourceLogicalID)
 }
 
+// ListPublishedSchemas 返回所有已启用包的最新已发布资源的 UI 描述。
+// 没有任何已发布版本的包会被跳过；结果按命名空间、资源逻辑 ID 排序，
+// 保证前端导航的顺序稳定。
+func (s *Service) ListPublishedSchemas(ctx context.Context) ([]UISchema, error) {
+	packages, err := s.repo.ListPackages(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list packages: %w", err)
+	}
+	schemas := make([]UISchema, 0, len(packages))
+	for i := range packages {
+		pkg := &packages[i]
+		if pkg.DisabledAt != nil {
+			continue
+		}
+		pub, err := s.repo.GetPublishedRevision(ctx, pkg.ID)
+		if err != nil {
+			return nil, err
+		}
+		if pub == nil {
+			continue
+		}
+		rev, err := s.repo.GetRevision(ctx, pub.RevisionID)
+		if err != nil {
+			return nil, err
+		}
+		if rev == nil {
+			continue
+		}
+		snapshot, err := domain.DecodeSnapshot(rev.Snapshot)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrValidation, err)
+		}
+		for i := range snapshot.Resources {
+			target := &snapshot.Resources[i]
+			if target.Deprecated {
+				continue
+			}
+			schema, err := buildResourceUISchema(snapshot, target, snapshot.Package.Namespace)
+			if err != nil {
+				return nil, err
+			}
+			schemas = append(schemas, *schema)
+		}
+	}
+	sort.SliceStable(schemas, func(i, j int) bool {
+		if schemas[i].Namespace != schemas[j].Namespace {
+			return schemas[i].Namespace < schemas[j].Namespace
+		}
+		return schemas[i].Resource < schemas[j].Resource
+	})
+	return schemas, nil
+}
+
 // UISchema 是资源可见表单的运行时 JSON 描述。
 type UISchema struct {
-	ResourceID string    `json:"resourceId"`
-	Name       string    `json:"name"`
-	Label      string    `json:"label"`
-	Fields     []UIField `json:"fields"`
+	ResourceID  string    `json:"resourceId"`
+	Namespace   string    `json:"namespace,omitempty"`
+	Resource    string    `json:"resource,omitempty"`
+	Name        string    `json:"name"`
+	Label       string    `json:"label"`
+	PluralLabel string    `json:"pluralLabel,omitempty"`
+	Description string    `json:"description,omitempty"`
+	Fields      []UIField `json:"fields"`
+	// List 与 Form 是 ADD-UI 扩展：只引用 Fields 的逻辑名称，
+	// 不复制字段定义，保持单一事实来源。
+	List UIListSchema `json:"list"`
+	Form UIFormSchema `json:"form"`
+}
+
+// UIListSchema 描述列表页默认列、排序、每页条数与可筛选字段。
+type UIListSchema struct {
+	Columns  []string `json:"columns"`
+	Sort     string   `json:"sort"`
+	PageSize int      `json:"pageSize"`
+	Filters  []string `json:"filters"`
+}
+
+// UIFormSchema 描述表单页字段顺序；Formula 中的字段只读展示求值结果。
+type UIFormSchema struct {
+	Fields  []string `json:"fields"`
+	Formula []string `json:"formula"`
 }
 
 // UIField 是 UI schema 中的单个字段。
 type UIField struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Label           string `json:"label"`
-	Type            string `json:"type"`
-	Required        bool   `json:"required"`
-	Formula         string `json:"formula,omitempty"`
-	ReadPermission  string `json:"readPermission,omitempty"`
-	WritePermission string `json:"writePermission,omitempty"`
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Label               string `json:"label"`
+	Type                string `json:"type"`
+	Required            bool   `json:"required"`
+	Formula             string `json:"formula,omitempty"`
+	ReadPermission      string `json:"readPermission,omitempty"`
+	WritePermission     string `json:"writePermission,omitempty"`
+	SortOrder           int    `json:"sortOrder"`
+	ReferenceResourceID string `json:"referenceResourceId,omitempty"`
+	DefaultValue        string `json:"defaultValue,omitempty"`
+	Deprecated          bool   `json:"deprecated,omitempty"`
 }
 
 func validatePackage(p domain.Package) error {
@@ -516,24 +596,86 @@ func extractResourceUISchema(raw map[string]any, resourceLogicalID string) (*UIS
 	if !ok {
 		return nil, ErrNotFound
 	}
+	return buildResourceUISchema(snapshot, target, snapshot.Package.Namespace)
+}
+
+// buildResourceUISchema 从已解码快照构造资源的 UI 描述。
+// 列表布局是确定性的默认建议：跳过已弃用、公式与带读权限的字段，
+// 客户端仍应以服务端返回的记录内容为准，不把布局当作授权依据。
+func buildResourceUISchema(snapshot *domain.Snapshot, target *domain.SnapshotResource, namespace string) (*UISchema, error) {
 	schema := &UISchema{
-		ResourceID: target.ID,
-		Name:       target.Name,
-		Label:      target.Label,
+		ResourceID:  target.ID,
+		Namespace:   namespace,
+		Resource:    target.LogicalID,
+		Name:        target.Name,
+		Label:       target.Label,
+		PluralLabel: target.PluralLabel,
+		Description: target.Description,
+		List:        UIListSchema{Sort: "-created_at", PageSize: 20},
+		Fields:      make([]UIField, 0),
 	}
-	for _, field := range snapshot.FieldsFor(target.ID) {
+	fields := snapshot.FieldsFor(target.ID)
+	sort.SliceStable(fields, func(i, j int) bool { return fields[i].SortOrder < fields[j].SortOrder })
+	for _, field := range fields {
 		schema.Fields = append(schema.Fields, UIField{
-			ID:              field.ID,
-			Name:            field.Name,
-			Label:           field.Label,
-			Type:            field.FieldType,
-			Required:        field.Required,
-			Formula:         field.Formula,
-			ReadPermission:  field.ReadPermission,
-			WritePermission: field.WritePermission,
+			ID:                  field.ID,
+			Name:                field.Name,
+			Label:               field.Label,
+			Type:                field.FieldType,
+			Required:            field.Required,
+			Formula:             field.Formula,
+			ReadPermission:      field.ReadPermission,
+			WritePermission:     field.WritePermission,
+			SortOrder:           field.SortOrder,
+			ReferenceResourceID: field.ReferenceResourceID,
+			DefaultValue:        field.DefaultValue,
+			Deprecated:          field.Deprecated,
 		})
 	}
+	for _, field := range fields {
+		if field.Deprecated {
+			continue
+		}
+		if field.FieldType == string(domain.FieldTypeFormula) {
+			schema.Form.Formula = append(schema.Form.Formula, field.Name)
+			continue
+		}
+		schema.Form.Fields = append(schema.Form.Fields, field.Name)
+		if field.ReadPermission != "" {
+			continue
+		}
+		if field.FieldType != string(domain.FieldTypeText) {
+			if len(schema.List.Columns) < 4 {
+				schema.List.Columns = append(schema.List.Columns, field.Name)
+			}
+		}
+		if len(schema.List.Filters) < 2 && filterableType(field.FieldType) {
+			schema.List.Filters = append(schema.List.Filters, field.Name)
+		}
+	}
+	if len(schema.List.Columns) == 0 {
+		for _, field := range fields {
+			if field.Deprecated || field.FieldType == string(domain.FieldTypeFormula) || field.ReadPermission != "" {
+				continue
+			}
+			schema.List.Columns = append(schema.List.Columns, field.Name)
+			if len(schema.List.Columns) == 4 {
+				break
+			}
+		}
+	}
 	return schema, nil
+}
+
+// filterableType 报告列表等值筛选适合直接展示为筛选控件的字段类型。
+func filterableType(fieldType string) bool {
+	switch domain.FieldType(fieldType) {
+	case domain.FieldTypeString, domain.FieldTypeBoolean, domain.FieldTypeDate,
+		domain.FieldTypeDateTime, domain.FieldTypeInteger:
+		return true
+	default:
+		return false
+	}
 }
 
 func packageToMap(p domain.Package) map[string]any {

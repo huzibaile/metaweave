@@ -144,6 +144,8 @@ func TestTransitionWorkflowErrorMapping(t *testing.T) {
 		{"concurrent update", domainwf.ErrConcurrentUpdate, http.StatusConflict},
 		{"forbidden", appswf.ErrForbidden, http.StatusForbidden},
 		{"not found", domainwf.ErrInstanceNotFound, http.StatusNotFound},
+		{"not signer", domainwf.ErrNotSigner, http.StatusForbidden},
+		{"already signed", domainwf.ErrAlreadySigned, http.StatusConflict},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

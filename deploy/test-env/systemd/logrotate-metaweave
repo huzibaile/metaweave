@@ -1,0 +1,17 @@
+# /etc/logrotate.d/metaweave —— 可选文件日志轮转。
+# 主服务默认写 journald（由 journald-metaweave.conf + 单元日志限速约束）；
+# 本规则覆盖写入 /var/log/metaweave/*.log 的辅助日志（如手工/cron 的 smoke、维护日志）。
+# 保留窗口：daily 轮转 + rotate 7（最多 7 份归档）+ maxage 14（硬年龄上限 14 天）；
+# 单文件超过 50M 时提前轮转，全部归档 gzip 压缩。
+/var/log/metaweave/*.log {
+    daily
+    rotate 7
+    maxage 14
+    maxsize 50M
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    su metaweave metaweave
+}

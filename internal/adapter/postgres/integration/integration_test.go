@@ -274,6 +274,65 @@ func TestPermissionDecision(t *testing.T) {
 	}
 }
 
+// TestDMSSubsystemGrantRegression 覆盖 DMS 授权资源键缺陷回归：
+// mw_grant.resource_id 曾为 UUID 外键，而 DMS 权限判定使用子系统键 "dms"，
+// 导致 PostgreSQL 类型错误、DMS 强制权限下所有判定失败。
+func TestDMSSubsystemGrantRegression(t *testing.T) {
+	testURL := setupTestDatabase(t)
+	pool := openPool(t, testURL)
+	migrate(t, testURL)
+	ctx := context.Background()
+
+	var dataType string
+	err := pool.QueryRow(ctx, `SELECT data_type FROM information_schema.columns
+		WHERE table_name = 'mw_grant' AND column_name = 'resource_id'`).Scan(&dataType)
+	if err != nil {
+		t.Fatalf("read mw_grant.resource_id type: %v", err)
+	}
+	if dataType != "text" {
+		t.Fatalf("mw_grant.resource_id must be text to accept subsystem keys, got %q", dataType)
+	}
+
+	permService := permsvc.NewService(postgresperm.NewRepository(pool))
+	principal, err := permService.CreatePrincipal(ctx, domainperm.Principal{Name: "DMS Reviewer", Kind: domainperm.PrincipalKindUser})
+	if err != nil {
+		t.Fatalf("create principal: %v", err)
+	}
+	role, err := permService.CreateRole(ctx, domainperm.Role{Name: "dms-reviewer"})
+	if err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	if err := permService.AssignRole(ctx, principal.ID, role.ID, "admin"); err != nil {
+		t.Fatalf("assign role: %v", err)
+	}
+	for _, action := range []string{"dms.read", "dms.write", "dms.finalize", "dms.admin"} {
+		if _, err := permService.CreateGrant(ctx, domainperm.Grant{
+			RoleID:     role.ID,
+			ResourceID: "dms",
+			Action:     action,
+			Effect:     domainperm.EffectAllow,
+		}, "admin"); err != nil {
+			t.Fatalf("create dms grant %s: %v", action, err)
+		}
+	}
+	for _, action := range []string{"dms.read", "dms.write", "dms.finalize", "dms.admin"} {
+		decision, err := permService.Decide(ctx, principal.ID, "dms", action)
+		if err != nil {
+			t.Fatalf("decide %s: %v", action, err)
+		}
+		if !decision.Allowed {
+			t.Fatalf("expected %s allowed for subsystem key dms", action)
+		}
+	}
+	decision, err := permService.Decide(ctx, principal.ID, "dms", "dms.delete")
+	if err != nil {
+		t.Fatalf("decide ungranted dms action: %v", err)
+	}
+	if decision.Allowed {
+		t.Fatal("expected deny for ungranted dms.delete")
+	}
+}
+
 func TestAuditRecordWritten(t *testing.T) {
 	testURL := setupTestDatabase(t)
 	pool := openPool(t, testURL)

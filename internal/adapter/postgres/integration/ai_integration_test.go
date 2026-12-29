@@ -59,7 +59,7 @@ func newAIHarness(t *testing.T) (*aisvc.Service, *permsvc.Service, *stubComplete
 		InputTokens:  12,
 		OutputTokens: 4,
 	}}
-	aiService := aisvc.NewService(aiRepo, stub, permService, auditService)
+	aiService := aisvc.NewService(aiRepo, stub, permService, auditService, aisvc.WithOperations(aiRepo))
 
 	metaRepo := postgresmeta.NewRepository(pool)
 	metaService := appsvc.NewService(metaRepo, auditService, docsvc.NewSchemaApplier(pool, postgresdoc.NewSchemaRepository(pool)))

@@ -5,6 +5,7 @@ package seeding
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"time"
 
 	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
@@ -143,12 +144,12 @@ func definitionContentEqual(a, b domainwf.Definition) bool {
 		return false
 	}
 	for i := range a.States {
-		if a.States[i] != b.States[i] {
+		if !reflect.DeepEqual(a.States[i], b.States[i]) {
 			return false
 		}
 	}
 	for i := range a.Transitions {
-		if a.Transitions[i] != b.Transitions[i] {
+		if !reflect.DeepEqual(a.Transitions[i], b.Transitions[i]) {
 			return false
 		}
 	}

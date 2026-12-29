@@ -1,0 +1,66 @@
+# 可选的 MetaWeave 专用 PostgreSQL 测试实例（与宿主机既有 PostgreSQL 集群隔离）。
+#
+# 安装位置：/etc/systemd/system/metaweave-postgres.service
+# 仅监听 127.0.0.1:55432 与私有 Unix socket；不与本机 5432 集群/旧 docker 容器共用数据目录。
+# 二进制路径按 Ubuntu 24.04/26.04 的 postgresql-17 约定；其他发行版需同步调整。
+# 使用前须由 root 执行 systemd-tmpfiles 并用 postgres 用户 initdb：
+#   runuser -u postgres -- /usr/lib/postgresql/17/bin/initdb \
+#     -D /var/lib/metaweave-pg/data --encoding=UTF8 --locale=C.UTF-8 \
+#     --auth-local=peer --auth-host=scram-sha-256 --data-checksums
+[Unit]
+Description=MetaWeave dedicated PostgreSQL test instance (127.0.0.1:55432)
+After=network.target local-fs.target
+Before=metaweave.service
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=postgres
+Group=postgres
+# /etc/metaweave 为 0750 root:metaweave（含 0600 密钥文件）；补充组仅用于穿过目录读取
+# root:postgres 0640 的 postgresql.conf，不授予读取 metaweave.env 等 root:root 0600 文件的能力。
+SupplementaryGroups=metaweave
+RuntimeDirectory=metaweave-pg
+RuntimeDirectoryMode=0750
+ExecStart=/usr/lib/postgresql/17/bin/postgres -D /var/lib/metaweave-pg/data -c config_file=/etc/metaweave/postgresql.conf
+# SIGINT 为 PostgreSQL fast shutdown；systemd 超时后发送 SIGKILL。
+KillSignal=SIGINT
+KillMode=mixed
+TimeoutStopSec=60s
+Restart=on-failure
+RestartSec=5s
+
+MemoryAccounting=true
+MemoryHigh=1G
+MemoryMax=1536M
+MemorySwapMax=0
+CPUAccounting=true
+CPUQuota=150%
+TasksMax=256
+LimitNOFILE=4096
+OOMScoreAdjust=-300
+
+UMask=0027
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ReadWritePaths=/var/lib/metaweave-pg /var/log/metaweave-pg /run/metaweave-pg
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

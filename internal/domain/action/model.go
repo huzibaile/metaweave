@@ -21,15 +21,15 @@ var ErrAlreadyExists = errors.New("action already exists")
 
 // Action 是一个已注册的受控业务操作。
 type Action struct {
-	ID          string
-	Name        string
-	Kind        Kind
-	ResourceID  string
-	Permission  string
-	Description string
-	Enabled     bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Kind        Kind      `json:"kind"`
+	ResourceID  string    `json:"resourceId"`
+	Permission  string    `json:"permission"`
+	Description string    `json:"description"`
+	Enabled     bool      `json:"enabled"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 // ExecutionStatus 是操作执行的最终结果。
@@ -43,15 +43,15 @@ const (
 
 // Execution 是一次操作调用，也是幂等锚点。
 type Execution struct {
-	ID             string
-	ActionID       string
-	IdempotencyKey string
-	PrincipalID    string
-	Input          map[string]any
-	Status         ExecutionStatus
-	Result         map[string]any
-	Error          string
-	CreatedAt      time.Time
+	ID             string          `json:"id"`
+	ActionID       string          `json:"actionId"`
+	IdempotencyKey string          `json:"idempotencyKey"`
+	PrincipalID    string          `json:"principalId"`
+	Input          map[string]any  `json:"input"`
+	Status         ExecutionStatus `json:"status"`
+	Result         map[string]any  `json:"result"`
+	Error          string          `json:"error"`
+	CreatedAt      time.Time       `json:"createdAt"`
 }
 
 // Event 是一条事务性发件箱消息。

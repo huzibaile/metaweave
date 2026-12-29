@@ -55,8 +55,21 @@ type AggregateQuery struct {
 
 // AggregateRow 是一行聚合结果。Group 为空表示不分组的总计。
 type AggregateRow struct {
-	Group string  `json:"group,omitempty"`
-	Value float64 `json:"value"`
+	Group string       `json:"group,omitempty"`
+	Value NumericValue `json:"value"`
+}
+
+// NumericValue 是聚合查询返回的十进制 JSON 数字字面量。
+// 它在传输链路中不经过 float64，避免金额汇总被二次舍入；
+// JSON 输出仍是 number（空值输出 null）。
+type NumericValue string
+
+// MarshalJSON 将已校验的十进制字面量原样输出为 JSON number。
+func (n NumericValue) MarshalJSON() ([]byte, error) {
+	if n == "" {
+		return []byte("null"), nil
+	}
+	return []byte(n), nil
 }
 
 // AggregateResult 是聚合查询的完整结果。

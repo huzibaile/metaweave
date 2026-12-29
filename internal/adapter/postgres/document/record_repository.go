@@ -141,10 +141,9 @@ func normalizeJSONValue(v any) any {
 		if i, err := x.Int64(); err == nil {
 			return i
 		}
-		if f, err := x.Float64(); err == nil {
-			return f
-		}
-		return x.String()
+		// 非整数数字保留原始 JSON 字面量，避免公式结果
+		// 或高精度小数在回读时被 float64 截断。
+		return x
 	default:
 		return v
 	}
@@ -347,10 +346,12 @@ func (r *RecordRepository) Aggregate(ctx context.Context, tableName string, opts
 
 	var aggExpr string
 	if opts.Agg == "count" {
-		aggExpr = "count(*)"
+		aggExpr = "trim_scale(count(*)::numeric)::text"
 	} else {
 		args = append(args, opts.Column)
-		aggExpr = fmt.Sprintf("%s((data->>$%d)::numeric)", opts.Agg, len(args))
+		// 生僻精度金额经 SQL numeric 聚合后以精确十进制文本返回，
+		// 不经过 pgx 的 float64 扫描。
+		aggExpr = fmt.Sprintf("COALESCE(trim_scale(%s((data->>$%d)::numeric))::text, '')", opts.Agg, len(args))
 	}
 	groupSelect, groupBy := "", ""
 	if opts.GroupBy != "" {
@@ -368,15 +369,17 @@ func (r *RecordRepository) Aggregate(ctx context.Context, tableName string, opts
 	out := make([]domain.AggregateRow, 0)
 	for rows.Next() {
 		var row domain.AggregateRow
+		var value string
 		if opts.GroupBy != "" {
 			var group string
-			if err := rows.Scan(&group, &row.Value); err != nil {
+			if err := rows.Scan(&group, &value); err != nil {
 				return nil, fmt.Errorf("scan aggregate row: %w", err)
 			}
 			row.Group = group
-		} else if err := rows.Scan(&row.Value); err != nil {
+		} else if err := rows.Scan(&value); err != nil {
 			return nil, fmt.Errorf("scan aggregate row: %w", err)
 		}
+		row.Value = domain.NumericValue(value)
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {

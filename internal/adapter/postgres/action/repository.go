@@ -68,6 +68,34 @@ func (r *Repository) GetActionByName(ctx context.Context, name string) (*domain.
 }
 
 // CreateExecution 插入一条新的执行记录。
+// ListActions 返回动作定义，resourceID 非空时按资源过滤，按名称排序。
+func (r *Repository) ListActions(ctx context.Context, resourceID string) ([]domain.Action, error) {
+	query := `SELECT id, name, kind, resource_id, permission, description, enabled, created_at, updated_at FROM mw_action`
+	args := []any{}
+	if resourceID != "" {
+		query += ` WHERE resource_id=$1::uuid`
+		args = append(args, resourceID)
+	}
+	query += ` ORDER BY name`
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list actions: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.Action
+	for rows.Next() {
+		var a domain.Action
+		if err := rows.Scan(&a.ID, &a.Name, &a.Kind, &a.ResourceID, &a.Permission, &a.Description, &a.Enabled, &a.CreatedAt, &a.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan action: %w", err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate actions: %w", err)
+	}
+	return out, nil
+}
+
 func (r *Repository) CreateExecution(ctx context.Context, e *domain.Execution) error {
 	inputJSON, err := marshalObject(e.Input)
 	if err != nil {

@@ -148,7 +148,34 @@ func TestRootRedirectsToConsole(t *testing.T) {
 	if rec.Code != http.StatusFound {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusFound)
 	}
-	if loc := rec.Header().Get("Location"); loc != "/console" {
-		t.Fatalf("location = %q, want /console", loc)
+	if loc := rec.Header().Get("Location"); loc != "/app/" {
+		t.Fatalf("location = %q, want /app/", loc)
+	}
+}
+
+func TestAppServesEmbeddedSPA(t *testing.T) {
+	t.Parallel()
+
+	handler := NewHandler(nil, Services{})
+	for _, route := range []string{"/app/", "/app/dms/spaces"} {
+		req := httptest.NewRequest(http.MethodGet, route, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want %d", route, rec.Code, http.StatusOK)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+			t.Fatalf("%s: content-type = %q, want text/html", route, ct)
+		}
+		if !strings.Contains(rec.Body.String(), `id="app"`) {
+			t.Fatalf("%s: body missing app root", route)
+		}
+		if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
+			t.Fatalf("%s: csp = %q, want self-hosted scripts", route, csp)
+		}
+		if cache := rec.Header().Get("Cache-Control"); cache != "no-cache" {
+			t.Fatalf("%s: cache-control = %q, want no-cache", route, cache)
+		}
 	}
 }

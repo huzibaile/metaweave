@@ -57,18 +57,18 @@ func (r *Repository) CreateDefinition(ctx context.Context, d *domain.Definition)
 func insertDefinitionObjects(ctx context.Context, q dbtx.Querier, d *domain.Definition) error {
 	for i, s := range d.States {
 		if _, err := q.Exec(ctx, `
-			INSERT INTO mw_workflow_state (workflow_id, code, name, final, sort_order, assignee_permission, timeout_minutes, escalate_permission)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			d.ID, s.Code, s.Name, s.Final, i, s.AssigneePermission, s.TimeoutMinutes, s.EscalatePermission,
+			INSERT INTO mw_workflow_state (workflow_id, code, name, final, sort_order, assignee_permission, timeout_minutes, escalate_permission, sign_mode, signers)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			d.ID, s.Code, s.Name, s.Final, i, s.AssigneePermission, s.TimeoutMinutes, s.EscalatePermission, normalizeSignMode(s.SignMode), signersOrEmpty(s.Signers),
 		); err != nil {
 			return fmt.Errorf("insert workflow state %s: %w", s.Code, err)
 		}
 	}
 	for _, t := range d.Transitions {
 		if _, err := q.Exec(ctx, `
-			INSERT INTO mw_workflow_transition (workflow_id, action, from_state, to_state, permission)
-			VALUES ($1, $2, $3, $4, $5)`,
-			d.ID, t.Action, t.From, t.To, t.Permission,
+			INSERT INTO mw_workflow_transition (workflow_id, action, from_state, to_state, permission, veto)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			d.ID, t.Action, t.From, t.To, t.Permission, t.Veto,
 		); err != nil {
 			return fmt.Errorf("insert workflow transition %s: %w", t.Action, err)
 		}
@@ -162,7 +162,7 @@ func (r *Repository) GetDefinition(ctx context.Context, id string) (*domain.Defi
 	}
 
 	rows, err := q.Query(ctx, `
-		SELECT code, name, final, assignee_permission, timeout_minutes, escalate_permission
+		SELECT code, name, final, assignee_permission, timeout_minutes, escalate_permission, sign_mode, signers
 		FROM mw_workflow_state WHERE workflow_id=$1 ORDER BY sort_order, code`, id)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow states: %w", err)
@@ -170,7 +170,7 @@ func (r *Repository) GetDefinition(ctx context.Context, id string) (*domain.Defi
 	defer rows.Close()
 	for rows.Next() {
 		var s domain.State
-		if err := rows.Scan(&s.Code, &s.Name, &s.Final, &s.AssigneePermission, &s.TimeoutMinutes, &s.EscalatePermission); err != nil {
+		if err := rows.Scan(&s.Code, &s.Name, &s.Final, &s.AssigneePermission, &s.TimeoutMinutes, &s.EscalatePermission, &s.SignMode, &s.Signers); err != nil {
 			return nil, fmt.Errorf("scan workflow state: %w", err)
 		}
 		d.States = append(d.States, s)
@@ -180,7 +180,7 @@ func (r *Repository) GetDefinition(ctx context.Context, id string) (*domain.Defi
 	}
 
 	trows, err := q.Query(ctx, `
-		SELECT action, from_state, to_state, permission FROM mw_workflow_transition
+		SELECT action, from_state, to_state, permission, veto FROM mw_workflow_transition
 		WHERE workflow_id=$1 ORDER BY from_state, action`, id)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow transitions: %w", err)
@@ -188,7 +188,7 @@ func (r *Repository) GetDefinition(ctx context.Context, id string) (*domain.Defi
 	defer trows.Close()
 	for trows.Next() {
 		var t domain.Transition
-		if err := trows.Scan(&t.Action, &t.From, &t.To, &t.Permission); err != nil {
+		if err := trows.Scan(&t.Action, &t.From, &t.To, &t.Permission, &t.Veto); err != nil {
 			return nil, fmt.Errorf("scan workflow transition: %w", err)
 		}
 		d.Transitions = append(d.Transitions, t)
@@ -363,14 +363,14 @@ func (r *Repository) ListHistory(ctx context.Context, instanceID string) ([]doma
 	return out, rows.Err()
 }
 
-const taskColumns = "id, instance_id, resource_id, document_id, state, required_permission, escalate_permission, due_at, escalated_at, created_at, updated_at"
+const taskColumns = "id, instance_id, resource_id, document_id, state, required_permission, escalate_permission, due_at, escalated_at, sign_mode, signers, created_at, updated_at"
 
 // CreateTask 创建一条待办任务；同一实例同一状态只允许一条。
 func (r *Repository) CreateTask(ctx context.Context, t *domain.Task) error {
 	_, err := dbtx.From(ctx, r.pool).Exec(ctx, `
-		INSERT INTO mw_workflow_task (id, instance_id, resource_id, document_id, state, required_permission, escalate_permission, due_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		t.ID, t.InstanceID, t.ResourceID, t.DocumentID, t.State, t.RequiredPermission, t.EscalatePermission, t.DueAt, t.CreatedAt, t.UpdatedAt,
+		INSERT INTO mw_workflow_task (id, instance_id, resource_id, document_id, state, required_permission, escalate_permission, due_at, sign_mode, signers, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		t.ID, t.InstanceID, t.ResourceID, t.DocumentID, t.State, t.RequiredPermission, t.EscalatePermission, t.DueAt, normalizeSignMode(t.SignMode), signersOrEmpty(t.Signers), t.CreatedAt, t.UpdatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("insert workflow task: %w", err)
@@ -383,7 +383,7 @@ func (r *Repository) GetTask(ctx context.Context, instanceID, state string) (*do
 	var t domain.Task
 	err := dbtx.From(ctx, r.pool).QueryRow(ctx, `SELECT `+taskColumns+`
 		FROM mw_workflow_task WHERE instance_id=$1 AND state=$2`, instanceID, state,
-	).Scan(&t.ID, &t.InstanceID, &t.ResourceID, &t.DocumentID, &t.State, &t.RequiredPermission, &t.EscalatePermission, &t.DueAt, &t.EscalatedAt, &t.CreatedAt, &t.UpdatedAt)
+	).Scan(&t.ID, &t.InstanceID, &t.ResourceID, &t.DocumentID, &t.State, &t.RequiredPermission, &t.EscalatePermission, &t.DueAt, &t.EscalatedAt, &t.SignMode, &t.Signers, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -407,7 +407,7 @@ func (r *Repository) ListOpenTasks(ctx context.Context, limit int) ([]domain.Tas
 	var out []domain.Task
 	for rows.Next() {
 		var t domain.Task
-		if err := rows.Scan(&t.ID, &t.InstanceID, &t.ResourceID, &t.DocumentID, &t.State, &t.RequiredPermission, &t.EscalatePermission, &t.DueAt, &t.EscalatedAt, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.InstanceID, &t.ResourceID, &t.DocumentID, &t.State, &t.RequiredPermission, &t.EscalatePermission, &t.DueAt, &t.EscalatedAt, &t.SignMode, &t.Signers, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan workflow task: %w", err)
 		}
 		out = append(out, t)
@@ -443,4 +443,58 @@ func (r *Repository) CompleteTask(ctx context.Context, instanceID, state string)
 		return fmt.Errorf("complete workflow task: %w", err)
 	}
 	return nil
+}
+
+// normalizeSignMode 把缺省值落为 single，保持旧调用方兼容。
+func normalizeSignMode(mode string) string {
+	if mode == "" {
+		return "single"
+	}
+	return mode
+}
+
+func signersOrEmpty(signers []string) []string {
+	if signers == nil {
+		return []string{}
+	}
+	return signers
+}
+
+// AppendSignoff 记录一位会签人的意见；同一会签人重复提交返回冲突。
+func (r *Repository) AppendSignoff(ctx context.Context, signoff *domain.Signoff) error {
+	_, err := dbtx.From(ctx, r.pool).Exec(ctx, `
+		INSERT INTO mw_workflow_signoff (task_id, signer_id, decision, created_at)
+		VALUES ($1, $2, $3, $4)`,
+		signoff.TaskID, signoff.SignerID, signoff.Decision, signoff.CreatedAt,
+	)
+	if err != nil {
+		if pgerr.IsUniqueViolation(err, "mw_workflow_signoff_pkey") {
+			return domain.ErrAlreadySigned
+		}
+		return fmt.Errorf("append workflow signoff: %w", err)
+	}
+	return nil
+}
+
+// ListSignoffs 按时间顺序返回任务已记录的会签意见。
+func (r *Repository) ListSignoffs(ctx context.Context, taskID string) ([]domain.Signoff, error) {
+	rows, err := dbtx.From(ctx, r.pool).Query(ctx, `
+		SELECT task_id, signer_id, decision, created_at
+		FROM mw_workflow_signoff WHERE task_id=$1 ORDER BY created_at, signer_id`, taskID)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow signoffs: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.Signoff
+	for rows.Next() {
+		var signoff domain.Signoff
+		if err := rows.Scan(&signoff.TaskID, &signoff.SignerID, &signoff.Decision, &signoff.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan workflow signoff: %w", err)
+		}
+		out = append(out, signoff)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate workflow signoffs: %w", err)
+	}
+	return out, nil
 }

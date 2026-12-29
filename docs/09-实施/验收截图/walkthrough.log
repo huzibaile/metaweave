@@ -1,0 +1,13 @@
+==> 1/5 重建测试数据库 schema（postgresql://metaweave:metaweave@127.0.0.1:55432/metaweave_web_e2e?sslmode=disable）
+==> 2/5 构建并迁移
+==> 3/5 启动真实服务（http://127.0.0.1:18080）并 seed
+==> 4/5 运行 Playwright 真实后端 E2E
+
+Running 1 test using 1 worker
+
+(node:12816) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 e2e-real/acceptance.real.spec.ts:22:3 › 真实后端 · 验收走查（自动 + 截图） › 账号登录 → 元数据列表/表单 → DMS → 任务箱 → 设计工作台（双用户在线协作） (20.5s)
+
+  1 passed (24.1s)
+==> 5/5 完成（真实服务日志：/Users/daluo/data/code/metaweave/.tmp/web-e2e-server.log）

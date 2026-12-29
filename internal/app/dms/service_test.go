@@ -203,3 +203,99 @@ func (s *auditSpy) actions() []string {
 	}
 	return out
 }
+
+func TestDocumentMultiHomeLinks(t *testing.T) {
+	ctx := context.Background()
+	svc, _, audit := newService(t)
+	const actor = "11111111-1111-4111-8111-111111111111"
+
+	home, err := svc.CreateNode(ctx, appdms.CreateNodeInput{Actor: actor, Type: domaindms.NodeProject, Name: "主归属项目"})
+	if err != nil {
+		t.Fatalf("create home node: %v", err)
+	}
+	target, err := svc.CreateNode(ctx, appdms.CreateNodeInput{Actor: actor, Type: domaindms.NodeProject, Name: "引用项目"})
+	if err != nil {
+		t.Fatalf("create target node: %v", err)
+	}
+	space, err := svc.CreateNode(ctx, appdms.CreateNodeInput{Actor: actor, Type: domaindms.NodeSpace, Name: "空间不能挂文档"})
+	if err != nil {
+		t.Fatalf("create space node: %v", err)
+	}
+	doc, err := svc.CreateDocument(ctx, appdms.CreateDocumentInput{Actor: actor, NodeID: home.ID, DocType: "设计说明", Title: "共享接口设计"})
+	if err != nil {
+		t.Fatalf("create document: %v", err)
+	}
+	if _, err := svc.UploadVersion(ctx, doc.ID, appdms.UploadVersionInput{Actor: actor, Filename: "v1.md", Reader: strings.NewReader("v1")}); err != nil {
+		t.Fatalf("upload v1: %v", err)
+	}
+
+	if _, err := svc.LinkDocument(ctx, doc.ID, home.ID, actor); !errors.Is(err, domaindms.ErrInvalidInput) {
+		t.Fatalf("linking to primary home should be invalid, got %v", err)
+	}
+	if _, err := svc.LinkDocument(ctx, doc.ID, space.ID, actor); !errors.Is(err, domaindms.ErrInvalidInput) {
+		t.Fatalf("linking to space should be invalid, got %v", err)
+	}
+	first, err := svc.LinkDocument(ctx, doc.ID, target.ID, actor)
+	if err != nil {
+		t.Fatalf("link document: %v", err)
+	}
+	second, err := svc.LinkDocument(ctx, doc.ID, target.ID, actor)
+	if err != nil {
+		t.Fatalf("repeat link should be idempotent: %v", err)
+	}
+	if first.DocumentID != doc.ID || first.NodeID != target.ID || first.LinkedBy != actor || !first.LinkedAt.Equal(second.LinkedAt) {
+		t.Fatalf("unexpected link: %+v / %+v", first, second)
+	}
+	if audit.count("dms.document.link") != 1 {
+		t.Fatalf("repeat link must not duplicate audit, got %d", audit.count("dms.document.link"))
+	}
+
+	homeDocs, err := svc.ListDocuments(ctx, home.ID, actor)
+	if err != nil || len(homeDocs) != 1 || homeDocs[0].Linked {
+		t.Fatalf("home list should contain one direct doc, got %+v err=%v", homeDocs, err)
+	}
+	linkedDocs, err := svc.ListDocuments(ctx, target.ID, actor)
+	if err != nil || len(linkedDocs) != 1 || !linkedDocs[0].Linked || linkedDocs[0].ID != doc.ID {
+		t.Fatalf("target list should contain one linked doc, got %+v err=%v", linkedDocs, err)
+	}
+	if linkedDocs[0].NodeID != home.ID || linkedDocs[0].CurrentVersion != 1 {
+		t.Fatalf("linked doc should keep primary home and shared version, got %+v", linkedDocs[0])
+	}
+	links, err := svc.ListDocumentLinks(ctx, doc.ID, actor)
+	if err != nil || len(links) != 1 || links[0].NodeID != target.ID {
+		t.Fatalf("unexpected document links: %+v err=%v", links, err)
+	}
+
+	// 同一文档全局唯一：从引用入口上传新版本后主归属与引用节点看到同一当前版本。
+	if _, err := svc.UploadVersion(ctx, doc.ID, appdms.UploadVersionInput{Actor: actor, Filename: "v2.md", Reader: strings.NewReader("v2")}); err != nil {
+		t.Fatalf("upload v2: %v", err)
+	}
+	linkedDocs, _ = svc.ListDocuments(ctx, target.ID, actor)
+	if linkedDocs[0].CurrentVersion != 2 {
+		t.Fatalf("linked view should reflect shared version, got v%d", linkedDocs[0].CurrentVersion)
+	}
+	// 仍有引用时节点不可删除。
+	if err := svc.DeleteNode(ctx, target.ID, actor); !errors.Is(err, domaindms.ErrNodeNotEmpty) {
+		t.Fatalf("node with references must not be deleted, got %v", err)
+	}
+	if err := svc.UnlinkDocument(ctx, doc.ID, target.ID, actor); err != nil {
+		t.Fatalf("unlink document: %v", err)
+	}
+	if err := svc.UnlinkDocument(ctx, doc.ID, target.ID, actor); !errors.Is(err, domaindms.ErrNotFound) {
+		t.Fatalf("second unlink should be not found, got %v", err)
+	}
+	if audit.count("dms.document.unlink") != 1 {
+		t.Fatalf("expected one unlink audit, got %d", audit.count("dms.document.unlink"))
+	}
+	linkedDocs, _ = svc.ListDocuments(ctx, target.ID, actor)
+	if len(linkedDocs) != 0 {
+		t.Fatalf("target list should be empty after unlink, got %+v", linkedDocs)
+	}
+	if err := svc.DeleteNode(ctx, target.ID, actor); err != nil {
+		t.Fatalf("empty node should delete after unlink: %v", err)
+	}
+	still, err := svc.GetDocument(ctx, doc.ID, actor)
+	if err != nil || still.NodeID != home.ID || still.CurrentVersion != 2 {
+		t.Fatalf("unlink must not delete or alter document, got %+v err=%v", still, err)
+	}
+}

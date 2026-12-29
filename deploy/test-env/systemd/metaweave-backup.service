@@ -1,0 +1,47 @@
+# 每日逻辑备份（由 metaweave-backup.timer 触发）。
+[Unit]
+Description=MetaWeave scheduled logical backup (test environment)
+After=network-online.target postgresql.service metaweave-postgres.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=metaweave
+Group=metaweave
+EnvironmentFile=/etc/metaweave/backup.env
+ExecStart=/opt/metaweave/scripts/test-env/backup-scheduled.sh
+Nice=10
+IOSchedulingClass=idle
+IOSchedulingPriority=7
+TimeoutStartSec=30min
+UMask=0027
+
+MemoryAccounting=true
+MemoryHigh=384M
+MemoryMax=512M
+MemorySwapMax=0
+CPUAccounting=true
+CPUQuota=50%
+TasksMax=64
+LimitNOFILE=1024
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ReadWritePaths=/var/backups/metaweave

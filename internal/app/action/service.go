@@ -145,6 +145,18 @@ func (s *Service) GetAction(ctx context.Context, name string) (*domain.Action, e
 	return a, nil
 }
 
+// ListActions 返回动作定义；resourceID 非空时只返回该资源的动作。
+func (s *Service) ListActions(ctx context.Context, resourceID string) ([]domain.Action, error) {
+	actions, err := s.repo.ListActions(ctx, strings.TrimSpace(resourceID))
+	if err != nil {
+		return nil, err
+	}
+	if actions == nil {
+		return []domain.Action{}, nil
+	}
+	return actions, nil
+}
+
 // Execute 授权与幂等查重在事务外完成，随后把创建执行记录、
 // 运行动作、追加 outbox 与审计放入同一事务；并发同 key 由唯一
 // 索引兜底（后到者得到 ErrIdempotencyConflict 或既有成功结果）。

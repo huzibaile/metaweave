@@ -1,0 +1,29 @@
+# MetaWeave 托管测试环境镜像（非 root、可只读根文件系统运行）。
+# 构建上下文：仓库根目录。
+#   docker build -f deploy/test-env/Dockerfile.hosted -t metaweave-hosted:local .
+# 说明：仓库既有 deploy/test-env/Dockerfile（scratch，无 USER）保持不变，本文件是托管形态专用。
+ARG GO_VERSION=1.27.5
+
+FROM golang:${GO_VERSION}-bookworm AS build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOOS=linux
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN go build -trimpath -ldflags="-s -w" -o /out/metaweave ./cmd/metaweave
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates curl tzdata \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 metaweave \
+    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin metaweave \
+    && install -d -o 10001 -g 10001 -m 0750 /var/lib/metaweave /var/lib/metaweave/blobs \
+    && install -d -o 10001 -g 10001 -m 0700 /var/lib/metaweave/tmp
+COPY --from=build /out/metaweave /usr/local/bin/metaweave
+USER 10001:10001
+WORKDIR /var/lib/metaweave
+EXPOSE 8080
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/local/bin/metaweave"]
+CMD ["serve"]

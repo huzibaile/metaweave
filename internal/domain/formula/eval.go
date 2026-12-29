@@ -563,11 +563,8 @@ func toDecimal(v any) (decimal.Decimal, bool) {
 			return d, true
 		}
 	case json.Number:
-		if i, err := x.Int64(); err == nil {
-			return decimal.New(i, 0), true
-		}
-		if f, err := x.Float64(); err == nil {
-			return decimalFromFloat(f)
+		if d, err := decimal.FromString(x.String()); err == nil {
+			return d, true
 		}
 	}
 	return decimal.Decimal{}, false

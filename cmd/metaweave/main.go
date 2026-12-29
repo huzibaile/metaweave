@@ -24,25 +24,33 @@ import (
 	"github.com/huzibaile/metaweave/internal/adapter/httpapi/v1"
 	outboxwebhook "github.com/huzibaile/metaweave/internal/adapter/outbox/webhook"
 	"github.com/huzibaile/metaweave/internal/adapter/postgres"
+	postgresaccount "github.com/huzibaile/metaweave/internal/adapter/postgres/account"
 	postgresaction "github.com/huzibaile/metaweave/internal/adapter/postgres/action"
 	postgresai "github.com/huzibaile/metaweave/internal/adapter/postgres/ai"
 	postgresaudit "github.com/huzibaile/metaweave/internal/adapter/postgres/audit"
+	postgresautomation "github.com/huzibaile/metaweave/internal/adapter/postgres/automation"
+	postgresdesign "github.com/huzibaile/metaweave/internal/adapter/postgres/design"
 	postgresdms "github.com/huzibaile/metaweave/internal/adapter/postgres/dms"
 	postgresdoc "github.com/huzibaile/metaweave/internal/adapter/postgres/document"
 	postgresknowledge "github.com/huzibaile/metaweave/internal/adapter/postgres/knowledge"
 	postgresmeta "github.com/huzibaile/metaweave/internal/adapter/postgres/metadata"
 	postgresperm "github.com/huzibaile/metaweave/internal/adapter/postgres/permission"
+	postgresregistry "github.com/huzibaile/metaweave/internal/adapter/postgres/registry"
 	postgresretention "github.com/huzibaile/metaweave/internal/adapter/postgres/retention"
 	postgresworkflow "github.com/huzibaile/metaweave/internal/adapter/postgres/workflow"
 	"github.com/huzibaile/metaweave/internal/adapter/seeding"
+	appaccount "github.com/huzibaile/metaweave/internal/app/account"
 	actionsvc "github.com/huzibaile/metaweave/internal/app/action"
 	aisvc "github.com/huzibaile/metaweave/internal/app/ai"
 	auditsvc "github.com/huzibaile/metaweave/internal/app/audit"
+	appautomation "github.com/huzibaile/metaweave/internal/app/automation"
+	appdesign "github.com/huzibaile/metaweave/internal/app/design"
 	appdms "github.com/huzibaile/metaweave/internal/app/dms"
 	docsvc "github.com/huzibaile/metaweave/internal/app/document"
 	appknowledge "github.com/huzibaile/metaweave/internal/app/knowledge"
 	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
 	permsvc "github.com/huzibaile/metaweave/internal/app/permission"
+	appregistry "github.com/huzibaile/metaweave/internal/app/registry"
 	retentionsvc "github.com/huzibaile/metaweave/internal/app/retention"
 	workflowsvc "github.com/huzibaile/metaweave/internal/app/workflow"
 	domainai "github.com/huzibaile/metaweave/internal/domain/ai"
@@ -75,6 +83,40 @@ func (p dmsPermission) Authorize(ctx context.Context, principalID, action string
 	return nil
 }
 
+// designPermission 把设计工作台动作映射到权限服务的 design 资源判定（DEF-034）。
+type designPermission struct {
+	permissions *permsvc.Service
+}
+
+// Authorize 在权限服务拒绝时返回错误；设计草稿按 design.read/design.write（或兼容别名 design.manage）判定。
+func (p designPermission) Authorize(ctx context.Context, principalID, action string) error {
+	decision, err := p.permissions.Decide(ctx, principalID, "design", action)
+	if err != nil {
+		return err
+	}
+	if !decision.Allowed {
+		return fmt.Errorf("permission %s denied", action)
+	}
+	return nil
+}
+
+// registryPermission 把私有包仓库动作映射到权限服务的 registry 资源判定（DEF-046）。
+type registryPermission struct {
+	permissions *permsvc.Service
+}
+
+// Authorize 按 registry.read/registry.publish/registry.yank/registry.key.manage 判定。
+func (p registryPermission) Authorize(ctx context.Context, actor, action, namespace, name string) error {
+	decision, err := p.permissions.Decide(ctx, actor, "registry", action)
+	if err != nil {
+		return err
+	}
+	if !decision.Allowed {
+		return fmt.Errorf("permission %s denied", action)
+	}
+	return nil
+}
+
 // authAudience 把逗号分隔的受众配置拆成去空白的列表。
 func authAudience(value string) []string {
 	parts := strings.Split(value, ",")
@@ -95,8 +137,11 @@ func main() {
 }
 
 func run(arguments []string) error {
-	if len(arguments) != 1 {
-		return errors.New("usage: metaweave <serve|migrate>")
+	if len(arguments) == 0 {
+		return errors.New("usage: metaweave <serve|migrate|token|account>")
+	}
+	if arguments[0] != "token" && arguments[0] != "account" && len(arguments) != 1 {
+		return errors.New("usage: metaweave <serve|migrate|token|account>")
 	}
 
 	cfg, err := config.Load()
@@ -120,8 +165,12 @@ func run(arguments []string) error {
 		return nil
 	case "serve":
 		return serve(signalContext, cfg)
+	case "token":
+		return runToken(arguments[1:], cfg, os.Stdout)
+	case "account":
+		return runAccount(arguments[1:], cfg, os.Stdin, os.Stdout)
 	default:
-		return errors.New("usage: metaweave <serve|migrate>")
+		return errors.New("usage: metaweave <serve|migrate|token|account>")
 	}
 }
 
@@ -189,6 +238,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 	}
 	slog.Info("document management enabled", "blobDir", blobStore.Root(), "enforcePermissions", cfg.DMSEnforcePermissions)
 
+	// 设计工作台草稿（DEF-034）：按 design.read/design.write/design.manage 权限门控（ADR-058）。
+	designService := appdesign.NewService(
+		postgresdesign.NewRepository(database),
+		appdesign.WithAuthorizer(designPermission{permissions: permService}),
+		appdesign.WithAuditWriter(auditService),
+	)
+
 	aiGateway := aigateway.New(aiProviderSpecs(cfg.AIProviders),
 		aigateway.WithMetrics(registry),
 		aigateway.WithDefaultTimeout(cfg.AIGatewayTimeout),
@@ -196,14 +252,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 	)
 	var knowledgeRetriever domainknowledge.Retriever
 	if cfg.AIEmbedding != nil {
-		embedder, err := embedding.New(embedding.Config{
-			Provider: cfg.AIEmbedding.Provider,
-			BaseURL:  cfg.AIEmbedding.BaseURL,
-			APIKey:   cfg.AIEmbedding.APIKey,
-			Model:    cfg.AIEmbedding.Model,
-			Dim:      cfg.AIEmbedding.Dim,
-			Timeout:  cfg.AIEmbedding.Timeout,
-		})
+		embedder, err := embedding.NewFromConfig(cfg.AIEmbedding, embedding.WithMetrics(registry))
 		if err != nil {
 			return fmt.Errorf("init embedding provider: %w", err)
 		}
@@ -212,10 +261,11 @@ func serve(ctx context.Context, cfg config.Config) error {
 		docService.SetKnowledgeIndexer(knowledgeService)
 		knowledgeRetriever = knowledgeService
 		slog.Info("ai knowledge retrieval enabled", "provider", cfg.AIEmbedding.Provider,
-			"model", cfg.AIEmbedding.Model, "dim", cfg.AIEmbedding.Dim)
+			"model", embedder.Model(), "dim", embedder.Dimension())
 	}
 	aiOptions := []aisvc.Option{
 		aisvc.WithMetrics(registry),
+		aisvc.WithOperations(aiRepo),
 		aisvc.WithTool(aitools.NewDocumentLookup(metaService, docSchemaRepo, docService)),
 	}
 	if knowledgeRetriever != nil {
@@ -245,6 +295,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 			slog.Error("outbox relay stopped", "error", err)
 		}
 	}()
+	background.Add(1)
+	go func() {
+		defer background.Done()
+		if err := aiService.RunWorker(relayContext, aisvc.WorkerOptions{}); err != nil {
+			slog.Error("ai async worker stopped", "error", err)
+		}
+	}()
 
 	shutdownTracing, err := telemetry.Setup(ctx, cfg.OTELEndpoint, version, cfg.OTELInsecure)
 	if err != nil {
@@ -267,17 +324,35 @@ func serve(ctx context.Context, cfg config.Config) error {
 		MaxBatches:    cfg.RetentionMaxBatches,
 	}, retentionsvc.WithMetrics(registry))
 
+	// 受控 DSL 异步 Job（DEF-022）：服务负责提交/取消，后台 worker 领取并执行。
+	automationService := appautomation.NewService(postgresautomation.NewRepository(database), auditService, appautomation.Options{})
+	background.Add(1)
+	go func() {
+		defer background.Done()
+		if err := automationService.RunWorker(relayContext, appautomation.WorkerOptions{}); err != nil {
+			slog.Error("automation worker stopped", "error", err)
+		}
+	}()
+
+	// 私有包仓库与签名制品分发（DEF-046）：生产按 registry 资源授权。
+	registryService := appregistry.NewService(postgresregistry.NewStore(database),
+		appregistry.WithAuthorizer(registryPermission{permissions: permService}))
+
 	services := httpapi.Services{
-		Metadata:   metaService,
-		Permission: permService,
-		Documents:  v1.DocumentServices{Schema: docSchemaRepo, Service: docService},
-		Actions:    actionService,
-		AI:         aiService,
-		AIDesign:   aiDesignService,
-		Workflows:  workflowService,
-		Retention:  retentionService,
-		DMS:        dmsService,
-		OpsAudit:   auditService,
+		Metadata:     metaService,
+		Permission:   permService,
+		Documents:    v1.DocumentServices{Schema: docSchemaRepo, Service: docService},
+		Actions:      actionService,
+		AI:           aiService,
+		AIOps:        aiService,
+		AIDesign:     aiDesignService,
+		Workflows:    workflowService,
+		Retention:    retentionService,
+		DMS:          dmsService,
+		DesignDrafts: designService,
+		OpsAudit:     auditService,
+		Automation:   automationService,
+		Registry:     registryService,
 	}
 
 	apiOptions := []httpapi.Option{httpapi.WithRegistry(registry), httpapi.WithOperationsToken(cfg.OperationsToken), httpapi.WithCollectors(func(reg *metrics.Registry) {
@@ -300,7 +375,17 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if authErr != nil {
 			return fmt.Errorf("configure authenticator: %w", authErr)
 		}
-		apiOptions = append(apiOptions, httpapi.WithAuthenticator(authenticator))
+		// 本地账号口令登录（DEF-053）：登录令牌带 jti，登出/改密/禁用后会话立即失效。
+		accountService := appaccount.NewService(
+			postgresaccount.NewRepository(database),
+			permService,
+			func(principalID, sessionID string, expiresAt time.Time) (string, error) {
+				return auth.NewSessionToken([]byte(cfg.AuthJWTSecret), cfg.AuthJWTIssuer, principalID, auth.KindUser, authAudience(cfg.AuthAudience), sessionID, expiresAt)
+			},
+			appaccount.WithAudit(auditService),
+		)
+		services.Accounts = accountService
+		apiOptions = append(apiOptions, httpapi.WithAuthenticator(auth.NewSessionCheckingAuthenticator(authenticator, accountService)))
 	case "oidc":
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		authenticator, authErr := auth.NewJWKSAuthenticator(ctx, auth.JWKSConfig{

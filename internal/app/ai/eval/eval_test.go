@@ -137,3 +137,27 @@ func TestRunRejectsInvalidSuites(t *testing.T) {
 		})
 	}
 }
+
+func TestRunAggregatesTokensAndLatency(t *testing.T) {
+	completer := &fakeCompleter{
+		byInput: map[string]domainai.CompletionResponse{
+			"first":  {Text: "alpha", InputTokens: 7, OutputTokens: 3},
+			"second": {Text: "beta", InputTokens: 11, OutputTokens: 5},
+		},
+	}
+	report, err := Run(context.Background(), completer, Suite{
+		Name: "metrics", Capability: "text.classify", Cases: []Case{
+			{ID: "c1", Input: "first", Contains: []string{"alpha"}},
+			{ID: "c2", Input: "second", Contains: []string{"beta"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if report.InputTokens != 18 || report.OutputTokens != 8 || report.AvgLatencyMS < 0 {
+		t.Fatalf("unexpected aggregate metrics: %+v", report)
+	}
+	if len(report.Results) != 2 || report.Results[0].InputTokens != 7 || report.Results[1].OutputTokens != 5 {
+		t.Fatalf("unexpected per-result metrics: %+v", report.Results)
+	}
+}

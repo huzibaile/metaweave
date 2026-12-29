@@ -541,9 +541,17 @@ type AIEmbeddingConfig struct {
 	Model    string
 	Dim      int
 	Timeout  time.Duration
+	// Routes 非空时启用分级路由（DEF-047）；此时 Provider 为 "router"，
+	// 旧的 BaseURL/Model/Dim/Timeout 仅作为未配置 Routes 时的兼容路径。
+	Routes                 []AIEmbeddingProviderConfig
+	DefaultDataClass       string
+	AllowExternalSensitive bool
 }
 
 func loadEmbedding(lookup func(string) (string, bool)) (*AIEmbeddingConfig, error) {
+	if routed, err := loadEmbeddingRouter(lookup); err != nil || routed != nil {
+		return routed, err
+	}
 	baseURL := strings.TrimSpace(getenv(lookup, "METAWEAVE_AI_EMBEDDING_BASE_URL"))
 	model := strings.TrimSpace(getenv(lookup, "METAWEAVE_AI_EMBEDDING_MODEL"))
 	if baseURL == "" && model == "" {

@@ -207,6 +207,28 @@ func (s *Service) Transition(ctx context.Context, instanceID, action, actor, ide
 	if err := s.enforceTask(ctx, *def, inst, actor); err != nil {
 		return nil, nil, err
 	}
+	stateMeta, _ := def.StateByCode(inst.CurrentState)
+	countersign := stateMeta.SignMode == "all"
+	var csTask *domain.Task
+	if countersign {
+		csTask, err = s.repo.GetTask(ctx, inst.ID, inst.CurrentState)
+		if err != nil {
+			return nil, nil, err
+		}
+		if csTask == nil {
+			return nil, nil, fmt.Errorf("%w: state %q", domain.ErrTaskRequired, inst.CurrentState)
+		}
+		isSigner := false
+		for _, signer := range csTask.Signers {
+			if signer == actor {
+				isSigner = true
+				break
+			}
+		}
+		if !isSigner {
+			return nil, nil, fmt.Errorf("%w: %q", domain.ErrNotSigner, actor)
+		}
+	}
 	if err := s.authorize(ctx, actor, def.ResourceID, tr.Permission); err != nil {
 		return nil, nil, err
 	}
@@ -227,7 +249,55 @@ func (s *Service) Transition(ctx context.Context, instanceID, action, actor, ide
 		Actor:      actor,
 		CreatedAt:  now,
 	}
+	pendingSignoff := false
 	err = s.runInTx(ctx, func(ctx context.Context) error {
+		if countersign {
+			decision := "approve"
+			if tr.Veto {
+				decision = "veto"
+			}
+			if err := s.repo.AppendSignoff(ctx, &domain.Signoff{
+				TaskID: csTask.ID, SignerID: actor, Decision: decision, CreatedAt: now,
+			}); err != nil {
+				return err
+			}
+			signoffs, err := s.repo.ListSignoffs(ctx, csTask.ID)
+			if err != nil {
+				return err
+			}
+			approved := make(map[string]bool, len(signoffs))
+			for _, signoff := range signoffs {
+				if signoff.Decision == "approve" {
+					approved[signoff.SignerID] = true
+				}
+			}
+			complete := tr.Veto
+			if !complete {
+				complete = true
+				for _, signer := range csTask.Signers {
+					if !approved[signer] {
+						complete = false
+						break
+					}
+				}
+			}
+			if err := s.writeAudit(ctx, actor, "workflow.task.signoff", def.ResourceID, csTask.ID,
+				nil, map[string]any{
+					"taskId": csTask.ID, "instanceId": inst.ID, "decision": decision,
+					"approved": len(approved), "required": len(csTask.Signers), "complete": complete,
+				}); err != nil {
+				return err
+			}
+			if !complete {
+				// 会签尚未集齐：记录本次意见并占用幂等键，但状态机不推进。
+				history.ToState = fromState
+				if err := s.repo.AppendHistory(ctx, &history, idempotencyKey); err != nil {
+					return err
+				}
+				pendingSignoff = true
+				return nil
+			}
+		}
 		if err := s.repo.UpdateInstanceState(ctx, inst.ID, fromState, tr.To, inst.Version, now); err != nil {
 			return err
 		}
@@ -258,6 +328,10 @@ func (s *Service) Transition(ctx context.Context, instanceID, action, actor, ide
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	if pendingSignoff {
+		// 已记录本轮会签意见，但尚未满足全部会签人，不推进状态机。
+		return inst, &history, nil
 	}
 
 	inst.CurrentState = tr.To
@@ -405,6 +479,8 @@ func (s *Service) createTask(ctx context.Context, def domain.Definition, inst *d
 		State:              stateCode,
 		RequiredPermission: state.AssigneePermission,
 		EscalatePermission: state.EscalatePermission,
+		SignMode:           state.SignMode,
+		Signers:            append([]string(nil), state.Signers...),
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
@@ -436,6 +512,11 @@ func (s *Service) ListMyTasks(ctx context.Context, principalID string, limit int
 			return nil, err
 		}
 		if decision.Allowed {
+			signoffs, err := s.repo.ListSignoffs(ctx, task.ID)
+			if err != nil {
+				return nil, err
+			}
+			task.Signoffs = signoffs
 			out = append(out, task)
 		}
 	}

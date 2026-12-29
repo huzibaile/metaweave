@@ -3,6 +3,7 @@ package action
 import (
 	"context"
 	"errors"
+	"sort"
 	"testing"
 	"time"
 
@@ -34,6 +35,27 @@ func (r *fakeRepo) CreateAction(ctx context.Context, a *domain.Action) error {
 
 func (r *fakeRepo) GetActionByName(ctx context.Context, name string) (*domain.Action, error) {
 	return r.actions[name], nil
+}
+
+// ListActions 按名称排序返回全部动作；resourceID 非空时按资源过滤。
+func (r *fakeRepo) ListActions(ctx context.Context, resourceID string) ([]domain.Action, error) {
+	names := make([]string, 0, len(r.actions))
+	for name := range r.actions {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]domain.Action, 0, len(names))
+	for _, name := range names {
+		a := r.actions[name]
+		if a == nil {
+			continue
+		}
+		if resourceID != "" && a.ResourceID != resourceID {
+			continue
+		}
+		out = append(out, *a)
+	}
+	return out, nil
 }
 
 func (r *fakeRepo) CreateExecution(ctx context.Context, e *domain.Execution) error {
