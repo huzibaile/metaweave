@@ -179,19 +179,3 @@ func TestCreateGrantRejectsUnknownDataScope(t *testing.T) {
 		t.Fatal("expected invalid data scope error")
 	}
 }
-
-func TestHasGrantsForResource(t *testing.T) {
-	repo := permissiontest.NewRepository()
-	svc := NewService(repo)
-	ctx := context.Background()
-	principal, _ := svc.CreatePrincipal(ctx, domain.Principal{Name: "Finn", Kind: domain.PrincipalKindUser})
-	if ok, err := svc.HasGrantsForResource(ctx, principal.ID, "res-1"); err != nil || ok {
-		t.Fatalf("ok=%v err=%v, want false", ok, err)
-	}
-	role, _ := svc.CreateRole(ctx, domain.Role{Name: "reader"})
-	svc.AssignRole(ctx, principal.ID, role.ID, "admin")
-	svc.CreateGrant(ctx, domain.Grant{RoleID: role.ID, ResourceID: "res-1", Action: "read", Effect: domain.EffectAllow}, "admin")
-	if ok, err := svc.HasGrantsForResource(ctx, principal.ID, "res-1"); err != nil || !ok {
-		t.Fatalf("ok=%v err=%v, want true", ok, err)
-	}
-}

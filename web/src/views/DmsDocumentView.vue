@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '@/api/api'
 import { downloadFile, fetchAuthorizedBlob, friendlyError, isForbidden } from '@/api/client'
 import type { DmsDocument, DmsPreviewInfo, DmsVersion } from '@/api/types'
+import ForbiddenState from '@/components/ForbiddenState.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useDmsPermissionStore, type DmsCapability } from '@/stores/dmsPermissions'
 import {
@@ -445,11 +446,11 @@ function backToDms(): void {
     <div v-if="loading" class="card muted">正在加载文档…</div>
 
     <div v-else-if="forbidden" class="card">
-      <el-result icon="warning" title="无权访问该文档" sub-title="当前账号没有查看该文档的权限。如需访问，请联系管理员授权。">
+      <ForbiddenState>
         <template #extra>
           <el-button @click="backToDms">返回文档区</el-button>
         </template>
-      </el-result>
+      </ForbiddenState>
     </div>
 
     <div v-else-if="error" class="card">

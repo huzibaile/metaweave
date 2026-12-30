@@ -324,7 +324,7 @@ func mapDocumentError(w http.ResponseWriter, err error) {
 	case errors.Is(err, appsdoc.ErrArchived):
 		writeError(w, http.StatusConflict, "archived", "document is archived")
 	case errors.Is(err, appsdoc.ErrForbidden):
-		writeError(w, http.StatusForbidden, "forbidden", "access denied by policy")
+		writeError(w, http.StatusForbidden, "forbidden", forbiddenMessage)
 	case errors.Is(err, appsdoc.ErrFieldForbidden):
 		writeError(w, http.StatusForbidden, "field_forbidden", "field access denied by policy")
 	case errors.Is(err, appsdoc.ErrBatchTooLarge),

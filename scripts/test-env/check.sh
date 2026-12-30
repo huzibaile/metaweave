@@ -551,6 +551,14 @@ for bad_url in \
   fi
 done
 
+# ---------- T-001 安全模板断言：反代清空身份头与 JWT/DMS 默认强制示例 ----------
+NGINX_CONF="$ROOT/deploy/test-env/nginx/metaweave.conf"
+assert_regex "nginx: 转发 location 显式清空 X-Actor-ID" "$NGINX_CONF" 'proxy_set_header[[:space:]]+X-Actor-ID[[:space:]]+"";'
+assert_fixed "env 示例: DMS 默认强制权限开启" "$ROOT/.env.example" "METAWEAVE_DMS_ENFORCE_PERMISSIONS=true"
+assert_fixed "env 示例: 生产 JWT 模式示例" "$ROOT/.env.example" "# METAWEAVE_AUTH_MODE=jwt"
+assert_fixed "compose env 示例: DMS 默认强制权限开启" "$ROOT/deploy/test-env/docker-compose.env.example" "METAWEAVE_DMS_ENFORCE_PERMISSIONS=true"
+assert_fixed "systemd env 示例: DMS 默认强制权限开启" "$ROOT/deploy/test-env/systemd/metaweave.env.example" "METAWEAVE_DMS_ENFORCE_PERMISSIONS=true"
+
 printf '\ncheck.sh 汇总: PASS=%d FAIL=%d\n' "$PASS" "$FAIL"
 if [[ "$FAIL" -ne 0 ]]; then
   exit 1

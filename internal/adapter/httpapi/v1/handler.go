@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	appsvc "github.com/huzibaile/metaweave/internal/app/metadata"
 	permsvc "github.com/huzibaile/metaweave/internal/app/permission"
@@ -150,11 +151,11 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 		opt(h)
 	}
 
-	// 元数据端点
-	h.router.HandleFunc("POST /packages", h.registerPackage)
-	h.router.HandleFunc("POST /resources", h.registerResource)
-	h.router.HandleFunc("POST /fields", h.registerField)
-	h.router.HandleFunc("POST /packages/{id}/publish", h.publishPackage)
+	// 元数据端点（写操作要求 package.manage 许可）
+	h.router.HandleFunc("POST /packages", h.requirePlatformPermission(permsvc.ActionPackageManage, h.registerPackage))
+	h.router.HandleFunc("POST /resources", h.requirePlatformPermission(permsvc.ActionPackageManage, h.registerResource))
+	h.router.HandleFunc("POST /fields", h.requirePlatformPermission(permsvc.ActionPackageManage, h.registerField))
+	h.router.HandleFunc("POST /packages/{id}/publish", h.requirePlatformPermission(permsvc.ActionPackageManage, h.publishPackage))
 	h.router.HandleFunc("GET /schema/{namespace}/{resource}", h.getSchema)
 	h.router.HandleFunc("GET /schemas", h.listSchemas)
 	h.router.HandleFunc("GET /me", h.getMe)
@@ -162,17 +163,17 @@ func NewHandler(services Services, opts ...Option) http.Handler {
 	// 包安装端点
 	h.registerInstallRoutes()
 
-	// 权限端点
-	h.router.HandleFunc("POST /principals", h.createPrincipal)
-	h.router.HandleFunc("POST /roles", h.createRole)
-	h.router.HandleFunc("GET /roles/{name}", h.getRoleByName)
-	h.router.HandleFunc("POST /role-assignments", h.assignRole)
-	h.router.HandleFunc("POST /grants", h.createGrant)
-	h.router.HandleFunc("GET /decisions", h.getDecision)
-	h.router.HandleFunc("POST /org-units", h.createOrgUnit)
-	h.router.HandleFunc("GET /org-units", h.listOrgUnits)
-	h.router.HandleFunc("POST /principals/{id}/org-units", h.assignPrincipalOrg)
-	h.router.HandleFunc("GET /principals/{id}/org-units", h.listPrincipalOrgs)
+	// 权限端点（写操作要求 permission.manage 许可；读操作要求已认证主体）
+	h.router.HandleFunc("POST /principals", h.requirePlatformPermission(permsvc.ActionPermissionManage, h.createPrincipal))
+	h.router.HandleFunc("POST /roles", h.requirePlatformPermission(permsvc.ActionPermissionManage, h.createRole))
+	h.router.HandleFunc("GET /roles/{name}", h.requireAuthenticated(h.getRoleByName))
+	h.router.HandleFunc("POST /role-assignments", h.requirePlatformPermission(permsvc.ActionPermissionManage, h.assignRole))
+	h.router.HandleFunc("POST /grants", h.requirePlatformPermission(permsvc.ActionPermissionManage, h.createGrant))
+	h.router.HandleFunc("GET /decisions", h.requireAuthenticated(h.getDecision))
+	h.router.HandleFunc("POST /org-units", h.requirePlatformPermission(permsvc.ActionPermissionManage, h.createOrgUnit))
+	h.router.HandleFunc("GET /org-units", h.requireAuthenticated(h.listOrgUnits))
+	h.router.HandleFunc("POST /principals/{id}/org-units", h.requirePlatformPermission(permsvc.ActionPermissionManage, h.assignPrincipalOrg))
+	h.router.HandleFunc("GET /principals/{id}/org-units", h.requireAuthenticated(h.listPrincipalOrgs))
 
 	// 文档端点
 	h.registerDocumentRoutes()
@@ -533,8 +534,74 @@ func requireActor(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return a, true
 }
 
+const forbiddenMessage = "当前账号无权执行此操作，请联系管理员授权"
+
+// requirePlatformPermission 在业务执行前校验调用主体对 platform 资源对应管理动作
+// 的允许授权（契约第 2、3 节）。主体一律取认证上下文或开发 header，拒绝时写 best-effort 审计。
+func (h *Handler) requirePlatformPermission(action string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		actorID := actor(r)
+		if !actorUUIDPattern.MatchString(actorID) {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "缺少有效的已认证主体")
+			return
+		}
+		if h.permission == nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")
+			return
+		}
+		decision, err := h.permission.Decide(r.Context(), actorID, permsvc.PlatformResource, action)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")
+			return
+		}
+		if !decision.Allowed {
+			h.writeDenialAudit(r, actorID, action)
+			writeError(w, http.StatusForbidden, "forbidden", forbiddenMessage)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}
+}
+
+// requireAuthenticated 要求请求具备有效主体身份（用于权限读取类接口）。
+func (h *Handler) requireAuthenticated(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !actorUUIDPattern.MatchString(actor(r)) {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "缺少有效的已认证主体")
+			return
+		}
+		next.ServeHTTP(w, r)
+	}
+}
+
+// writeDenialAudit 以 best-effort 写越权拒绝审计。审计服务内部负责记录失败日志与
+// metaweave_audit_write_failures_total 指标，此处忽略返回错误以保证 403 不被改写（ADR-031）。
+func (h *Handler) writeDenialAudit(r *http.Request, actorID, requiredAction string) {
+	if h.opsAudit == nil {
+		return
+	}
+	_ = h.opsAudit.Write(r.Context(), domainaudit.Record{
+		Timestamp:    time.Now().UTC(),
+		PrincipalID:  actorID,
+		Action:       "permission.access_denied",
+		ResourceKind: permsvc.PlatformResource,
+		ResourceID:   permsvc.PlatformResource,
+		Effect:       domainaudit.EffectDeny,
+		Severity:     domainaudit.SeverityWarning,
+		Outcome:      "denied",
+		Message:      "越权调用管理接口被拒绝",
+		After: map[string]any{
+			"requiredAction": requiredAction,
+			"method":         r.Method,
+			"path":           r.URL.Path,
+		},
+	})
+}
+
 func mapMetadataError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, appsvc.ErrForbidden):
+		writeError(w, http.StatusForbidden, "forbidden", forbiddenMessage)
 	case errors.Is(err, appsvc.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "resource not found")
 	case errors.Is(err, appsvc.ErrInvalidInput), errors.Is(err, appsvc.ErrValidation):
@@ -556,6 +623,8 @@ func mapMetadataError(w http.ResponseWriter, err error) {
 
 func mapPermissionError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, permsvc.ErrForbidden):
+		writeError(w, http.StatusForbidden, "forbidden", forbiddenMessage)
 	case errors.Is(err, permsvc.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "permission object not found")
 	case errors.Is(err, permsvc.ErrInvalidInput):

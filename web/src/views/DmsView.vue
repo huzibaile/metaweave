@@ -3,8 +3,9 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '@/api/api'
-import { friendlyError } from '@/api/client'
+import { friendlyError, isForbidden } from '@/api/client'
 import type { DmsDocument, DmsNode, DmsSearchHit, DmsTemplate } from '@/api/types'
+import ForbiddenState from '@/components/ForbiddenState.vue'
 import { useDmsPermissionStore, type DmsCapability } from '@/stores/dmsPermissions'
 import {
   docStateLabel,
@@ -24,11 +25,13 @@ const dmsPermissions = useDmsPermissionStore()
 const nodes = ref<DmsNode[]>([])
 const treeLoading = ref(true)
 const treeError = ref('')
+const treeForbidden = ref(false)
 const selectedId = ref('')
 
 const docs = ref<DmsDocument[]>([])
 const docLoading = ref(false)
 const docError = ref('')
+const docForbidden = ref(false)
 const uploaders = reactive<Record<string, string>>({})
 const linkDialog = reactive({
   visible: false,
@@ -72,6 +75,7 @@ const searchQuery = ref('')
 const searchHits = ref<DmsSearchHit[]>([])
 const searchLoading = ref(false)
 const searchError = ref('')
+const searchForbidden = ref(false)
 const searchHasRun = ref(false)
 const reindexing = ref(false)
 
@@ -98,6 +102,7 @@ function indexStatusLabel(value: string): string {
 async function runSearch(): Promise<void> {
   const query = searchInput.value.trim()
   searchError.value = ''
+  searchForbidden.value = false
   if (query === '') {
     searchError.value = '请输入检索词。'
     return
@@ -116,7 +121,8 @@ async function runSearch(): Promise<void> {
     searchHits.value = []
     searchQuery.value = query
     searchHasRun.value = false
-    searchError.value = friendlyError(caught)
+    searchForbidden.value = isForbidden(caught)
+    searchError.value = searchForbidden.value ? '' : friendlyError(caught)
   } finally {
     searchLoading.value = false
   }
@@ -127,6 +133,7 @@ function clearSearch(): void {
   searchQuery.value = ''
   searchHits.value = []
   searchError.value = ''
+  searchForbidden.value = false
   searchHasRun.value = false
 }
 
@@ -235,6 +242,7 @@ function clearDocFilters(): void {
 async function loadTree(): Promise<void> {
   treeLoading.value = true
   treeError.value = ''
+  treeForbidden.value = false
   try {
     const result = await api.listTree()
     nodes.value = result.nodes ?? []
@@ -246,7 +254,8 @@ async function loadTree(): Promise<void> {
       if (first) selectedId.value = first.id
     }
   } catch (caught) {
-    treeError.value = friendlyError(caught)
+    treeForbidden.value = isForbidden(caught)
+    treeError.value = treeForbidden.value ? '' : friendlyError(caught)
   } finally {
     treeLoading.value = false
   }
@@ -255,6 +264,7 @@ async function loadTree(): Promise<void> {
 async function loadDocuments(nodeId: string): Promise<void> {
   docLoading.value = true
   docError.value = ''
+  docForbidden.value = false
   try {
     const result = await api.listDmsDocuments(nodeId)
     if (selectedId.value !== nodeId) return
@@ -274,7 +284,8 @@ async function loadDocuments(nodeId: string): Promise<void> {
   } catch (caught) {
     if (selectedId.value === nodeId) {
       docs.value = []
-      docError.value = friendlyError(caught)
+      docForbidden.value = isForbidden(caught)
+      docError.value = docForbidden.value ? '' : friendlyError(caught)
     }
   } finally {
     if (selectedId.value === nodeId) docLoading.value = false
@@ -558,7 +569,8 @@ onMounted(() => {
         <el-button type="primary" native-type="submit" :loading="searchLoading">搜索</el-button>
         <el-button v-if="searchHasRun || searchInput" @click="clearSearch">清除</el-button>
       </el-form>
-      <el-alert v-if="searchError" :title="searchError" type="error" show-icon :closable="false" class="mt-12" />
+      <ForbiddenState v-if="searchForbidden" class="mt-12" />
+      <el-alert v-else-if="searchError" :title="searchError" type="error" show-icon :closable="false" class="mt-12" />
       <div v-if="searchLoading" class="muted mt-12">正在检索…</div>
       <div v-else-if="searchHasRun" class="mt-12 search-results" data-testid="dms-search-results">
         <p class="hint">关键词「{{ searchQuery }}」命中 {{ searchHits.length }} 篇文档（最多显示 50 条）。</p>
@@ -587,7 +599,15 @@ onMounted(() => {
       </div>
     </div>
 
-    <div v-if="treeError" class="card">
+    <div v-if="treeForbidden" class="card">
+      <ForbiddenState>
+        <template #extra>
+          <el-button @click="loadTree">重试</el-button>
+        </template>
+      </ForbiddenState>
+    </div>
+
+    <div v-else-if="treeError" class="card">
       <el-result icon="warning" title="无法加载空间树" :sub-title="treeError">
         <template #extra>
           <el-button @click="loadTree">重试</el-button>
@@ -719,14 +739,20 @@ onMounted(() => {
           </div>
 
           <div class="mt-16">
-            <el-alert v-if="docError" :title="docError" type="error" show-icon :closable="false" class="mb-12">
+            <ForbiddenState v-if="docForbidden">
+              <template #extra>
+                <el-button @click="loadDocuments(selectedId)">重试</el-button>
+              </template>
+            </ForbiddenState>
+
+            <el-alert v-else-if="docError" :title="docError" type="error" show-icon :closable="false" class="mb-12">
               <template #default>
                 <el-button size="small" @click="loadDocuments(selectedId)">重试</el-button>
               </template>
             </el-alert>
 
             <div v-if="docLoading" class="muted">正在加载文档…</div>
-            <el-empty v-else-if="!docError && filteredDocs.length === 0" description="暂无文档">
+            <el-empty v-else-if="!docError && !docForbidden && filteredDocs.length === 0" description="暂无文档">
               <el-button
                 v-if="can('write') && selectedNode.type !== 'space'"
                 type="primary"

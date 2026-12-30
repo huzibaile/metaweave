@@ -561,7 +561,7 @@ func mapDMSError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domaindms.ErrNodeNotEmpty):
 		writeError(w, http.StatusConflict, "node_not_empty", err.Error())
 	case errors.Is(err, domaindms.ErrForbidden):
-		writeError(w, http.StatusForbidden, "forbidden", err.Error())
+		writeError(w, http.StatusForbidden, "forbidden", forbiddenMessage)
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", "operation failed")
 	}

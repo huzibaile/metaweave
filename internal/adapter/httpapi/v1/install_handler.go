@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 
+	permsvc "github.com/huzibaile/metaweave/internal/app/permission"
 	domainmeta "github.com/huzibaile/metaweave/internal/domain/metadata"
 )
 
@@ -26,10 +27,10 @@ type installRecordResponse struct {
 
 // installRoutes 注册包安装相关端点（ADR-024）。
 func (h *Handler) registerInstallRoutes() {
-	h.router.HandleFunc("POST /packages/install", h.installPackage)
-	h.router.HandleFunc("POST /packages/{namespace}/deactivate", h.deactivatePackage)
-	h.router.HandleFunc("POST /packages/{namespace}/reactivate", h.reactivatePackage)
-	h.router.HandleFunc("POST /packages/{namespace}/rollback", h.rollbackPackage)
+	h.router.HandleFunc("POST /packages/install", h.requirePlatformPermission(permsvc.ActionPackageManage, h.installPackage))
+	h.router.HandleFunc("POST /packages/{namespace}/deactivate", h.requirePlatformPermission(permsvc.ActionPackageManage, h.deactivatePackage))
+	h.router.HandleFunc("POST /packages/{namespace}/reactivate", h.requirePlatformPermission(permsvc.ActionPackageManage, h.reactivatePackage))
+	h.router.HandleFunc("POST /packages/{namespace}/rollback", h.requirePlatformPermission(permsvc.ActionPackageManage, h.rollbackPackage))
 	h.router.HandleFunc("GET /packages/{namespace}/installations", h.listInstallations)
 	h.router.HandleFunc("GET /apps/{namespace}/assets/{path...}", h.getPackageAsset)
 }

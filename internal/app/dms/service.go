@@ -61,6 +61,7 @@ type Service struct {
 	blobs      *blob.Store
 	audit      AuditWriter
 	authorizer Authorizer
+	enforce    bool
 	now        func() time.Time
 	lockTTL    time.Duration
 	maxUpload  int64
@@ -74,14 +75,23 @@ func NewService(repo domain.Repository, blobs *blob.Store) *Service {
 		now:       time.Now,
 		lockTTL:   defaultLockTTL,
 		maxUpload: defaultMaxUpload,
+		enforce:   true,
 	}
 }
 
 // SetAuditWriter 注册审计写入器；必须在服务开始处理请求前调用。
 func (s *Service) SetAuditWriter(writer AuditWriter) { s.audit = writer }
 
-// SetAuthorizer 注册授权器；未注册时不做权限判定（仅建议开发环境）。
-func (s *Service) SetAuthorizer(authorizer Authorizer) { s.authorizer = authorizer }
+// SetAuthorizer 注册授权器并开启强制权限校验；注册非空授权器即进入强制模式。
+func (s *Service) SetAuthorizer(authorizer Authorizer) {
+	s.authorizer = authorizer
+	if authorizer != nil {
+		s.enforce = true
+	}
+}
+
+// SetEnforcePermissions 显式设置是否强制校验文档权限；仅隔离测试基座可设为 false。
+func (s *Service) SetEnforcePermissions(enabled bool) { s.enforce = enabled }
 
 // SetLockTTL 设置检出锁的默认有效期。
 func (s *Service) SetLockTTL(ttl time.Duration) {
@@ -885,8 +895,11 @@ func (s *Service) OpenTemplateVersion(ctx context.Context, templateID string, ve
 }
 
 func (s *Service) authorize(ctx context.Context, actor, action string) error {
-	if s.authorizer == nil || actor == "" {
+	if !s.enforce {
 		return nil
+	}
+	if s.authorizer == nil || strings.TrimSpace(actor) == "" {
+		return fmt.Errorf("%w: 文档权限校验未正确配置或缺少调用主体", domain.ErrForbidden)
 	}
 	if err := s.authorizer.Authorize(ctx, actor, action); err != nil {
 		return fmt.Errorf("%w: %v", domain.ErrForbidden, err)
