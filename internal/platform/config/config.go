@@ -137,24 +137,25 @@ func Load() (Config, error) {
 
 func load(lookup func(string) (string, bool)) (Config, error) {
 	cfg := Config{
-		HTTPAddr:             defaultHTTPAddr,
-		LogLevel:             defaultLogLevel,
-		ConnectTimeout:       defaultConnectTimeout,
-		ShutdownTimeout:      defaultShutdownTimeout,
-		MigrationTimeout:     defaultMigrationTimeout,
-		ActionTimeout:        defaultActionTimeout,
-		OTELInsecure:         true,
-		AIGatewayTimeout:     defaultAITimeout,
-		AICircuitCooldown:    defaultAICooldown,
-		AuthMode:             defaultAuthMode,
-		AuthJWTIssuer:        defaultAuthIssuer,
-		Env:                  "development",
-		RetentionBatchSize:   1000,
-		RetentionMaxBatches:  10,
-		OutboxWebhookTimeout: defaultWebhookTimeout,
-		DMSBlobDir:           "./data/blobs",
-		DMSMaxUploadBytes:    defaultDMSMaxUpload,
-		DMSLockTTL:           defaultDMSLockTTL,
+		HTTPAddr:              defaultHTTPAddr,
+		LogLevel:              defaultLogLevel,
+		ConnectTimeout:        defaultConnectTimeout,
+		ShutdownTimeout:       defaultShutdownTimeout,
+		MigrationTimeout:      defaultMigrationTimeout,
+		ActionTimeout:         defaultActionTimeout,
+		OTELInsecure:          true,
+		AIGatewayTimeout:      defaultAITimeout,
+		AICircuitCooldown:     defaultAICooldown,
+		AuthMode:              defaultAuthMode,
+		AuthJWTIssuer:         defaultAuthIssuer,
+		Env:                   "development",
+		RetentionBatchSize:    1000,
+		RetentionMaxBatches:   10,
+		OutboxWebhookTimeout:  defaultWebhookTimeout,
+		DMSBlobDir:            "./data/blobs",
+		DMSMaxUploadBytes:     defaultDMSMaxUpload,
+		DMSLockTTL:            defaultDMSLockTTL,
+		DMSEnforcePermissions: true,
 	}
 
 	if value, ok := lookup("METAWEAVE_HTTP_ADDR"); ok && value != "" {
@@ -347,6 +348,9 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, errors.New("METAWEAVE_DMS_ENFORCE_PERMISSIONS must be a boolean")
 		}
 		cfg.DMSEnforcePermissions = parsed
+	}
+	if !cfg.DMSEnforcePermissions && cfg.Env == envProduction {
+		return Config{}, errors.New("METAWEAVE_DMS_ENFORCE_PERMISSIONS cannot be false when METAWEAVE_ENV=production")
 	}
 
 	if value, ok := lookup("METAWEAVE_OTEL_ENDPOINT"); ok {

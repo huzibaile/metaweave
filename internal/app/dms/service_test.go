@@ -22,6 +22,8 @@ func newService(t *testing.T) (*appdms.Service, *fakeRepo, *auditSpy) {
 	repo := newFakeRepo()
 	audit := &auditSpy{}
 	svc := appdms.NewService(repo, store)
+	// 测试基座显式关闭强制权限；权限相关用例通过 SetAuthorizer 或 SetEnforcePermissions(true) 单独开启。
+	svc.SetEnforcePermissions(false)
 	svc.SetAuditWriter(audit)
 	return svc, repo, audit
 }

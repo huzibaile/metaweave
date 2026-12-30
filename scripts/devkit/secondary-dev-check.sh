@@ -4,13 +4,13 @@
 set -euo pipefail
 
 BASE_URL="${METAWEAVE_URL:-http://127.0.0.1:8080}"
-ADMIN="${METAWEAVE_ADMIN:-admin}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MANIFEST="$ROOT/samples/inspection/package.json"
 
 need() { command -v "$1" >/dev/null || { echo "missing dependency: $1" >&2; exit 1; }; }
 need curl
 need python3
+need go
 
 field() {
   python3 -c 'import json,sys
@@ -40,6 +40,29 @@ status() {
   fi
 }
 
+# T-001 权限收口：先通过运维 CLI 预置本地管理员并授予 platform_admin，再使用其真实主体 UUID 调用管理接口。
+ADMIN_USERNAME="${METAWEAVE_ADMIN_USERNAME:-devkit_admin}"
+ADMIN_PASSWORD="${METAWEAVE_ADMIN_PASSWORD:-Devkit-Admin-2026}"
+if [ -z "${METAWEAVE_DATABASE_URL:-}" ]; then
+  echo "METAWEAVE_DATABASE_URL must be set so the CLI can grant platform_admin" >&2
+  exit 1
+fi
+export METAWEAVE_DATABASE_URL
+METAWEAVE_BIN="${METAWEAVE_BIN:-$ROOT/.tmp/metaweave-devkit}"
+mkdir -p "$(dirname "$METAWEAVE_BIN")"
+(cd "$ROOT" && go build -trimpath -o "$METAWEAVE_BIN" ./cmd/metaweave)
+"$METAWEAVE_BIN" migrate >/dev/null
+
+echo "== bootstrap platform admin via CLI =="
+if ! ADMIN_OUT=$("$METAWEAVE_BIN" admin grant --username "$ADMIN_USERNAME" 2>&1); then
+  ADMIN_OUT=$(printf '%s\n' "$ADMIN_PASSWORD" | "$METAWEAVE_BIN" account create --username "$ADMIN_USERNAME" --admin)
+fi
+ADMIN=$(printf '%s' "$ADMIN_OUT" | python3 -c 'import re,sys
+m = re.search(r"principal id: ([0-9a-fA-F-]{36})", sys.stdin.read())
+if not m:
+    raise SystemExit("cannot parse admin principal id from CLI output")
+print(m.group(1))')
+
 suffix="$(date +%s)-$$"
 inspector_name="devkit-inspector-$suffix"
 supervisor_name="devkit-supervisor-$suffix"
@@ -66,7 +89,7 @@ WORKFLOW_ID=$(call GET "/api/v1/workflows?resourceId=$TASK_RESOURCE" "$ADMIN" | 
 
 echo "== create site and task =="
 SITE_ID=$(call POST /api/v1/data/inspection/inspection_site "$INSPECTOR_ID" \
-  '{"data":{"code":"SITE-$suffix","name":"一号泵房","area":"A 区"}}' | field id)
+  "{\"data\":{\"code\":\"SITE-$suffix\",\"name\":\"一号泵房\",\"area\":\"A 区\"}}" | field id)
 TASK_ID=$(call POST /api/v1/data/inspection/inspection_task "$INSPECTOR_ID" \
   "{\"data\":{\"title\":\"日常巡检\",\"site\":\"$SITE_ID\",\"scheduled_date\":\"2026-12-15\",\"records\":[{\"item\":\"压力\",\"result\":\"ok\"}]}}" | field id)
 

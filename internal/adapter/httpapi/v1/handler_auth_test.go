@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
 	"github.com/huzibaile/metaweave/internal/platform/auth"
 )
 
@@ -19,7 +20,7 @@ func authenticatedHandler(t *testing.T, metadata MetadataService) http.Handler {
 	if err != nil {
 		t.Fatalf("new authenticator: %v", err)
 	}
-	return NewHandler(Services{Metadata: metadata}, WithAuthenticator(authenticator))
+	return NewHandler(Services{Metadata: metadata, Permission: &mockPermissionService{decision: domainperm.Decision{Allowed: true, Effect: domainperm.EffectAllow}}}, WithAuthenticator(authenticator))
 }
 
 func TestHandlerUsesTokenSubjectNotActorHeader(t *testing.T) {

@@ -28,7 +28,9 @@ func newPostgresDMSService(t *testing.T) *appdms.Service {
 	if err != nil {
 		t.Fatalf("create blob store: %v", err)
 	}
-	return appdms.NewService(postgresdms.NewRepository(pool), store)
+	svc := appdms.NewService(postgresdms.NewRepository(pool), store)
+	svc.SetEnforcePermissions(false)
+	return svc
 }
 
 func itestSearch(t *testing.T, svc *appdms.Service, query string) []domaindms.SearchHit {

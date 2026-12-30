@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/huzibaile/metaweave/internal/domain/audit"
 	domain "github.com/huzibaile/metaweave/internal/domain/permission"
+
 	"github.com/huzibaile/metaweave/internal/platform/dbtx"
 	"github.com/huzibaile/metaweave/internal/platform/id"
 )
@@ -18,6 +20,15 @@ import (
 var (
 	ErrNotFound     = errors.New("permission object not found")
 	ErrInvalidInput = errors.New("invalid permission input")
+	ErrForbidden    = errors.New("permission forbidden")
+)
+
+// 平台管理面权限资源与内置角色标识（PRD T-001 Q-01、契约第 2～4 节）。
+const (
+	PlatformResource       = "platform"
+	ActionPermissionManage = "permission.manage"
+	ActionPackageManage    = "package.manage"
+	PlatformAdminRoleName  = "platform_admin"
 )
 
 // AuditWriter 记录权限变更。
@@ -198,6 +209,9 @@ func (s *Service) decide(ctx context.Context, principalID, resourceID, action st
 		ResourceID: resourceID,
 		Action:     action,
 		Reason:     "default deny",
+	}
+	if _, err := uuid.Parse(principalID); err != nil {
+		return defaultDeny, nil
 	}
 
 	roleIDs, err := s.repo.ListRoleIDsByPrincipal(ctx, principalID)
@@ -403,21 +417,4 @@ func (s *Service) resolveScopeOrgs(ctx context.Context, principalID string, scop
 	default:
 		return nil, nil
 	}
-}
-
-// HasGrantsForResource 报告主体是否在该资源上配置了任何授权。
-// 用于区分“未配置权限的兼容模式”和“已配置后默认拒绝”。
-func (s *Service) HasGrantsForResource(ctx context.Context, principalID, resourceID string) (bool, error) {
-	roleIDs, err := s.repo.ListRoleIDsByPrincipal(ctx, principalID)
-	if err != nil {
-		return false, err
-	}
-	if len(roleIDs) == 0 {
-		return false, nil
-	}
-	grants, err := s.repo.ListGrantsByRolesAndResource(ctx, roleIDs, resourceID)
-	if err != nil {
-		return false, err
-	}
-	return len(grants) > 0, nil
 }
