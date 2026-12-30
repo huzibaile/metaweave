@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>T-001 权限鉴权与默认拒绝收口 - 原型预览（V1 待确认）</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f5f6fa; color: #262626; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; }
+  .banner { background: #fff7e6; border-bottom: 1px solid #ffd591; color: #ad4e00; padding: 8px 20px; font-weight: 600; text-align: center; }
+  header { background: #fff; border-bottom: 1px solid #e8e8e8; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+  header h1 { font-size: 18px; margin: 0; }
+  .container { max-width: 1100px; margin: 20px auto; padding: 0 20px 40px; }
+  .card { background: #fff; border-radius: 8px; padding: 20px; margin-bottom: 18px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+  .card h2 { font-size: 16px; margin: 0 0 14px; border-left: 4px solid #1677ff; padding-left: 10px; }
+  button { background: #1677ff; color: #fff; border: none; border-radius: 5px; padding: 7px 14px; cursor: pointer; font-size: 13px; margin: 3px 4px 3px 0; }
+  button.secondary { background: #fff; color: #1677ff; border: 1px solid #1677ff; }
+  button.active { background: #0958d9; }
+  button.gray { background: #8c8c8c; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; margin-left: 6px; }
+  .tag.blue { background: #e6f4ff; color: #1677ff; }
+  .tag.red { background: #fff1f0; color: #cf1322; }
+  .tag.green { background: #f6ffed; color: #389e0d; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th, td { border: 1px solid #e8e8e8; padding: 9px 12px; text-align: left; font-size: 13px; }
+  th { background: #fafafa; font-weight: 600; }
+  .alert-403 { background: #fff1f0; border: 1px solid #ffa39e; color: #cf1322; padding: 14px 16px; border-radius: 6px; margin-top: 12px; display: none; }
+  .alert-ok { background: #f6ffed; border: 1px solid #b7eb8f; color: #389e0d; padding: 10px 14px; border-radius: 6px; margin-top: 12px; display: none; }
+  .state-box { border: 1px dashed #d9d9d9; border-radius: 6px; padding: 20px; text-align: center; color: #595959; margin-top: 12px; display: none; }
+  .q-item { border: 1px solid #e8e8e8; border-radius: 6px; padding: 12px 14px; margin-bottom: 10px; }
+  .q-item .suggest { color: #1677ff; margin-top: 6px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="banner">原型预览（假数据） · T-001 权限鉴权与默认拒绝收口 · 原型 V1（待 R0 确认）</div>
+<header>
+  <h1>MetaWeave 工作台 · 权限与数据访问效果预览</h1>
+  <div>
+    当前演示身份：
+    <button id="btnRoleUser" class="secondary" onclick="switchRole('user')">普通成员（零权限/普通权限）</button>
+    <button id="btnRoleAdmin" class="secondary" onclick="switchRole('admin')">权限/包管理员</button>
+    <span id="roleTag" class="tag blue">普通成员</span>
+  </div>
+</header>
+<div class="container">
+
+  <div class="card">
+    <h2>1. 权限管理与包管理入口（验证 BR-01 / BR-02：普通用户一律 403，管理员可操作）</h2>
+    <div>
+      <button onclick="tryAdminOp('新建授权规则', 'POST /api/v1/grants')">新增授权规则</button>
+      <button onclick="tryAdminOp('分配角色给成员', 'POST /api/v1/role-assignments')">分配角色</button>
+      <button onclick="tryAdminOp('安装应用包', 'POST /api/v1/packages/install')">安装应用包</button>
+      <button class="gray" onclick="tryAdminOp('发布元数据包', 'POST /api/v1/packages/{id}/publish')">发布元数据包</button>
+    </div>
+    <div id="admin403" class="alert-403">
+      <strong>403 无权限（code: forbidden）</strong><br>
+      当前账号无权执行此操作，请联系管理员授权。<br>
+      <small>结果：未创建/未修改任何权限或包记录，后端已记录拒绝事件。以前修复前：普通登录用户也能调用成功（201）。</small>
+    </div>
+    <div id="adminOk" class="alert-ok"></div>
+    <table>
+      <thead><tr><th>角色名称（假数据）</th><th>权限管理许可</th><th>包管理许可</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>platform_admin（系统管理员）</td><td><span class="tag green">允许</span></td><td><span class="tag green">允许</span></td><td>由初始管理员通过 CLI 初始化</td></tr>
+        <tr><td>package_curator（包管理员）</td><td>不允许</td><td><span class="tag green">允许</span></td><td>只能安装发布包，不能改权限</td></tr>
+        <tr><td>inspector（普通业务成员）</td><td>不允许</td><td>不允许</td><td>只能处理被分配的业务权限</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>2. 业务数据列表四态演示（验证 BR-03 / BR-04：零权限用户看 403，不是看全部数据）</h2>
+    <div>
+      <button class="secondary" onclick="showState('normal')">正常数据（有 read 权限）</button>
+      <button class="secondary" onclick="showState('empty')">空数据（有权限但无记录）</button>
+      <button class="secondary" onclick="showState('forbidden')">403 无权限（零权限/越范围）</button>
+      <button class="secondary" onclick="showState('error')">接口报错（500）</button>
+      <button onclick="showZeroPerm()">模拟「新建未分配角色用户」视角</button>
+    </div>
+    <div id="stNormal">
+      <table>
+        <thead><tr><th>编号</th><th>标题</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>
+          <tr><td>INS-001</td><td>首件检验（示例）</td><td>草稿</td><td><a href="javascript:void(0)" onclick="tryWrite('edit')">编辑</a>　<a href="javascript:void(0)" onclick="tryWrite('approve')">审批</a></td></tr>
+          <tr><td>INS-002</td><td>出厂检验（示例）</td><td>审批中</td><td><a href="javascript:void(0)" onclick="tryWrite('edit')">编辑</a>　<a href="javascript:void(0)" onclick="tryWrite('approve')">审批</a></td></tr>
+          <tr><td>INS-003</td><td>月度复检（示例）</td><td>已完成</td><td><a href="javascript:void(0)" onclick="tryWrite('edit')">编辑</a>　<a href="javascript:void(0)" onclick="tryWrite('approve')">审批</a></td></tr>
+          <tr><td>INS-004</td><td>季度抽检（示例）</td><td>草稿</td><td><a href="javascript:void(0)" onclick="tryWrite('edit')">编辑</a>　<a href="javascript:void(0)" onclick="tryWrite('approve')">审批</a></td></tr>
+        </tbody>
+      </table>
+      <div id="writeMsg" class="alert-403"></div>
+    </div>
+    <div id="stEmpty" class="state-box">暂无数据（当前账号有查看权限，符合条件的结果为 0 条）</div>
+    <div id="stForbidden" class="alert-403" style="display:none; text-align:center;">
+      <h3 style="margin:0 0 8px">403 · 暂无访问权限</h3>
+      当前账号未被授予该资源的访问权限（未配置权限默认拒绝）。请联系系统管理员分配角色。
+    </div>
+    <div id="stError" class="state-box" style="color:#cf1322; border-color:#ffa39e;">服务暂时异常（错误码：internal_error），请稍后重试 [重试]</div>
+  </div>
+
+  <div class="card">
+    <h2>3. 本期明确不做（Out of Scope）</h2>
+    <ul>
+      <li>不做多租户隔离与通用 ABAC（沿用 ADR-072）；不在本卡中混入「规则来源溯源 ruleOrigin」新功能。</li>
+      <li>不新建完整可视化权限后台页面（仅保证既有工作台四态与 403 提示正确）。</li>
+      <li>不在代码卡内直接重启/替换 N100 现有演示容器（线上部署留给 R6 按正式 tag 执行）。</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>4. 待 R0 确认的 6 个问题摘要（点选「同意建议」仅作本地标记，最终以聊天回复为准）</h2>
+    <div class="q-item"><strong>Q-01 权限动作与角色命名</strong><div class="suggest">建议：资源标识 platform + 动作 permission.manage / package.manage，内置角色 platform_admin</div><button class="secondary" onclick="markQ(this)">同意建议</button></div>
+    <div class="q-item"><strong>Q-02 初始管理员产生方式</strong><div class="suggest">建议：仅允许运维 CLI 给本地账号授 platform_admin 角色（写审计），禁止公开 HTTP 接口自举管理员</div><button class="secondary" onclick="markQ(this)">同意建议</button></div>
+    <div class="q-item"><strong>Q-03 未配置权限默认拒绝适用范围</strong><div class="suggest">建议：全环境统一默认拒绝（含开发模式），去掉零权限兼容放行，测试走显式授权种子</div><button class="secondary" onclick="markQ(this)">同意建议</button></div>
+    <div class="q-item"><strong>Q-04 非生产环境 AUTH_MODE 默认值</strong><div class="suggest">建议：生产强制 jwt/oidc；非生产缺省仍 header 方便调试但启动打印醒目警告</div><button class="secondary" onclick="markQ(this)">同意建议</button></div>
+    <div class="q-item"><strong>Q-05 既有测试适配授权</strong><div class="suggest">建议：允许在 R2 审核下给测试基座补测试角色/授权，绝不删测试或放宽断言</div><button class="secondary" onclick="markQ(this)">同意建议</button></div>
+    <div class="q-item"><strong>Q-06 反代清洗 X-Actor-ID 模板修改范围</strong><div class="suggest">建议：本卡修改仓库 deploy 模板清洗头，不动 N100 运行中容器（留 R6 正式发版部署）</div><button class="secondary" onclick="markQ(this)">同意建议</button></div>
+  </div>
+</div>
+<script>
+  var role = 'user';
+  var canWriteBiz = false;
+  function switchRole(r) {
+    role = r;
+    document.getElementById('btnRoleUser').className = r === 'user' ? 'active' : 'secondary';
+    document.getElementById('btnRoleAdmin').className = r === 'admin' ? 'active' : 'secondary';
+    var t = document.getElementById('roleTag');
+    t.textContent = r === 'user' ? '普通成员（无管理权限）' : '权限/包管理员';
+    t.className = r === 'user' ? 'tag blue' : 'tag green';
+  }
+  function tryAdminOp(label, api) {
+    var e403 = document.getElementById('admin403');
+    var eok = document.getElementById('adminOk');
+    e403.style.display = 'none'; eok.style.display = 'none';
+    if (role === 'admin') {
+      eok.textContent = '✔ 模拟成功：管理员已执行「' + label + '」（接口 ' + api + ' 返回 200/201/204）';
+      eok.style.display = 'block';
+    } else {
+      e403.style.display = 'block';
+    }
+  }
+  function showState(s) {
+    document.getElementById('stNormal').style.display = s === 'normal' ? 'block' : 'none';
+    document.getElementById('stEmpty').style.display = s === 'empty' ? 'block' : 'none';
+    document.getElementById('stForbidden').style.display = s === 'forbidden' ? 'block' : 'none';
+    document.getElementById('stError').style.display = s === 'error' ? 'block' : 'none';
+    if (s === 'normal') { canWriteBiz = true; document.getElementById('writeMsg').style.display = 'none'; }
+  }
+  function showZeroPerm() {
+    showState('forbidden');
+  }
+  function tryWrite(kind) {
+    var m = document.getElementById('writeMsg');
+    if (kind === 'edit') {
+      m.textContent = '✔ 若有 write 权限可编辑；若仅有 read 权限则下方会提示 403（此处演示只读成员写拦截）。';
+      m.style.display = 'block';
+    } else {
+      m.textContent = '403 无权限：当前角色未被授予「审批」动作权限（BR-03/BR-04）。';
+      m.style.display = 'block';
+    }
+  }
+  function markQ(btn) {
+    btn.textContent = '已标记同意建议 ✔';
+    btn.className = 'active';
+  }
+</script>
+</body>
+</html>

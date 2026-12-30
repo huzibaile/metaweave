@@ -238,21 +238,12 @@ Web 使用说明、职责边界与已知限制见 [S9-002](docs/09-实施/S9-002
 
 ## 5. 贡献流程
 
-单人开发也走同一条门禁，避免“直接改 main”：
+本项目研发协作纪律遵循 **GOV-AI-001**（唯一权威正文：[AI多项目协作开发控制规范](docs/00-治理/AI多项目协作开发控制规范.md)），文档分层与历史文档边界见 [控制文档编写与使用指南](docs/00-治理/控制文档编写与使用指南.md)。步骤细节以公共规范为准，此处只做分支与质量门禁速览：
 
-```bash
-git switch -c feat/<任务号>-<简述>     # 分支名带任务号，如 feat/S0-003-metadata-model
-# 小步实现，每步可编译、可测试
-make check                            # 提交前必须通过
-git add -A && git commit              # 提交信息写清范围与验证结果
-git push -u origin HEAD               # 推送后 CI 自动运行
-gh pr create --fill                   # 建 PR，等待质量与集成两个作业变绿
-gh pr merge --merge --delete-branch   # CI 通过后再合并
-```
-
-- CI 定义在 `.github/workflows/ci.yml`，包含格式、vet、单元测试、`-race`、本机与 Linux 构建，以及真实 PostgreSQL 17 集成测试。
-- 跳过测试、删除失败的检查、用 `--no-verify` 绕过钩子，都不算通过。
-- 高风险变更（权限、资金、数据库迁移、公式执行、AI 写入）即使 CI 全绿，也仍需人工复核后才能进入生产。
+- 分支模型：`main` 为生产基线（仅合已验证正式版本并打 tag）；`develop` 为集成分支（PRD、原型、接口契约在 `develop` 维护）；代码开发从 `develop` 拉 `feat/T-编号-slug` 任务分支；紧急线上阻断故障走 Hotfix 通道从最新正式 tag/`main` 拉 `hotfix/T-编号`。
+- 前置顺序：标准通道必须先完成 PRD 与原型确认、契约冻结，才允许从 `develop` 拉 `feat` 开发；权限、接口、元数据、公式、状态变更严禁走轻量通道。
+- 提交与合并：开发分支自测通过 `make check` 后提 PR 合入 `develop`（不得直接向 `main` 提交或推送）；UAT 通过并终审放行后由 R0 合入 `main`、打正式 tag。跳过测试、删除检查、`--no-verify` 绕过钩子均不算通过。
+- CI 定义在 `.github/workflows/ci.yml`，包含格式、vet、中文注释、链接检查、单元测试、`-race`、构建、前端检查及真实 PostgreSQL 17 集成测试。
 
 ## 6. 当前核心设计原则
 
