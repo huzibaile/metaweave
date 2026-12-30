@@ -3,8 +3,9 @@ import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '@/api/api'
-import { ApiError, friendlyError } from '@/api/client'
+import { friendlyError, isForbidden } from '@/api/client'
 import type { DesignDraft, DesignDraftExport, DesignKind } from '@/api/types'
+import ForbiddenState from '@/components/ForbiddenState.vue'
 import { DESIGN_KINDS, defaultDefinition, serializeDefinition } from '@/design/definition'
 import { formatDateTime } from '@/utils/format'
 import { emptyDesignPermissions, loadDesignPermissions, type DesignPermissions } from '@/design/permissions'
@@ -16,6 +17,7 @@ const kindFilter = ref<'all' | DesignKind>('all')
 const drafts = ref<DesignDraft[]>([])
 const loading = ref(false)
 const loadError = ref('')
+const forbidden = ref(false)
 const permissions = ref<DesignPermissions>(emptyDesignPermissions())
 
 function kindLabel(kind: DesignKind): string {
@@ -26,16 +28,10 @@ function shortId(id: string): string {
   return id.slice(0, 8)
 }
 
-function describeLoadError(caught: unknown): string {
-  if (caught instanceof ApiError && caught.status === 403) {
-    return '需要设计工作台查看权限（design.read 或 design.manage），请联系管理员授权后再访问。'
-  }
-  return friendlyError(caught)
-}
-
 async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
+  forbidden.value = false
   try {
     const [result, granted] = await Promise.all([
       api.listDesignDrafts(kindFilter.value === 'all' ? undefined : kindFilter.value),
@@ -43,14 +39,16 @@ async function load(): Promise<void> {
     ])
     permissions.value = granted
     if (!granted.read) {
+      // 与 HTTP 403（code=forbidden）同一语义：统一展示 R2 裁决的无权限文案。
       drafts.value = []
-      loadError.value = '需要设计工作台查看权限（design.read 或 design.manage），请联系管理员授权后再访问。'
+      forbidden.value = true
       return
     }
     drafts.value = result.drafts ?? []
   } catch (caught) {
     drafts.value = []
-    loadError.value = describeLoadError(caught)
+    forbidden.value = isForbidden(caught)
+    loadError.value = forbidden.value ? '' : friendlyError(caught)
   } finally {
     loading.value = false
   }
@@ -95,7 +93,7 @@ async function submitCreate(): Promise<void> {
     ElMessage.success('已创建草稿，开始设计吧。')
     await router.push({ name: 'design-editor', params: { id: draft.id } })
   } catch (caught) {
-    createError.value = describeLoadError(caught)
+    createError.value = friendlyError(caught)
   } finally {
     creating.value = false
   }
@@ -121,7 +119,7 @@ async function exportDraft(row: unknown): Promise<void> {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     ElMessage.success(`已导出草稿「${envelope.name}」。`)
   } catch (caught) {
-    ElMessage.error(describeLoadError(caught))
+    ElMessage.error(friendlyError(caught))
   } finally {
     exportingId.value = ''
   }
@@ -173,7 +171,7 @@ async function submitImport(): Promise<void> {
     ElMessage.success(`已导入为新草稿「${draft.name}」（r${draft.revision}），不会覆盖已有草稿。`)
     await router.push({ name: 'design-editor', params: { id: draft.id } })
   } catch (caught) {
-    importError.value = describeLoadError(caught)
+    importError.value = friendlyError(caught)
   } finally {
     importing.value = false
   }
@@ -221,26 +219,33 @@ function openRow(row: unknown): void {
           </el-radio-button>
         </el-radio-group>
         <el-button size="small" :loading="loading" @click="load">刷新</el-button>
-        <el-tag v-if="!loading && !loadError && !permissions.write" size="small" type="info" effect="plain" data-testid="design-readonly-tag">
+        <el-tag v-if="!loading && !loadError && !forbidden && !permissions.write" size="small" type="info" effect="plain" data-testid="design-readonly-tag">
           只读（design.read）
         </el-tag>
       </div>
 
-      <el-alert
-        v-if="loadError"
-        :title="loadError"
-        type="error"
-        show-icon
-        :closable="false"
-        class="mb-12"
-      />
+      <ForbiddenState v-if="forbidden">
+        <template #extra>
+          <el-button size="small" @click="load">重试</el-button>
+        </template>
+      </ForbiddenState>
 
-      <div v-if="loading && drafts.length === 0" class="design-empty">正在加载设计草稿…</div>
-      <el-empty
-        v-else-if="drafts.length === 0 && !loadError"
-        description="还没有设计草稿。点击右上角“新建元数据设计”或“新建流程设计”开始。"
-      />
-      <el-table v-else :data="drafts" stripe row-key="id" @row-dblclick="openRow">
+      <template v-else>
+        <el-alert
+          v-if="loadError"
+          :title="loadError"
+          type="error"
+          show-icon
+          :closable="false"
+          class="mb-12"
+        />
+
+        <div v-if="loading && drafts.length === 0" class="design-empty">正在加载设计草稿…</div>
+        <el-empty
+          v-else-if="drafts.length === 0 && !loadError"
+          description="还没有设计草稿。点击右上角“新建元数据设计”或“新建流程设计”开始。"
+        />
+        <el-table v-else :data="drafts" stripe row-key="id" @row-dblclick="openRow">
         <el-table-column label="名称" min-width="220">
           <template #default="{ row }">
             <button type="button" class="design-name-link" @click="openDraft(row.id)">
@@ -290,6 +295,7 @@ function openRow(row: unknown): void {
           </template>
         </el-table-column>
       </el-table>
+      </template>
     </div>
 
     <el-dialog v-model="createVisible" title="新建设计草稿" width="460px" append-to-body>

@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { friendlyError } from '@/api/client'
+import { friendlyError, isForbidden } from '@/api/client'
+import ForbiddenState from '@/components/ForbiddenState.vue'
 import { useSchemaStore } from '@/stores/schema'
 
 const schemaStore = useSchemaStore()
 const loadError = ref('')
+const forbidden = ref(false)
 
 async function reload(): Promise<void> {
   loadError.value = ''
+  forbidden.value = false
   try {
     await schemaStore.load(true)
   } catch (caught) {
+    forbidden.value = isForbidden(caught)
     loadError.value = friendlyError(caught)
   }
 }
@@ -37,13 +41,21 @@ onMounted(() => {
       </div>
     </div>
 
-    <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false">
+    <div v-if="schemaStore.loading && !schemaStore.loaded" class="card muted">正在加载资源…</div>
+
+    <div v-else-if="forbidden" class="card">
+      <ForbiddenState>
+        <template #extra>
+          <el-button @click="reload">重试</el-button>
+        </template>
+      </ForbiddenState>
+    </div>
+
+    <el-alert v-else-if="loadError" :title="loadError" type="error" show-icon :closable="false">
       <template #default>
         <el-button size="small" @click="reload">重试</el-button>
       </template>
     </el-alert>
-
-    <div v-if="schemaStore.loading && !schemaStore.loaded" class="card muted">正在加载资源…</div>
 
     <div v-else-if="schemaStore.loaded && schemaStore.schemas.length === 0" class="card">
       <el-empty description="暂无已发布资源" />
