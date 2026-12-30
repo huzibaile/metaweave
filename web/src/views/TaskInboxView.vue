@@ -3,13 +3,14 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, newIdempotencyKey } from '@/api/api'
-import { friendlyError } from '@/api/client'
+import { friendlyError, isForbidden } from '@/api/client'
 import type {
   WorkflowDefinition,
   WorkflowHistory,
   WorkflowInstance,
   WorkflowTask,
 } from '@/api/types'
+import ForbiddenState from '@/components/ForbiddenState.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useSchemaStore } from '@/stores/schema'
 import { formatDateTime } from '@/utils/format'
@@ -23,6 +24,7 @@ const schemaStore = useSchemaStore()
 const tasks = ref<WorkflowTask[]>([])
 const loading = ref(true)
 const error = ref('')
+const forbidden = ref(false)
 const now = ref(Date.now())
 const filter = ref<TaskFilter>('all')
 
@@ -92,6 +94,7 @@ async function loadDefinitions(resourceIds: string[]): Promise<void> {
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
+  forbidden.value = false
   try {
     const result = await api.listWorkflowTasks()
     tasks.value = result.items ?? []
@@ -99,6 +102,7 @@ async function load(): Promise<void> {
     const ids = [...new Set(tasks.value.map((task) => task.resourceId))]
     await loadDefinitions(ids)
   } catch (caught) {
+    forbidden.value = isForbidden(caught)
     error.value = friendlyError(caught)
     tasks.value = []
   } finally {
@@ -357,6 +361,14 @@ function openDocument(task: WorkflowTask): void {
     </div>
 
     <div v-if="loading" class="card muted">正在加载待办任务…</div>
+
+    <div v-else-if="forbidden" class="card">
+      <ForbiddenState>
+        <template #extra>
+          <el-button @click="load">重试</el-button>
+        </template>
+      </ForbiddenState>
+    </div>
 
     <div v-else-if="error" class="card">
       <el-result icon="warning" title="无法加载任务箱" :sub-title="error">

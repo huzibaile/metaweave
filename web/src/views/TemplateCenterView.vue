@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { api } from '@/api/api'
 import { downloadFile, friendlyError, isForbidden } from '@/api/client'
 import type { DmsTemplate, DmsTemplateVersion } from '@/api/types'
+import ForbiddenState from '@/components/ForbiddenState.vue'
 import { useDmsPermissionStore } from '@/stores/dmsPermissions'
 import { formatBytes, formatDateTime } from '@/utils/format'
 
@@ -228,15 +229,11 @@ function goDocuments(): void {
     <div v-if="loading" class="card muted">正在加载模板…</div>
 
     <div v-else-if="forbidden" class="card">
-      <el-result
-        icon="warning"
-        title="无权访问模板中心"
-        sub-title="当前账号没有 DMS 的读取权限（dms.read）。如需访问，请联系管理员授权。"
-      >
+      <ForbiddenState>
         <template #extra>
           <el-button @click="goDocuments">返回 DMS 文档区</el-button>
         </template>
-      </el-result>
+      </ForbiddenState>
     </div>
 
     <div v-else-if="error" class="card">

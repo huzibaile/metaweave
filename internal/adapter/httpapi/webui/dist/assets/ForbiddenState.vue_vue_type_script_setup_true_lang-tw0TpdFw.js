@@ -1,0 +1,1 @@
+import{d as o,g as s,R as a,w as n,y as r,S as l,k as i,o as _,T as c}from"./index-BSTpOBAf.js";const f=o({__name:"ForbiddenState",setup(d){return(e,p)=>{const t=i("el-result");return _(),s(t,{icon:"warning",title:r(l),"data-testid":"forbidden-state"},a({_:2},[e.$slots.extra?{name:"extra",fn:n(()=>[c(e.$slots,"extra")]),key:"0"}:void 0]),1032,["title"])}}});export{f as _};

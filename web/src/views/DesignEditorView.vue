@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '@/api/api'
-import { ApiError, friendlyError } from '@/api/client'
+import { ApiError, friendlyError, isForbidden } from '@/api/client'
 import type { DesignDraft, DesignEditor } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useSchemaStore } from '@/stores/schema'
@@ -25,6 +25,7 @@ import {
 import { publishMetadataDesign, publishWorkflowDesign, type PublishResult } from '@/design/publish'
 import { registerActivePresenceRelease, unregisterActivePresenceRelease } from '@/design/activePresence'
 import { emptyDesignPermissions, loadDesignPermissions, type DesignPermissions } from '@/design/permissions'
+import ForbiddenState from '@/components/ForbiddenState.vue'
 import MetadataDesignForm from '@/components/design/MetadataDesignForm.vue'
 import WorkflowDesignForm from '@/components/design/WorkflowDesignForm.vue'
 import { formatDateTime } from '@/utils/format'
@@ -49,6 +50,7 @@ const jsonError = ref('')
 const savedSnapshot = ref('')
 const loading = ref(false)
 const loadError = ref('')
+const forbidden = ref(false)
 const permissions = ref<DesignPermissions>(emptyDesignPermissions())
 const actionError = ref('')
 const notice = ref('')
@@ -122,7 +124,6 @@ function snapshotOf(value: string, definition: DesignDefinition): string {
 
 function describeError(caught: unknown): string {
   if (caught instanceof ApiError) {
-    if (caught.status === 403) return '需要设计工作台相应权限（design.read / design.write / design.manage，见 ADR-058），请联系管理员授权。'
     if (caught.status === 404) return '设计草稿不存在或已被删除。'
     if (caught.code === 'revision_conflict') {
       return '草稿已被其他会话更新（修订冲突），请重新加载最新内容，或用你的内容覆盖保存。'
@@ -255,6 +256,7 @@ async function leavePresence(): Promise<void> {
 async function loadAndEnter(): Promise<void> {
   loading.value = true
   loadError.value = ''
+  forbidden.value = false
   actionError.value = ''
   notice.value = ''
   presenceError.value = ''
@@ -268,7 +270,8 @@ async function loadAndEnter(): Promise<void> {
     ])
     permissions.value = granted
     if (!granted.read) {
-      loadError.value = '需要设计工作台查看权限（design.read 或 design.manage），请联系管理员授权后再访问。'
+      // 与 HTTP 403（code=forbidden）同一语义：统一展示 R2 裁决的无权限文案。
+      forbidden.value = true
       return
     }
     applyDraft(loaded)
@@ -278,7 +281,8 @@ async function loadAndEnter(): Promise<void> {
     // 只读成员（仅 design.read）不加入在线状态，避免写入心跳被拒绝。
     if (granted.write) await joinPresence()
   } catch (caught) {
-    loadError.value = describeError(caught)
+    forbidden.value = isForbidden(caught)
+    loadError.value = forbidden.value ? '' : describeError(caught)
   } finally {
     loading.value = false
   }
@@ -634,8 +638,14 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <ForbiddenState v-if="forbidden">
+      <template #extra>
+        <el-button @click="loadAndEnter">重试</el-button>
+      </template>
+    </ForbiddenState>
+
     <el-alert
-      v-if="loadError"
+      v-else-if="loadError"
       :title="loadError"
       type="error"
       show-icon
@@ -643,7 +653,7 @@ onBeforeUnmount(() => {
       data-testid="design-load-error"
     />
 
-    <template v-if="draft && !loadError">
+    <template v-if="draft && !loadError && !forbidden">
       <div v-if="loading" class="design-loading">正在加载设计草稿…</div>
 
       <el-alert
