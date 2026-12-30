@@ -1,0 +1,4 @@
+.bin/
+.qa-src/
+__pycache__/
+*.pyc
