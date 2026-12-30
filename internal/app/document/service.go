@@ -134,7 +134,7 @@ func (s *Service) Create(ctx context.Context, table *domain.ResourceTable, input
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err := s.accessFor(ctx, table.ResourceID, "document.create", input.Actor); err != nil {
+	if _, err := s.accessFor(ctx, table.ResourceID, "document.create", input.Actor); err != nil {
 		return nil, err
 	}
 	orgUnitID := ""

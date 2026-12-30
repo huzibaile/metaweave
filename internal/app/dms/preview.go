@@ -387,7 +387,7 @@ func (s *PreviewService) resolvePreview(ctx context.Context, docID, principalID 
 	if s == nil || s.docs == nil {
 		return nil, nil, fmt.Errorf("%w: preview service is not configured", ErrPreviewFailed)
 	}
-	// 预览端点必须携带主体；避免绕过 Service.authorize 对空主体的既有兼容行为。
+	// 预览端点必须携带主体；空主体一律按越权拒绝。
 	if strings.TrimSpace(principalID) == "" {
 		return nil, nil, fmt.Errorf("%w: preview requires an authenticated principal", domain.ErrForbidden)
 	}

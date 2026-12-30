@@ -10,7 +10,6 @@ import (
 )
 
 type fakeAccessResolver struct {
-	configured bool
 	decision   domainperm.Decision
 	primaryOrg string
 	decisions  int
@@ -19,10 +18,6 @@ type fakeAccessResolver struct {
 func (f *fakeAccessResolver) Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error) {
 	f.decisions++
 	return f.decision, nil
-}
-
-func (f *fakeAccessResolver) HasGrantsForResource(ctx context.Context, principalID, resourceID string) (bool, error) {
-	return f.configured, nil
 }
 
 func (f *fakeAccessResolver) PrimaryOrgID(ctx context.Context, principalID string) (string, error) {
@@ -65,7 +60,7 @@ func TestVisibleScopeMatrix(t *testing.T) {
 
 func TestCreateAttributesPrimaryOrg(t *testing.T) {
 	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
-	svc.SetAccessResolver(&fakeAccessResolver{primaryOrg: "org-1"})
+	svc.SetAccessResolver(&fakeAccessResolver{primaryOrg: "org-1", decision: domainperm.Decision{Allowed: true}})
 	rec, err := svc.Create(context.Background(), accessTable(), domain.CreateInput{Data: map[string]any{"title": "x"}, Actor: "alice"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -80,8 +75,7 @@ func TestGetEnforcesSelfScope(t *testing.T) {
 	repo.records["doc-1"] = &domain.Record{ID: "doc-1", CreatedBy: "alice", Data: map[string]any{"title": "x"}}
 	svc := NewService(&fakeSchemaRepository{}, repo)
 	svc.SetAccessResolver(&fakeAccessResolver{
-		configured: true,
-		decision:   domainperm.Decision{Allowed: true, DataScope: domainperm.DataScopeSelf},
+		decision: domainperm.Decision{Allowed: true, DataScope: domainperm.DataScopeSelf},
 	})
 	ctx := domain.WithPrincipal(context.Background(), "bob")
 	if _, err := svc.Get(ctx, accessTable(), "doc-1"); !errors.Is(err, ErrForbidden) {
@@ -93,8 +87,7 @@ func TestListPushesScopeDown(t *testing.T) {
 	repo := newFakeRecordRepository()
 	svc := NewService(&fakeSchemaRepository{}, repo)
 	svc.SetAccessResolver(&fakeAccessResolver{
-		configured: true,
-		decision:   domainperm.Decision{Allowed: true, DataScope: domainperm.DataScopeOrgSubtree, ScopeOrgIDs: []string{"org-1", "org-2"}},
+		decision: domainperm.Decision{Allowed: true, DataScope: domainperm.DataScopeOrgSubtree, ScopeOrgIDs: []string{"org-1", "org-2"}},
 	})
 	ctx := domain.WithPrincipal(context.Background(), "alice")
 	if _, err := svc.List(ctx, accessTable(), domain.ListQuery{Limit: 10}); err != nil {
@@ -107,7 +100,7 @@ func TestListPushesScopeDown(t *testing.T) {
 
 func TestListDeniedWhenActionNotGranted(t *testing.T) {
 	svc := NewService(&fakeSchemaRepository{}, newFakeRecordRepository())
-	svc.SetAccessResolver(&fakeAccessResolver{configured: true, decision: domainperm.Decision{Allowed: false}})
+	svc.SetAccessResolver(&fakeAccessResolver{decision: domainperm.Decision{Allowed: false}})
 	ctx := domain.WithPrincipal(context.Background(), "alice")
 	if _, err := svc.List(ctx, accessTable(), domain.ListQuery{Limit: 10}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("err = %v, want ErrForbidden", err)
@@ -120,8 +113,7 @@ func TestBatchRejectsOutOfScopeItemAtomically(t *testing.T) {
 	repo.records["doc-2"] = &domain.Record{ID: "doc-2", CreatedBy: "bob", Data: map[string]any{"title": "y"}, DocStatus: domain.DocStatusDraft}
 	svc := NewService(&fakeSchemaRepository{}, repo)
 	svc.SetAccessResolver(&fakeAccessResolver{
-		configured: true,
-		decision:   domainperm.Decision{Allowed: true, DataScope: domainperm.DataScopeSelf},
+		decision: domainperm.Decision{Allowed: true, DataScope: domainperm.DataScopeSelf},
 	})
 	ctx := domain.WithPrincipal(context.Background(), "alice")
 	_, err := svc.Batch(ctx, accessTable(), "delete", []domain.BatchItem{{ID: "doc-1"}, {ID: "doc-2"}}, "alice")
@@ -149,10 +141,6 @@ func (e *errorAccessResolver) Decide(ctx context.Context, principalID, resourceI
 	return domainperm.Decision{}, errors.New("resolver unavailable")
 }
 
-func (e *errorAccessResolver) HasGrantsForResource(ctx context.Context, principalID, resourceID string) (bool, error) {
-	return true, nil
-}
-
 func (e *errorAccessResolver) PrimaryOrgID(ctx context.Context, principalID string) (string, error) {
 	return "", nil
 }
@@ -163,7 +151,7 @@ func TestBatchReusesAccessDecision(t *testing.T) {
 		repo.records[id] = &domain.Record{ID: id, CreatedBy: "alice", Data: map[string]any{"title": id}, DocStatus: domain.DocStatusDraft}
 	}
 	svc := NewService(&fakeSchemaRepository{}, repo)
-	resolver := &fakeAccessResolver{configured: true, decision: domainperm.Decision{Allowed: true, DataScope: domainperm.DataScopeAll}}
+	resolver := &fakeAccessResolver{decision: domainperm.Decision{Allowed: true, DataScope: domainperm.DataScopeAll}}
 	svc.SetAccessResolver(resolver)
 	ctx := domain.WithPrincipal(context.Background(), "alice")
 	if _, err := svc.Batch(ctx, accessTable(), "delete", []domain.BatchItem{{ID: "doc-1"}, {ID: "doc-2"}, {ID: "doc-3"}}, "alice"); err != nil {

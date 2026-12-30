@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/huzibaile/metaweave/internal/adapter/postgres"
 	postgresaccount "github.com/huzibaile/metaweave/internal/adapter/postgres/account"
 	postgresaudit "github.com/huzibaile/metaweave/internal/adapter/postgres/audit"
@@ -17,11 +19,12 @@ import (
 	auditsvc "github.com/huzibaile/metaweave/internal/app/audit"
 	permsvc "github.com/huzibaile/metaweave/internal/app/permission"
 	"github.com/huzibaile/metaweave/internal/platform/config"
+	"github.com/huzibaile/metaweave/internal/platform/dbtx"
 )
 
 // usageAccount 是 account 子命令的命令行用法提示。
 const usageAccount = `usage:
-  metaweave account create --username <name> [--display-name <n>] [--email <e>]   (初始口令从 stdin 读取)
+  metaweave account create --username <name> [--display-name <n>] [--email <e>] [--admin]   (初始口令从 stdin 读取；--admin 同时授予 platform_admin)
   metaweave account set-password --username <name>                                    (新口令从 stdin 读取)
   metaweave account disable --username <name>
   metaweave account enable --username <name>
@@ -45,26 +48,42 @@ func runAccount(arguments []string, cfg config.Config, in io.Reader, out io.Writ
 	username := fs.String("username", "", "登录用户名")
 	displayName := fs.String("display-name", "", "显示名（默认同用户名）")
 	email := fs.String("email", "", "邮箱")
+	adminFlag := fs.Bool("admin", false, "创建账号时同时授予 platform_admin 角色")
 	if err := fs.Parse(arguments[1:]); err != nil {
 		return fmt.Errorf("%w: %v", errors.New(usageAccount), err)
 	}
 	if fs.NArg() > 0 || strings.TrimSpace(*username) == "" {
 		return errors.New(usageAccount)
 	}
+	if *adminFlag && sub != "create" {
+		return errors.New(usageAccount)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return withAccountService(ctx, cfg, func(service *appaccount.Service) error {
+	return withAccountService(ctx, cfg, func(service *appaccount.Service, database *pgxpool.Pool) error {
 		switch sub {
 		case "create":
 			password, err := readAccountPassword(in)
 			if err != nil {
 				return err
 			}
-			principal, err := service.CreateAccount(ctx, *username, *displayName, *email, password)
+			var principalID string
+			err = dbtx.RunInTx(ctx, database, func(txCtx context.Context) error {
+				principal, createErr := service.CreateAccount(txCtx, *username, *displayName, *email, password)
+				if createErr != nil {
+					return createErr
+				}
+				principalID = principal.ID
+				if !*adminFlag {
+					return nil
+				}
+				_, _, grantErr := grantPlatformAdminInTx(txCtx, database, *username)
+				return grantErr
+			})
 			if err != nil {
 				return err
 			}
-			_, writeErr := fmt.Fprintf(out, "account %s created; principal id: %s\n", appaccount.NormalizeUsername(*username), principal.ID)
+			_, writeErr := fmt.Fprintf(out, "account %s created; principal id: %s\n", appaccount.NormalizeUsername(*username), principalID)
 			return writeErr
 		case "set-password":
 			password, err := readAccountPassword(in)
@@ -102,7 +121,7 @@ func runAccount(arguments []string, cfg config.Config, in io.Reader, out io.Writ
 }
 
 // withAccountService 连接数据库并构造账号服务。
-func withAccountService(ctx context.Context, cfg config.Config, fn func(*appaccount.Service) error) error {
+func withAccountService(ctx context.Context, cfg config.Config, fn func(*appaccount.Service, *pgxpool.Pool) error) error {
 	database, err := postgres.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -111,7 +130,7 @@ func withAccountService(ctx context.Context, cfg config.Config, fn func(*appacco
 	auditService := auditsvc.NewService(postgresaudit.NewRepository(database))
 	permissionService := permsvc.NewService(postgresperm.NewRepository(database), permsvc.WithAudit(auditService))
 	service := appaccount.NewService(postgresaccount.NewRepository(database), permissionService, nil, appaccount.WithAudit(auditService))
-	return fn(service)
+	return fn(service, database)
 }
 
 // readAccountPassword 从 stdin 读取一行口令，去掉末尾换行。

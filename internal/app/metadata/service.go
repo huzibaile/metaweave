@@ -25,6 +25,7 @@ var (
 	ErrInvalidInput  = errors.New("invalid metadata input")
 	ErrNotPublished  = errors.New("package has no published revision")
 	ErrValidation    = errors.New("metadata validation failed")
+	ErrForbidden     = errors.New("metadata operation forbidden")
 )
 
 // AuditWriter 记录管理动作。

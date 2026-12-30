@@ -15,6 +15,8 @@ import (
 	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
 )
 
+var testAllowDecision = domainperm.Decision{Allowed: true, Effect: domainperm.EffectAllow, DataScope: domainperm.DataScopeAll}
+
 type mockMetadataService struct {
 	packages       []*domainmeta.Package
 	resources      []*domainmeta.Resource
@@ -106,10 +108,11 @@ func (m *mockMetadataService) ListInstallRecords(ctx context.Context, namespace 
 }
 
 type mockPermissionService struct {
-	principals []*domainperm.Principal
-	roles      []*domainperm.Role
-	grants     []*domainperm.Grant
-	decision   domainperm.Decision
+	principals   []*domainperm.Principal
+	roles        []*domainperm.Role
+	grants       []*domainperm.Grant
+	decision     domainperm.Decision
+	decideActors []string
 }
 
 func (m *mockPermissionService) CreatePrincipal(ctx context.Context, p domainperm.Principal) (*domainperm.Principal, error) {
@@ -144,6 +147,7 @@ func (m *mockPermissionService) CreateGrant(ctx context.Context, g domainperm.Gr
 }
 
 func (m *mockPermissionService) Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error) {
+	m.decideActors = append(m.decideActors, principalID+":"+resourceID+":"+action)
 	return m.decision, nil
 }
 
@@ -203,7 +207,7 @@ func (m *mockActionService) ReplayDeadLetter(ctx context.Context, id string) err
 
 func TestRegisterPackageEndpoint(t *testing.T) {
 	meta := &mockMetadataService{}
-	perm := &mockPermissionService{}
+	perm := &mockPermissionService{decision: testAllowDecision}
 	handler := NewHandler(Services{
 		Metadata:   meta,
 		Permission: perm,
@@ -214,6 +218,7 @@ func TestRegisterPackageEndpoint(t *testing.T) {
 	body := `{"namespace":"core","name":"Core","kind":"kernel"}`
 	req := httptest.NewRequest(http.MethodPost, "/packages", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Actor-ID", testActorID)
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 
@@ -267,6 +272,7 @@ func TestDecisionEndpoint(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/decisions?principalId=p1&resourceId=r1&action=read", nil)
+	req.Header.Set("X-Actor-ID", testActorID)
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 
@@ -283,10 +289,11 @@ func TestDecisionEndpoint(t *testing.T) {
 }
 
 func TestCreatePrincipalUsesCamelCaseJSON(t *testing.T) {
-	m := &mockPermissionService{}
+	m := &mockPermissionService{decision: testAllowDecision}
 	handler := NewHandler(Services{Permission: m})
 	req := httptest.NewRequest(http.MethodPost, "/principals", strings.NewReader(`{"kind":"user","name":"验收用户"}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Actor-ID", testActorID)
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 
@@ -330,10 +337,11 @@ func TestOutboxDeadLetterEndpoints(t *testing.T) {
 }
 
 func TestCreateOrgUnitEndpoint(t *testing.T) {
-	mock := &mockPermissionService{}
+	mock := &mockPermissionService{decision: testAllowDecision}
 	handler := NewHandler(Services{Permission: mock})
 	req := httptest.NewRequest(http.MethodPost, "/org-units", strings.NewReader(`{"name":"总部","parentId":""}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Actor-ID", testActorID)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
@@ -345,10 +353,11 @@ func TestCreateOrgUnitEndpoint(t *testing.T) {
 }
 
 func TestCreateGrantAcceptsDataScope(t *testing.T) {
-	mock := &mockPermissionService{}
+	mock := &mockPermissionService{decision: testAllowDecision}
 	handler := NewHandler(Services{Permission: mock})
 	req := httptest.NewRequest(http.MethodPost, "/grants", strings.NewReader(`{"roleId":"r1","resourceId":"res1","action":"read","effect":"allow","dataScope":"org_subtree"}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Actor-ID", testActorID)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
@@ -369,6 +378,7 @@ func TestGetRoleByNameEndpoint(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/roles/inspection_inspector", nil)
+	req.Header.Set("X-Actor-ID", testActorID)
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 

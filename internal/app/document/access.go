@@ -3,6 +3,7 @@ package document
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	domaindoc "github.com/huzibaile/metaweave/internal/domain/document"
 	domainperm "github.com/huzibaile/metaweave/internal/domain/permission"
@@ -11,12 +12,11 @@ import (
 // AccessResolver 解析主体对资源动作的授权与数据范围。
 type AccessResolver interface {
 	Decide(ctx context.Context, principalID, resourceID, action string) (domainperm.Decision, error)
-	HasGrantsForResource(ctx context.Context, principalID, resourceID string) (bool, error)
 	PrimaryOrgID(ctx context.Context, principalID string) (string, error)
 }
 
-// SetAccessResolver 注册授权与数据范围解析器。未注册时保持兼容模式：
-// 不检查动作权限、不限制数据范围。
+// SetAccessResolver 注册授权与数据范围解析器。注册后所有业务动作统一走
+// Decide 默认拒绝判定；仅未装配权限服务的纯单元测试可不注册。
 func (s *Service) SetAccessResolver(a AccessResolver) {
 	s.access = a
 }
@@ -31,9 +31,8 @@ type accessKey struct {
 }
 
 type accessResult struct {
-	decision   *domainperm.Decision
-	configured bool
-	err        error
+	decision *domainperm.Decision
+	err      error
 }
 
 // withAccessCache 为一次请求开启授权判定复用。批量操作会为每个条目
@@ -42,43 +41,38 @@ func withAccessCache(ctx context.Context) context.Context {
 	return context.WithValue(ctx, accessCacheKey{}, map[accessKey]accessResult{})
 }
 
-// access 返回动作判定与是否已配置授权。未配置授权时视为兼容模式，
-// 返回 nil decision 并以 all 范围放行；已配置时严格执行默认拒绝。
-// 若上下文携带请求级缓存，同一主体/资源/动作只解析一次。
-func (s *Service) accessFor(ctx context.Context, resourceID, action, actor string) (*domainperm.Decision, bool, error) {
+// accessFor 对主体执行统一 Decide 判定；未获明确允许一律返回 ErrForbidden，
+// 不再按主体是否有授权记录走兼容放行。
+func (s *Service) accessFor(ctx context.Context, resourceID, action, actor string) (*domainperm.Decision, error) {
 	if s.access == nil {
-		return nil, false, nil
+		return nil, nil
+	}
+	if strings.TrimSpace(actor) == "" {
+		return nil, fmt.Errorf("%w: 缺少调用主体", ErrForbidden)
 	}
 	key := accessKey{principal: actor, resource: resourceID, action: action}
 	cache, cached := ctx.Value(accessCacheKey{}).(map[accessKey]accessResult)
 	if cached {
 		if hit, ok := cache[key]; ok {
-			return hit.decision, hit.configured, hit.err
+			return hit.decision, hit.err
 		}
 	}
-	decision, configured, err := s.resolveAccess(ctx, resourceID, action, actor)
+	decision, configuredErr := s.resolveAccess(ctx, resourceID, action, actor)
 	if cached {
-		cache[key] = accessResult{decision: decision, configured: configured, err: err}
+		cache[key] = accessResult{decision: decision, err: configuredErr}
 	}
-	return decision, configured, err
+	return decision, configuredErr
 }
 
-func (s *Service) resolveAccess(ctx context.Context, resourceID, action, actor string) (*domainperm.Decision, bool, error) {
-	configured, err := s.access.HasGrantsForResource(ctx, actor, resourceID)
-	if err != nil {
-		return nil, false, err
-	}
-	if !configured {
-		return nil, false, nil
-	}
+func (s *Service) resolveAccess(ctx context.Context, resourceID, action, actor string) (*domainperm.Decision, error) {
 	decision, err := s.access.Decide(ctx, actor, resourceID, action)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if !decision.Allowed {
-		return nil, true, fmt.Errorf("%w: %s on resource %s", ErrForbidden, action, resourceID)
+		return nil, fmt.Errorf("%w: %s on resource %s", ErrForbidden, action, resourceID)
 	}
-	return &decision, true, nil
+	return &decision, nil
 }
 
 // visible 判断记录是否落在数据范围内。
@@ -102,11 +96,11 @@ func visible(decision *domainperm.Decision, rec *domaindoc.Record, actor string)
 
 // requireVisible 在动作已授权后校验记录级数据范围。
 func (s *Service) requireVisible(ctx context.Context, table *domaindoc.ResourceTable, rec *domaindoc.Record, action, actor string) error {
-	decision, configured, err := s.accessFor(ctx, table.ResourceID, action, actor)
+	decision, err := s.accessFor(ctx, table.ResourceID, action, actor)
 	if err != nil {
 		return err
 	}
-	if configured && !visible(decision, rec, actor) {
+	if decision != nil && !visible(decision, rec, actor) {
 		return fmt.Errorf("%w: record is outside the data scope", ErrForbidden)
 	}
 	return nil
@@ -114,11 +108,11 @@ func (s *Service) requireVisible(ctx context.Context, table *domaindoc.ResourceT
 
 // applyScope 将数据范围下推到列表/聚合查询。
 func (s *Service) applyScope(ctx context.Context, table *domaindoc.ResourceTable, action, actor string, orgIDs *[]string, selfPrincipal *string) error {
-	decision, configured, err := s.accessFor(ctx, table.ResourceID, action, actor)
+	decision, err := s.accessFor(ctx, table.ResourceID, action, actor)
 	if err != nil {
 		return err
 	}
-	if !configured || decision == nil {
+	if decision == nil {
 		return nil
 	}
 	switch decision.DataScope {
@@ -139,8 +133,8 @@ func (s *Service) preflightBatch(ctx context.Context, table *domaindoc.ResourceT
 	if action == "delete" {
 		docAction = "document.delete"
 	}
-	decision, configured, err := s.accessFor(ctx, table.ResourceID, docAction, actor)
-	if err != nil || !configured {
+	decision, err := s.accessFor(ctx, table.ResourceID, docAction, actor)
+	if err != nil {
 		return err
 	}
 	for _, item := range items {

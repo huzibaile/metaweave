@@ -13,7 +13,7 @@ import (
 )
 
 func installTestHandler(meta *mockMetadataService) http.Handler {
-	return NewHandler(Services{Metadata: meta})
+	return NewHandler(Services{Metadata: meta, Permission: &mockPermissionService{decision: testAllowDecision}})
 }
 
 func TestInstallPackageEndpoint(t *testing.T) {
@@ -31,6 +31,7 @@ func TestInstallPackageEndpoint(t *testing.T) {
 	body := strings.NewReader(`{"apiVersion":"github.com/huzibaile/metaweave/v1alpha1","kind":"PackageManifest","namespace":"crm"}`)
 	req := httptest.NewRequest(http.MethodPost, "/packages/install", body)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Actor-ID", testActorID)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -44,6 +45,7 @@ func TestInstallPackageEndpoint(t *testing.T) {
 func TestInstallPackageEndpointRejectsNonJSON(t *testing.T) {
 	h := installTestHandler(&mockMetadataService{})
 	req := httptest.NewRequest(http.MethodPost, "/packages/install", strings.NewReader("{}"))
+	req.Header.Set("X-Actor-ID", testActorID)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -66,6 +68,7 @@ func TestInstallPackageEndpointMapsErrors(t *testing.T) {
 		h := installTestHandler(meta)
 		req := httptest.NewRequest(http.MethodPost, "/packages/install", strings.NewReader(`{}`))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Actor-ID", testActorID)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != tc.wantCode {
@@ -81,6 +84,7 @@ func TestDeactivateEndpointDisabledMapping(t *testing.T) {
 	meta := &mockMetadataService{installErr: appsvc.ErrPackageDisabled}
 	h := installTestHandler(meta)
 	req := httptest.NewRequest(http.MethodPost, "/packages/crm/deactivate", nil)
+	req.Header.Set("X-Actor-ID", testActorID)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "package_disabled") {
@@ -112,6 +116,7 @@ func TestRollbackEndpointValidatesBody(t *testing.T) {
 	h := installTestHandler(meta)
 	req := httptest.NewRequest(http.MethodPost, "/packages/crm/rollback", strings.NewReader(`{"revisionId":"rev-1"}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Actor-ID", testActorID)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusInternalServerError {

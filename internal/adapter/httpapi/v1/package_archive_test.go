@@ -105,13 +105,14 @@ func TestReadPackageArchiveRejectsUnsafeInput(t *testing.T) {
 
 func TestInstallPackageZIPEndpoint(t *testing.T) {
 	meta := &mockMetadataService{installRecord: &domainmeta.InstallRecord{ID: "rec-1", Operation: domainmeta.InstallOpInstall}}
-	handler := NewHandler(Services{Metadata: meta})
+	handler := NewHandler(Services{Metadata: meta, Permission: &mockPermissionService{decision: testAllowDecision}})
 	raw := buildArchive(t, []archiveFile{
 		{name: "manifest.json", content: []byte(`{"namespace":"acme"}`)},
 		{name: "assets/logo.png", content: []byte("png")},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/packages/install", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/zip")
+	req.Header.Set("X-Actor-ID", testActorID)
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
@@ -123,9 +124,10 @@ func TestInstallPackageZIPEndpoint(t *testing.T) {
 }
 
 func TestInstallPackageZIPEndpointRejectsInvalidArchive(t *testing.T) {
-	handler := NewHandler(Services{Metadata: &mockMetadataService{}})
+	handler := NewHandler(Services{Metadata: &mockMetadataService{}, Permission: &mockPermissionService{decision: testAllowDecision}})
 	req := httptest.NewRequest(http.MethodPost, "/packages/install", strings.NewReader("not a zip"))
 	req.Header.Set("Content-Type", "application/zip")
+	req.Header.Set("X-Actor-ID", testActorID)
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusBadRequest {

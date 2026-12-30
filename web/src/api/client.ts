@@ -102,11 +102,17 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   return JSON.parse(text) as T
 }
 
+/**
+ * 越权统一提示文案（T-001，R2 裁决）：HTTP 403 且 code=forbidden 时前端固定展示该字符串，
+ * 不含句末句号，一个字不能多也不能少。
+ */
+export const FORBIDDEN_MESSAGE = '当前账号无权执行此操作，请联系管理员授权'
+
 /** 稳定、可展示给用户的错误文案；403 不透露资源是否存在。 */
 export function friendlyError(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 401) return '登录已失效，请重新登录。'
-    if (error.status === 403) return '无权访问该资源或执行该操作。'
+    if (error.status === 403) return FORBIDDEN_MESSAGE
     if (error.status === 404) return '资源不存在，或当前账号无权访问。'
     if (error.status === 409) return '数据已被其他操作更新，请刷新后重试。'
     if (error.status === 413) return '文件超过大小上限。'

@@ -138,10 +138,10 @@ func main() {
 
 func run(arguments []string) error {
 	if len(arguments) == 0 {
-		return errors.New("usage: metaweave <serve|migrate|token|account>")
+		return errors.New("usage: metaweave <serve|migrate|token|account|admin>")
 	}
-	if arguments[0] != "token" && arguments[0] != "account" && len(arguments) != 1 {
-		return errors.New("usage: metaweave <serve|migrate|token|account>")
+	if arguments[0] != "token" && arguments[0] != "account" && arguments[0] != "admin" && len(arguments) != 1 {
+		return errors.New("usage: metaweave <serve|migrate|token|account|admin>")
 	}
 
 	cfg, err := config.Load()
@@ -169,12 +169,20 @@ func run(arguments []string) error {
 		return runToken(arguments[1:], cfg, os.Stdout)
 	case "account":
 		return runAccount(arguments[1:], cfg, os.Stdin, os.Stdout)
+	case "admin":
+		return runAdmin(arguments[1:], cfg, os.Stdout)
 	default:
-		return errors.New("usage: metaweave <serve|migrate|token|account>")
+		return errors.New("usage: metaweave <serve|migrate|token|account|admin>")
 	}
 }
 
 func serve(ctx context.Context, cfg config.Config) error {
+	if cfg.Env == "production" && cfg.AuthMode == "header" {
+		return errors.New("生产环境禁止启用 header 认证模式")
+	}
+	if cfg.AuthMode == "header" {
+		slog.Warn("开发认证模式 header 严禁用于生产或公网", "authMode", cfg.AuthMode, "env", cfg.Env)
+	}
 	connectContext, cancel := context.WithTimeout(ctx, cfg.ConnectTimeout)
 	database, err := postgres.Open(connectContext, cfg.DatabaseURL)
 	cancel()
@@ -209,7 +217,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		appsvc.WithPackageTrust(packageKeys, cfg.RequirePackageSignature))
 	permService := permsvc.NewService(permRepo, permsvc.WithAudit(auditService))
 	docService := docsvc.NewService(docSchemaRepo, docRecordRepo, auditService)
-	// 未配置任何授权时保持兼容放行；配置授权后动作权限与数据范围立即生效。
+	// 业务数据全环境统一按权限服务 Decide 默认拒绝与行级数据范围判定。
 	docService.SetAccessResolver(permService)
 	docService.SetFieldAuthorizer(permService)
 	actionService := actionsvc.NewService(actionRepo, database, permService, docService, docSchemaRepo, auditService, actionsvc.WithTimeout(cfg.ActionTimeout))
@@ -233,9 +241,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 	dmsService.SetAuditWriter(auditService)
 	dmsService.SetMaxUpload(cfg.DMSMaxUploadBytes)
 	dmsService.SetLockTTL(cfg.DMSLockTTL)
-	if cfg.DMSEnforcePermissions {
-		dmsService.SetAuthorizer(dmsPermission{permissions: permService})
-	}
+	dmsService.SetAuthorizer(dmsPermission{permissions: permService})
+	dmsService.SetEnforcePermissions(cfg.DMSEnforcePermissions)
 	slog.Info("document management enabled", "blobDir", blobStore.Root(), "enforcePermissions", cfg.DMSEnforcePermissions)
 
 	// 设计工作台草稿（DEF-034）：按 design.read/design.write/design.manage 权限门控（ADR-058）。

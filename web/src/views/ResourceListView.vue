@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '@/api/api'
 import { friendlyError, isForbidden } from '@/api/client'
 import type { DocumentRecord, UIField, UISchema } from '@/api/types'
+import ForbiddenState from '@/components/ForbiddenState.vue'
 import { useSchemaStore } from '@/stores/schema'
 import { formatDateTime, formatValue } from '@/utils/format'
 
@@ -18,6 +19,7 @@ const resource = computed(() => String(route.params.resource))
 const schema = ref<UISchema | null>(null)
 const schemaLoading = ref(true)
 const schemaError = ref('')
+const schemaForbidden = ref(false)
 
 const records = ref<DocumentRecord[]>([])
 const total = ref(0)
@@ -90,6 +92,7 @@ async function loadRecords(): Promise<void> {
 async function init(): Promise<void> {
   schemaLoading.value = true
   schemaError.value = ''
+  schemaForbidden.value = false
   schema.value = null
   try {
     const next = await schemaStore.ensure(namespace.value, resource.value)
@@ -97,6 +100,7 @@ async function init(): Promise<void> {
     resetListState(next)
     await loadRecords()
   } catch (caught) {
+    schemaForbidden.value = isForbidden(caught)
     schemaError.value = friendlyError(caught)
   } finally {
     schemaLoading.value = false
@@ -197,6 +201,15 @@ async function removeRecord(record: DocumentRecord): Promise<void> {
 
     <div v-if="schemaLoading" class="card muted">正在加载资源定义…</div>
 
+    <div v-else-if="schemaForbidden" class="card">
+      <ForbiddenState>
+        <template #extra>
+          <el-button @click="init">重试</el-button>
+          <el-button @click="router.push('/')">返回数据空间</el-button>
+        </template>
+      </ForbiddenState>
+    </div>
+
     <div v-else-if="schemaError" class="card">
       <el-result icon="warning" title="无法打开资源" :sub-title="schemaError">
         <template #extra>
@@ -238,16 +251,13 @@ async function removeRecord(record: DocumentRecord): Promise<void> {
       </div>
 
       <div class="card">
-        <el-result
-          v-if="forbidden"
-          icon="warning"
-          title="无权访问该资源"
-          sub-title="当前账号没有读取该资源记录的权限。如需访问，请联系管理员授权。"
-        >
+        <ForbiddenState v-if="forbidden">
           <template #extra>
             <el-button @click="router.push('/')">返回数据空间</el-button>
           </template>
-        </el-result>
+        </ForbiddenState>
+
+        <div v-else-if="loading && records.length === 0 && !listError" class="muted">正在加载记录…</div>
 
         <div v-else>
           <el-alert v-if="listError" :title="listError" type="error" show-icon :closable="false" class="mb-12">

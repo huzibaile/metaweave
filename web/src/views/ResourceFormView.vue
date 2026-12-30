@@ -3,9 +3,10 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api, newIdempotencyKey } from '@/api/api'
-import { friendlyError } from '@/api/client'
+import { friendlyError, isForbidden } from '@/api/client'
 import type { DocumentRecord, UIField, UISchema } from '@/api/types'
 import FieldControl from '@/components/FieldControl.vue'
+import ForbiddenState from '@/components/ForbiddenState.vue'
 import { useFieldPermissions } from '@/composables/useFieldPermissions'
 import { useFormulaPreview } from '@/composables/useFormulaPreview'
 import { useSchemaStore } from '@/stores/schema'
@@ -23,9 +24,11 @@ const isEdit = computed(() => recordId.value !== '')
 const schema = ref<UISchema | null>(null)
 const schemaLoading = ref(true)
 const schemaError = ref('')
+const schemaForbidden = ref(false)
 const record = ref<DocumentRecord | null>(null)
 const recordLoading = ref(false)
 const recordError = ref('')
+const recordForbidden = ref(false)
 const saveError = ref('')
 const saving = ref(false)
 const form = reactive<Record<string, unknown>>({})
@@ -93,7 +96,9 @@ function fillForm(data: Record<string, unknown>): void {
 async function init(): Promise<void> {
   const mine = ++epoch
   schemaError.value = ''
+  schemaForbidden.value = false
   recordError.value = ''
+  recordForbidden.value = false
   saveError.value = ''
   record.value = null
   schemaLoading.value = true
@@ -111,12 +116,14 @@ async function init(): Promise<void> {
         record.value = found
         fillForm(found.data)
       } catch (caught) {
+        recordForbidden.value = isForbidden(caught)
         recordError.value = friendlyError(caught)
       } finally {
         if (mine === epoch) recordLoading.value = false
       }
     }
   } catch (caught) {
+    schemaForbidden.value = isForbidden(caught)
     schemaError.value = friendlyError(caught)
   } finally {
     if (mine === epoch) schemaLoading.value = false
@@ -234,6 +241,15 @@ async function save(): Promise<void> {
 
     <div v-if="schemaLoading" class="card muted">正在加载资源定义…</div>
 
+    <div v-else-if="schemaForbidden" class="card">
+      <ForbiddenState>
+        <template #extra>
+          <el-button @click="init">重试</el-button>
+          <el-button @click="backToList">返回列表</el-button>
+        </template>
+      </ForbiddenState>
+    </div>
+
     <div v-else-if="schemaError" class="card">
       <el-result icon="warning" title="无法打开资源" :sub-title="schemaError">
         <template #extra>
@@ -244,6 +260,15 @@ async function save(): Promise<void> {
     </div>
 
     <div v-else-if="isEdit && recordLoading" class="card muted">正在加载记录…</div>
+
+    <div v-else-if="isEdit && recordForbidden" class="card">
+      <ForbiddenState>
+        <template #extra>
+          <el-button @click="init">重试</el-button>
+          <el-button @click="backToList">返回列表</el-button>
+        </template>
+      </ForbiddenState>
+    </div>
 
     <div v-else-if="isEdit && recordError" class="card">
       <el-result icon="warning" title="无法打开记录" :sub-title="recordError">
