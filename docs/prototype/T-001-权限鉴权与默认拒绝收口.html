@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>T-001 权限鉴权与默认拒绝收口 - 原型预览（V1 待确认）</title>
+<title>T-001 权限鉴权与默认拒绝收口 - 原型 V1（已确认）</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; background: #f5f6fa; color: #262626; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; }
@@ -32,7 +32,7 @@
 </style>
 </head>
 <body>
-<div class="banner">原型预览（假数据） · T-001 权限鉴权与默认拒绝收口 · 原型 V1（待 R0 确认）</div>
+<div class="banner">原型预览（假数据） · T-001 权限鉴权与默认拒绝收口 · 原型 V1（R0 已确认 2026-12-30）</div>
 <header>
   <h1>MetaWeave 工作台 · 权限与数据访问效果预览</h1>
   <div>
@@ -107,7 +107,7 @@
   </div>
 
   <div class="card">
-    <h2>4. 待 R0 确认的 6 个问题摘要（点选「同意建议」仅作本地标记，最终以聊天回复为准）</h2>
+    <h2>4. 已经 R0 确认的 6 项规则口径（2026-12-30 确认，如下方建议所示）</h2>
     <div class="q-item"><strong>Q-01 权限动作与角色命名</strong><div class="suggest">建议：资源标识 platform + 动作 permission.manage / package.manage，内置角色 platform_admin</div><button class="secondary" onclick="markQ(this)">同意建议</button></div>
     <div class="q-item"><strong>Q-02 初始管理员产生方式</strong><div class="suggest">建议：仅允许运维 CLI 给本地账号授 platform_admin 角色（写审计），禁止公开 HTTP 接口自举管理员</div><button class="secondary" onclick="markQ(this)">同意建议</button></div>
     <div class="q-item"><strong>Q-03 未配置权限默认拒绝适用范围</strong><div class="suggest">建议：全环境统一默认拒绝（含开发模式），去掉零权限兼容放行，测试走显式授权种子</div><button class="secondary" onclick="markQ(this)">同意建议</button></div>
