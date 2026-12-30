@@ -67,7 +67,7 @@ MANIFEST_KIND = "PackageManifest"
 
 TEST_PASSWORD = "Qa-T001-Passw0rd!"
 JWT_TTL = "1h"
-TEST_BASE_REF = "6b5c104"
+TEST_BASE_REF = "e0e9d28"
 
 CONTAINER_WORKSPACE = "/workspace"
 BIN_CONTAINER = "/workspace/tests/qa/t001/.bin/metaweave"
@@ -110,10 +110,14 @@ def docker_psql(db, sql, timeout=120):
     return out.strip()
 
 
-def docker_qarunner(cmd, timeout=1200):
+def docker_exec_container(container, cmd, timeout=1200):
     rc, out, err = run_capture(
-        ["docker", "exec", QA_CONTAINER, "bash", "-c", cmd], timeout=timeout)
+        ["docker", "exec", container, "bash", "-c", cmd], timeout=timeout)
     return rc, out, err
+
+
+def docker_qarunner(cmd, timeout=1200):
+    return docker_exec_container(QA_CONTAINER, cmd, timeout=timeout)
 
 
 def find_free_port():
@@ -585,6 +589,17 @@ def finish_ac(ac):
             log(f"        - {f}")
 
 
+def minimal_manifest(ns):
+    return {
+        "apiVersion": MANIFEST_API_VERSION, "kind": MANIFEST_KIND,
+        "namespace": ns, "name": "QA Minimal App", "packageKind": "application",
+        "version": "1.0.0",
+        "resources": [{"logicalId": "item", "name": "item", "kind": "entity",
+                       "label": "Item", "pluralLabel": "Items",
+                       "fields": [{"logicalId": "title", "name": "title", "label": "Title", "type": "string"}]}],
+    }
+
+
 # ============================================================================
 # AC-01 ~ AC-08
 # ============================================================================
@@ -1008,37 +1023,51 @@ def ac08(t):
         for ln in (out + err).strip().splitlines()[-12:]:
             log(f"        {ln}")
 
-    web_rc, web_out, _ = docker_qarunner(
-        f"cd {shq(t.src_container)} && test -d web/node_modules && echo yes || echo no")
-    web_ok = (web_rc == 0 and "yes" in web_out)
-    git_rc, git_out, _ = docker_qarunner(
-        f"cd {shq(t.src_container)} && git rev-parse --is-inside-work-tree 2>/dev/null")
-    git_ok = (git_rc == 0 and "true" in git_out)
-
-    skipped = []
-    if git_ok and web_ok:
-        make_cmd = f"cd {shq(t.src_container)} && make check"
-        label = "make check（全量）"
+    if t.args.full_make_dir:
+        # 正式验收：在独立完整克隆（真实 .git + 已装 web/node_modules）内跑全量 make check，不允许跳过任何子目标
+        container = t.args.full_make_container
+        path = t.args.full_make_dir
+        rc2, out2, err2 = docker_exec_container(
+            container,
+            f"export PATH=/usr/local/node/bin:/usr/local/go/bin:/usr/bin:/bin; cd {shq(path)} && make check",
+            timeout=1800)
+        ac.check(rc2 == 0, f"完整 make check（{container}:{path}，全目标不跳过）退出码 0（rc={rc2}）")
+        if rc2 != 0:
+            for ln in (out2 + err2).strip().splitlines()[-20:]:
+                log(f"        {ln}")
     else:
-        targets = ["fmt-check", "vet", "test", "race", "build"]
-        if git_ok:
-            targets += ["comment-check", "link-check"]
+        # 左移/无完整克隆环境：按 git/前端依赖可用性降级，仅用于调试；正式验收必须传 --full-make-dir
+        web_rc, web_out, _ = docker_qarunner(
+            f"cd {shq(t.src_container)} && test -d web/node_modules && echo yes || echo no")
+        web_ok = (web_rc == 0 and "yes" in web_out)
+        git_rc, git_out, _ = docker_qarunner(
+            f"cd {shq(t.src_container)} && git rev-parse --is-inside-work-tree 2>/dev/null")
+        git_ok = (git_rc == 0 and "true" in git_out)
+
+        skipped = []
+        if git_ok and web_ok:
+            make_cmd = f"cd {shq(t.src_container)} && make check"
+            label = "make check（全量）"
         else:
-            skipped += ["comment-check", "link-check"]
-        if web_ok:
-            targets.append("web-check")
-        else:
-            skipped.append("web-check")
-        make_cmd = f"cd {shq(t.src_container)} && make " + " ".join(targets)
-        label = "make check 子目标（" + "、".join(targets) + "）"
-    rc2, out2, err2 = docker_qarunner(make_cmd)
-    ac.check(rc2 == 0, f"{label} 退出码 0（rc={rc2}）")
-    if rc2 != 0:
-        for ln in (out2 + err2).strip().splitlines()[-15:]:
-            log(f"        {ln}")
-    if skipped:
-        log(f"    [INFO] 因环境限制跳过 git/前端依赖子目标：{'、'.join(skipped)}；"
-            f"正式验收需在完整 checkout + 已安装 web 依赖的环境跑 make check")
+            targets = ["fmt-check", "vet", "test", "race", "build"]
+            if git_ok:
+                targets += ["comment-check", "link-check"]
+            else:
+                skipped += ["comment-check", "link-check"]
+            if web_ok:
+                targets.append("web-check")
+            else:
+                skipped.append("web-check")
+            make_cmd = f"cd {shq(t.src_container)} && make " + " ".join(targets)
+            label = "make check 子目标（" + "、".join(targets) + "）"
+        rc2, out2, err2 = docker_qarunner(make_cmd)
+        ac.check(rc2 == 0, f"{label} 退出码 0（rc={rc2}）")
+        if rc2 != 0:
+            for ln in (out2 + err2).strip().splitlines()[-15:]:
+                log(f"        {ln}")
+        if skipped:
+            log(f"    [INFO] 因环境限制跳过 git/前端依赖子目标：{'、'.join(skipped)}；"
+                f"正式验收需在完整 checkout + 已安装 web 依赖的环境跑 make check")
     finish_ac(ac)
     return ac
 
@@ -1046,33 +1075,32 @@ def ac08(t):
 def check_test_relaxation(t, ac):
     if t.args.base_ref:
         ref = t.args.base_ref
-        archive_ref = ref if (re.fullmatch(r"[0-9a-fA-F]{7,40}", ref) or ref.startswith("origin/")) else f"origin/{ref}"
-        _, out1, _ = run_capture(
-            ["git", "-C", str(t.repo_root), "--no-pager", "diff", "--name-status",
-             TEST_BASE_REF, archive_ref, "--", "*_test.go"], timeout=120)
-        _, out2, _ = run_capture(
-            ["git", "-C", str(t.repo_root), "--no-pager", "diff",
-             TEST_BASE_REF, archive_ref, "--", "*_test.go"], timeout=120)
-        stat = out1
-        diff = out2
-        deleted = [ln for ln in stat.splitlines() if ln.strip().split()[0] == "D" if ln.strip()]
-        ac.check(len(deleted) == 0, f"_test.go 无被删除文件（deleted={len(deleted)}）")
-        skip_lines = [ln for ln in diff.splitlines()
-                      if ln.startswith("+") and ("Skip(" in ln or "Skipf(" in ln)]
-        if skip_lines:
-            log("    [INFO] 新增 .Skip 行（请人工复核是否为环境守卫而非放宽业务断言）：")
-            for ln in skip_lines[:10]:
-                log(f"        {ln}")
-        ac.check(True, f"_test.go 新增 .Skip 已列出供复核（skip={len(skip_lines)}）")
-        if stat.strip():
-            log("    [INFO] 被测 commit _test.go 变更（供复核）：")
-            for ln in stat.splitlines()[:20]:
-                log(f"        {ln}")
-        else:
-            log("    [INFO] 无 _test.go 变更")
+        right = ref if (re.fullmatch(r"[0-9a-fA-F]{7,40}", ref) or ref.startswith("origin/")) else f"origin/{ref}"
     else:
-        log("    [INFO] 默认工作区模式，跳过 _test.go 基线对比（正式提测建议用 --base-ref 指定 commit）")
-        ac.check(True, "_test.go 基线对比跳过（默认模式）")
+        right = "HEAD"
+    _, out1, _ = run_capture(
+        ["git", "-C", str(t.repo_root), "--no-pager", "diff", "--name-status",
+         TEST_BASE_REF, right, "--", "*_test.go"], timeout=120)
+    _, out2, _ = run_capture(
+        ["git", "-C", str(t.repo_root), "--no-pager", "diff",
+         TEST_BASE_REF, right, "--", "*_test.go"], timeout=120)
+    stat = out1
+    diff = out2
+    deleted = [ln for ln in stat.splitlines() if ln.strip().split()[0] == "D" if ln.strip()]
+    ac.check(len(deleted) == 0, f"_test.go 无被删除文件（deleted={len(deleted)}）")
+    skip_lines = [ln for ln in diff.splitlines()
+                  if ln.startswith("+") and ("Skip(" in ln or "Skipf(" in ln)]
+    if skip_lines:
+        log("    [INFO] 新增 .Skip 行（请人工复核是否为环境守卫而非放宽业务断言）：")
+        for ln in skip_lines[:10]:
+            log(f"        {ln}")
+    ac.check(True, f"_test.go 新增 .Skip 已列出供复核（skip={len(skip_lines)}）")
+    if stat.strip():
+        log("    [INFO] 被测代码 _test.go 变更（供复核）：")
+        for ln in stat.splitlines()[:20]:
+            log(f"        {ln}")
+    else:
+        log("    [INFO] 无 _test.go 变更")
 
 
 # ============================================================================
@@ -1150,7 +1178,188 @@ def build_arg_parser():
     p.add_argument("--skip-ac08", action="store_true", help="跳过 AC-08（快速调试）")
     p.add_argument("--skip-web-assert", action="store_true", help="跳过 AC-01 前端 dist 文案断言")
     p.add_argument("--self-test", action="store_true", help="仅运行断言引擎自测（假 HTTP 后端）")
+    p.add_argument("--full-make-dir", help="AC-08 在完整克隆内跑全量 make check（容器内路径，不跳过任何子目标）")
+    p.add_argument("--skip-security", action="store_true", help="跳过关3安全静态/越权加测")
+    p.add_argument("--skip-regression", action="store_true", help="跳过关3核心业务回归")
+    p.add_argument("--full-make-container", default="metaweave-qa-fullrun",
+                   help="跑完整 make check 的容器名")
     return p
+
+
+def security_static(t):
+    ac = ACResult("SECURITY-STATIC")
+    log(f"=== {ac.code} ===")
+    repo = str(t.repo_root)
+    _, ls, _ = run_capture(["git", "-C", repo, "ls-files"], timeout=60)
+    env_files = [ln for ln in ls.splitlines() if re.match(r"(^|/)\.env$", ln)]
+    ac.check(len(env_files) == 0, f"仓库无提交的 .env 文件（count={len(env_files)}）")
+    _, key, _ = run_capture(["git", "-C", repo, "grep", "-nE",
+                             "BEGIN (RSA |OPENSSH |EC |DSA )?PRIVATE KEY"], timeout=120)
+    ac.check(key.strip() == "", f"跟踪文件无硬编码私钥（{key.strip()[:80]!r}）")
+    env_path = t.repo_root / ".env.example"
+    if env_path.exists():
+        txt = env_path.read_text(errors="replace")
+        bad = [ln for ln in txt.splitlines()
+               if ln.strip().startswith("METAWEAVE_AUTH_JWT_SECRET=") and "replace-" not in ln]
+        ac.check(len(bad) == 0, f".env.example 的 JWT secret 均为占位示例（非占位={len(bad)}）")
+    else:
+        ac.check(False, ".env.example 不存在")
+    nginx = t.repo_root / "deploy" / "test-env" / "nginx" / "metaweave.conf"
+    if nginx.exists():
+        c = nginx.read_text(errors="replace")
+        has_clear = any("X-Actor-ID" in ln and '""' in ln for ln in c.splitlines())
+        ac.check(has_clear, "deploy/test-env/nginx/metaweave.conf 清空外部 X-Actor-ID")
+    else:
+        ac.check(False, "deploy/test-env/nginx/metaweave.conf 不存在")
+    finish_ac(ac)
+    return ac
+
+
+def security_extra(t):
+    ac = ACResult("SECURITY-EXTRA")
+    log(f"=== {ac.code} ===")
+    zero_pid, zero_token = new_principal(t, "sec_zero")
+
+    # 1) X-Actor-ID 篡改：无 token -> 401；低权限 token -> 仍按 token 主体 403；/me 不被篡改
+    expect_status(ac, t.api("POST", "/roles", token=None,
+                            headers={"X-Actor-ID": t.admin_principal or ""},
+                            json_body={"name": "spoof"}),
+                  HTTP_UNAUTHORIZED, "unauthorized", "无 token 伪造 X-Actor-ID=admin 调权限写接口")
+    expect_forbidden(ac, t.api("POST", "/roles", token=zero_token,
+                               headers={"X-Actor-ID": t.admin_principal or ""},
+                               json_body={"name": "spoof2"}),
+                     "低权限 token 伪造 X-Actor-ID=admin 调权限写接口")
+    rme = t.api("GET", "/me", token=zero_token, headers={"X-Actor-ID": t.admin_principal or ""})
+    me_pid = (rme.body or {}).get("principalId")
+    ac.check(rme.status == HTTP_OK and me_pid == zero_pid, f"/me 主体不被 X-Actor-ID 篡改（principalId={me_pid}）")
+
+    # 2) 记录/资源 ID 篡改：自建资源 + read(self)
+    ns = f"qatsec{t.run_id}"
+    res = "item"
+    _, res_id = setup_business_resource(t, ac, ns, res)
+    if res_id:
+        alice_pid, alice_token = new_principal(t, "sec_alice")
+        bob_pid, _ = new_principal(t, "sec_bob")
+        bob_doc = seed_record(t, res_id, bob_pid, "bob")
+        alice_doc = seed_record(t, res_id, alice_pid, "alice")
+        rrid = create_role(t, ac, f"sec_reader_{t.run_id}")
+        if rrid:
+            grant(t, ac, rrid, res_id, "document.read", "allow", "self")
+            assign(t, ac, alice_pid, rrid)
+        expect_forbidden(ac, t.api("GET", f"/data/{ns}/{res}/{bob_doc}", token=alice_token),
+                         "read(self) 读他人记录 ID 403")
+        expect_status(ac, t.api("GET", f"/data/{ns}/{res}/{uuid.uuid4()}", token=alice_token),
+                      HTTP_NOT_FOUND, None, "read(self) 读不存在 UUID 404（非 200 泄露）")
+        expect_forbidden(ac, t.api("PUT", f"/data/{ns}/{res}/{bob_doc}", token=alice_token,
+                                   json_body={"data": {"title": "hack"}, "version": 1}),
+                         "read(self) 改他人记录 ID 403")
+
+    # 3) 跨权限串权
+    perm_pid, perm_token = new_principal(t, "sec_permonly")
+    prid = create_role(t, ac, f"sec_perm_{t.run_id}")
+    if prid:
+        grant(t, ac, prid, PLATFORM_RESOURCE, ACTION_PERMISSION_MANAGE, "allow", "all")
+        assign(t, ac, perm_pid, prid)
+    expect_forbidden(ac, t.api("POST", "/packages", token=perm_token,
+                               json_body={"namespace": "evil", "name": "E", "kind": "application"}),
+                     "仅 permission.manage 调包注册 403")
+    expect_forbidden(ac, t.api("POST", "/packages/install", token=perm_token,
+                               raw_body=json.dumps(minimal_manifest(f"evilsec{t.run_id}")),
+                               content_type="application/json"),
+                     "仅 permission.manage 调包安装 403")
+
+    pkg_pid, pkg_token = new_principal(t, "sec_pkgonly")
+    pgrid = create_role(t, ac, f"sec_pkg_{t.run_id}")
+    if pgrid:
+        grant(t, ac, pgrid, PLATFORM_RESOURCE, ACTION_PACKAGE_MANAGE, "allow", "all")
+        assign(t, ac, pkg_pid, pgrid)
+    expect_forbidden(ac, t.api("POST", "/roles", token=pkg_token, json_body={"name": "x"}),
+                     "仅 package.manage 调角色写接口 403")
+
+    dro_pid, dro_token = new_principal(t, "sec_dmsro")
+    drid = create_role(t, ac, f"sec_dmsro_{t.run_id}")
+    if drid:
+        grant(t, ac, drid, "dms", "dms.read", "allow", "all")
+        assign(t, ac, dro_pid, drid)
+    expect_forbidden(ac, t.api("DELETE", f"/dms/nodes/{uuid.uuid4()}", token=dro_token),
+                     "仅 dms.read 删 DMS 目录 403（需 dms.admin）")
+    finish_ac(ac)
+    return ac
+
+
+def business_regression(t):
+    ac = ACResult("BUSINESS-REGRESSION")
+    log(f"=== {ac.code} ===")
+    ns = f"qatbiz{t.run_id}"
+    res = "item"
+    pkg_id, res_id = setup_business_resource(t, ac, ns, res)
+    if not res_id:
+        finish_ac(ac)
+        return ac
+
+    biz_pid, biz_token = new_principal(t, "bizuser")
+    brid = create_role(t, ac, f"biz_role_{t.run_id}")
+    if brid:
+        for act in ["document.read", "document.create", "document.update", "document.delete"]:
+            grant(t, ac, brid, res_id, act, "allow", "all")
+        assign(t, ac, biz_pid, brid)
+
+    rcr = t.api("POST", f"/data/{ns}/{res}", token=biz_token, json_body={"data": {"title": "biz1"}})
+    expect_success(ac, rcr, HTTP_CREATED, "授权用户创建业务记录")
+    doc_id = (rcr.body or {}).get("id")
+    expect_success(ac, t.api("GET", f"/data/{ns}/{res}", token=biz_token), HTTP_OK, "授权用户列表")
+    expect_success(ac, t.api("GET", f"/data/{ns}/{res}/{doc_id}", token=biz_token), HTTP_OK, "授权用户详情")
+    expect_success(ac, t.api("PUT", f"/data/{ns}/{res}/{doc_id}", token=biz_token,
+                             json_body={"data": {"title": "biz2"}, "version": 1}),
+                   HTTP_OK, "授权用户更新")
+    expect_success(ac, t.api("GET", f"/data/{ns}/{res}/aggregate?agg=count", token=biz_token),
+                   HTTP_OK, "授权用户聚合")
+    r2 = t.api("POST", f"/data/{ns}/{res}", token=biz_token, json_body={"data": {"title": "biz2"}})
+    doc2 = (r2.body or {}).get("id")
+    expect_success(ac, t.api("POST", f"/data/{ns}/{res}/batch", token=biz_token,
+                             json_body={"action": "delete", "items": [{"id": doc2, "version": 1}]}),
+                   HTTP_OK, "授权用户批量删除")
+
+    # 包安装→停用→启用（管理员 package.manage）
+    inst_ns = f"qatbizpkg{t.run_id}"
+    expect_success(ac, t.api("POST", "/packages/install", token=t.admin_token,
+                             raw_body=json.dumps(minimal_manifest(inst_ns)),
+                             content_type="application/json"),
+                   HTTP_OK, "管理员包安装")
+    expect_success(ac, t.api("POST", f"/packages/{inst_ns}/deactivate", token=t.admin_token, json_body={}),
+                   HTTP_OK, "管理员停用包")
+    expect_success(ac, t.api("POST", f"/packages/{inst_ns}/reactivate", token=t.admin_token, json_body={}),
+                   HTTP_OK, "管理员启用包")
+
+    # DMS 正向（read+write+admin）
+    dms_pid, dms_token = new_principal(t, "dmsfull")
+    drid = create_role(t, ac, f"dms_full_{t.run_id}")
+    if drid:
+        for act in ["dms.read", "dms.write", "dms.admin"]:
+            grant(t, ac, drid, "dms", act, "allow", "all")
+        assign(t, ac, dms_pid, drid)
+    rn = t.api("POST", "/dms/nodes", token=dms_token, json_body={"type": "module", "name": "回归模块"})
+    expect_success(ac, rn, HTTP_CREATED, "DMS 建目录")
+    node_id = (rn.body or {}).get("id")
+    expect_success(ac, t.api("POST", "/dms/documents", token=dms_token,
+                             json_body={"nodeId": node_id or "", "docType": "spec", "title": "回归文档"}),
+                   HTTP_CREATED, "DMS 建文档")
+    expect_success(ac, t.api("GET", f"/dms/documents?nodeId={node_id}", token=dms_token),
+                   HTTP_OK, "DMS 列表")
+    expect_success(ac, t.api("GET", "/dms/search?q=biz", token=dms_token), HTTP_OK, "DMS 搜索")
+    # 非空节点删除应被拒（含文档），验证业务约束
+    if node_id:
+        rdn = t.api("DELETE", f"/dms/nodes/{node_id}", token=dms_token)
+        expect_status(ac, rdn, 409, "node_not_empty", "DMS 非空节点删除被拒 409（业务约束）")
+    # 空节点删除成功（dms.admin 正向）
+    rn2 = t.api("POST", "/dms/nodes", token=dms_token, json_body={"type": "module", "name": "待删空模块"})
+    expect_success(ac, rn2, HTTP_CREATED, "DMS 建空节点")
+    node_id2 = (rn2.body or {}).get("id")
+    if node_id2:
+        expect_success(ac, t.api("DELETE", f"/dms/nodes/{node_id2}", token=dms_token),
+                       HTTP_OK, "DMS 删除空节点（dms.admin）")
+    finish_ac(ac)
+    return ac
 
 
 def main(argv=None):
@@ -1184,6 +1393,32 @@ def main(argv=None):
                 log(traceback.format_exc())
                 finish_ac(res)
                 results[code] = res
+
+        # 关3：安全静态/越权加测 + 核心业务回归
+        if not args.skip_security:
+            for code, fn in [("SECURITY-STATIC", security_static),
+                             ("SECURITY-EXTRA", security_extra)]:
+                log(f"\n########## {code} ##########")
+                try:
+                    results[code] = fn(t)
+                except Exception:
+                    import traceback
+                    res = ACResult(code)
+                    res.check(False, "执行异常（见上）")
+                    log(traceback.format_exc())
+                    finish_ac(res)
+                    results[code] = res
+        if not args.skip_regression:
+            log(f"\n########## BUSINESS-REGRESSION ##########")
+            try:
+                results["BUSINESS-REGRESSION"] = business_regression(t)
+            except Exception:
+                import traceback
+                res = ACResult("BUSINESS-REGRESSION")
+                res.check(False, "执行异常（见上）")
+                log(traceback.format_exc())
+                finish_ac(res)
+                results["BUSINESS-REGRESSION"] = res
     finally:
         log("")
         log("=== 清理 ===")
@@ -1195,6 +1430,17 @@ def main(argv=None):
     log("==================== 汇总 ====================")
     all_ok = True
     for code in AC_CODES:
+        if code not in results:
+            log(f"{code}: SKIP")
+            continue
+        res = results[code]
+        if res.ok:
+            log(f"{code}: PASS")
+        else:
+            all_ok = False
+            reason = res.failures()[0] if res.failures() else "unknown"
+            log(f"{code}: FAIL | {reason}")
+    for code in ["SECURITY-STATIC", "SECURITY-EXTRA", "BUSINESS-REGRESSION"]:
         if code not in results:
             log(f"{code}: SKIP")
             continue
