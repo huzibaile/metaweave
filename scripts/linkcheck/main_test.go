@@ -26,6 +26,32 @@ func TestCheckFindsBrokenRelativeLinks(t *testing.T) {
 	}
 }
 
+func TestCheckDotRootNotSkipped(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("[bad](missing.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.Chdir(old); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	broken, err := check(".")
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if len(broken) != 1 || broken[0] != "README.md: missing.md" {
+		t.Fatalf("dot root must be walked, got %v", broken)
+	}
+}
+
 func TestCleanTarget(t *testing.T) {
 	cases := map[string]string{
 		"docs/a.md#section":   "docs/a.md",

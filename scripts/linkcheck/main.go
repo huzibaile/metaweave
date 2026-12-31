@@ -39,7 +39,7 @@ func check(root string) ([]string, error) {
 			return walkErr
 		}
 		if info.IsDir() {
-			if strings.HasPrefix(info.Name(), ".") || info.Name() == "node_modules" || info.Name() == "bin" || info.Name() == "dist" {
+			if path != root && (strings.HasPrefix(info.Name(), ".") || info.Name() == "node_modules" || info.Name() == "bin" || info.Name() == "dist") {
 				return filepath.SkipDir
 			}
 			return nil

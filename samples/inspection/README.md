@@ -44,7 +44,7 @@ curl -sS -X POST "$METAWEAVE_URL/api/v1/packages/install" \
 完整可执行脚本见
 [`scripts/devkit/secondary-dev-check.sh`](../../scripts/devkit/secondary-dev-check.sh)，
 操作说明见
-[`docs/05-operations/implementation-secondary-development-guide.md`](../../docs/05-operations/implementation-secondary-development-guide.md)。
+[`docs/05-运维/实施二次开发指南.md`](../../docs/05-运维/实施二次开发指南.md)。
 
 ## 二次开发练习
 
